@@ -492,7 +492,7 @@ export class Agent {
         this.bot.on('death', () => {
             this.agentSystem?.cancelTask();
             this.actions.cancelResume();
-            this.actions.stop();
+            this.actions.stop().catch(error => console.error('Error stopping after death:', error));
         });
         this.bot.on('kicked', (reason) => {
             if (!this._disconnectHandled) {
@@ -509,8 +509,14 @@ export class Agent {
                 if (death_pos) {
                     death_pos_text = `x: ${death_pos.x.toFixed(2)}, y: ${death_pos.y.toFixed(2)}, z: ${death_pos.z.toFixed(2)}`;
                 }
-                let dimention = this.bot.game.dimension;
-                this.handleMessage('system', `You died at position ${death_pos_text || "unknown"} in the ${dimention} dimension with the final message: '${message}'. Your place of death is saved as 'last_death_position' if you want to return. Previous actions were stopped and you have respawned.`);
+                const dimension = this.bot.game.dimension;
+                const note = `You died at position ${death_pos_text || "unknown"} in the ${dimension} dimension with the final message: '${message}'. Your place of death is saved as 'last_death_position'. Previous actions were stopped.`;
+                try {
+                    if (this.agentSystem) await this.agentSystem.recordWorldEvent(note);
+                    else await this.handleMessage('system', `${note} You have respawned and can return if needed.`);
+                } catch (error) {
+                    console.error('Error handling death message:', error);
+                }
             }
         });
         this.bot.on('idle', () => {

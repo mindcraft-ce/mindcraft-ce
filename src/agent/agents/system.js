@@ -26,6 +26,11 @@ export class AgentSystem {
         if(this.currentDirective) this.lastDirective={...this.currentDirective,outcome:'stopped'};
         this.currentDirective=null;
     }
+    async recordWorldEvent(note) {
+        if (this.agent.prompter.use_brain) this.brain.message_history.push({ role: 'system', content: note });
+        await this.agent.history.add('system', note);
+        await this.agent.history.save();
+    }
     handleMessage(source,message,shouldInterrupt=()=>false,maxResponses=settings.agent_max_steps??50) {
         if(maxResponses<=0) return Promise.resolve(false);
         const addressed=message.trim().replace(new RegExp(`^${String(this.agent.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}[, ]+`,'i'),'');
