@@ -1,5 +1,6 @@
 {
     "name": "mindcraft",
+    "version": "1.0.0",
     "type": "module",
     "engines": {
         "node": ">=22.13.0"
