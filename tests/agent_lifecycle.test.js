@@ -45,3 +45,49 @@ test('a native agent records its death without starting a new action loop', asyn
     assert.match(history[0].content, /Andy was killed/);
     assert.deepEqual(agent.agentSystem.brain.message_history, history);
 });
+
+test('a legacy stop ends the command chain and suppresses an already pending turn', async () => {
+    const agent = new Agent();
+    const replies = [];
+    let stops = 0;
+    let requests = 0;
+    let finishPrevious;
+    let announcePrevious;
+    const previousStarted = new Promise(resolve => { announcePrevious = resolve; });
+    Object.assign(agent, {
+        name: 'Andy',
+        bot: Object.assign(new EventEmitter(), {modes: {flushBehaviorLog: () => ''}}),
+        checkTaskDone: async () => {},
+        actions: {
+            stop: async () => { stops++; },
+            cancelResume() {}
+        },
+        self_prompter: {
+            isActive: () => false,
+            shouldInterrupt: () => false,
+            handleUserPromptedCmd() {}
+        },
+        history: {add: async () => {}, save() {}, getHistory: () => []},
+        routeResponse: (_source, text) => replies.push(text),
+        prompter: {
+            async promptConvo() {
+                requests++;
+                if (requests === 1) {
+                    announcePrevious();
+                    return new Promise(resolve => { finishPrevious = resolve; });
+                }
+                return '!stop';
+            }
+        }
+    });
+
+    const previous = agent.handleMessage('Player', 'Follow me.', 4);
+    await previousStarted;
+    await agent.handleMessage('Player', 'Stop.', 4);
+    finishPrevious('Starting the earlier task.');
+    await previous;
+
+    assert.equal(requests, 2);
+    assert.equal(stops, 1);
+    assert.ok(!replies.includes('Starting the earlier task.'));
+});

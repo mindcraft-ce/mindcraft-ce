@@ -28,6 +28,8 @@ export function skinCommand(profile) {
 }
 
 export class Agent {
+    legacyStopGeneration = 0;
+
     async start(load_mem=false, init_message=null, count_id=0) {
         this.last_sender = null;
         this.count_id = count_id;
@@ -275,6 +277,7 @@ export class Agent {
     }
 
     async handleMessage(source, message, max_responses=null) {
+        const legacyStopGeneration = this.legacyStopGeneration;
         await this.checkTaskDone();
         if (!source || !message) {
             console.warn('Received empty message from', source);
@@ -300,6 +303,7 @@ export class Agent {
                     return false;
                 }
                 if (['!stop', '!restart', '!clearChat'].includes(user_command_name)) this.agentSystem?.cancelTask();
+                if (user_command_name === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
                 this.routeResponse(source, `*${source} used ${user_command_name.substring(1)}*`);
                 if (user_command_name === '!newAction') {
                     // all user-initiated commands are ignored by the bot except for this one
@@ -320,7 +324,8 @@ export class Agent {
         message = await handleEnglishTranslation(message);
         console.log('received message from', source, ':', message);
 
-        const checkInterrupt = () => this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
+        const checkInterrupt = () => legacyStopGeneration !== this.legacyStopGeneration ||
+            this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
         
         let behavior_log = this.bot.modes.flushBehaviorLog().trim();
         if (behavior_log.length > 0) {
@@ -345,6 +350,7 @@ export class Agent {
             if (checkInterrupt()) break;
             let history = this.history.getHistory();
             let res = await this.prompter.promptConvo(history);
+            if (checkInterrupt()) break;
 
             console.log(`${this.name} full response to ${source}: ""${res}""`);
 
@@ -386,6 +392,8 @@ export class Agent {
                         this.routeResponse(source, pre_message);
                 }
 
+                // Stop this command chain as well as any legacy turn awaiting a reply.
+                if (command_name === '!stop') this.legacyStopGeneration++;
                 let execute_res = await executeCommand(this, res);
 
                 console.log('Agent executed:', command_name, 'and got:', execute_res);
