@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: CC0-1.0
+// goToPosition stops a walk whose pathfinder is digging a block the held tool can't harvest, so the bot
+// doesn't spend a long time on stone by hand. But a block that can't be harvested still breaks: snow drops
+// nothing without a shovel and breaks by hand in half a second. Stopping for it ended every walk across
+// snowy ground at the first snow layer in the way.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import minecraftData from 'minecraft-data';
+import prismarineBlock from 'prismarine-block';
+import { Vec3 } from 'vec3';
+import settings from '../settings.js';
+import { setSettings } from '../src/agent/settings.js';
+import { initBot } from '../src/utils/mcdata.js';
+import { goToPosition } from '../src/agent/library/skills.js';
+
+const version = '1.21.11';
+
+// A bot whose pathfinder, once it sets off, digs `blockName` for a while and then arrives, unless stopped.
+function diggingBot(blockName) {
+    const registry = minecraftData(version);
+    const Block = prismarineBlock(registry);
+    const block = Block.fromStateId(registry.blocksByName[blockName].defaultState, 0);
+    const calls = { stopped: false };
+    const bot = {
+        registry,
+        version,
+        game: { minY: -64 },
+        entity: { position: new Vec3(0, 64, 0) },
+        output: '',
+        heldItem: null,
+        modes: { isOn: () => false },
+        blockAt: () => null,
+        // As mineflayer works it out: with nothing in hand, on the ground, out of water.
+        digTime: target => target.digTime(null, false, false, false, [], {}),
+        stopDigging: () => {},
+        pathfinder: {
+            *getPathFromTo() { yield { result: { status: 'success', path: [] } }; },
+            setMovements() {},
+            stop() { calls.stopped = true; },
+            goto() {
+                bot.targetDigBlock = block;
+                return new Promise((resolve, reject) => {
+                    const done = setTimeout(() => { bot.targetDigBlock = null; bot.entity.position = new Vec3(5, 64, 0); resolve(); }, 1500);
+                    const watch = setInterval(() => {
+                        if (!calls.stopped) return;
+                        clearTimeout(done); clearInterval(watch);
+                        reject(new Error('stopped'));
+                    }, 50);
+                    setTimeout(() => clearInterval(watch), 1600);
+                });
+            },
+        },
+    };
+    return { bot, calls };
+}
+
+test('a walk through snow without a shovel goes on, and one through stone by hand stops', async () => {
+    // Load the game data the skills need, the way a real bot would on login.
+    setSettings({ ...settings, minecraft_version: version, minecraft_edition: 'java', host: '127.0.0.1', port: 1, auth: 'offline' });
+    const loader = initBot('GameData');
+    loader.on('error', () => {});
+    loader.emit('login');
+    loader.end();
+
+    const snow = diggingBot('snow');
+    assert.equal(await goToPosition(snow.bot, 5, 64, 0, 1), true);
+    assert.equal(snow.calls.stopped, false, 'snow breaks by hand in half a second');
+    assert.doesNotMatch(snow.bot.output, /Cannot break/);
+
+    const stone = diggingBot('stone');
+    assert.equal(await goToPosition(stone.bot, 5, 64, 0, 1), false);
+    assert.equal(stone.calls.stopped, true, 'stone by hand takes seven and a half seconds');
+    assert.match(stone.bot.output, /Cannot break stone with current tools/);
+});
+
+test('snow can\'t be harvested by hand but breaks quickly, which is what the check now weighs', () => {
+    const registry = minecraftData(version);
+    const Block = prismarineBlock(registry);
+    const snow = Block.fromStateId(registry.blocksByName.snow.defaultState, 0);
+    const stone = Block.fromStateId(registry.blocksByName.stone.defaultState, 0);
+    assert.ok(!snow.canHarvest(null));
+    assert.ok(snow.digTime(null, false, false, false, [], {}) <= 2000);
+    assert.ok(!stone.canHarvest(null));
+    assert.ok(stone.digTime(null, false, false, false, [], {}) > 2000);
+});

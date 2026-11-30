@@ -1295,12 +1295,17 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
         return true;
     }
     
+    // A block the held tool can't harvest still breaks, only slowly and with no drop: a snow layer by hand
+    // takes half a second, stone seven and a half. Stop only for the slow ones, so a walk over snowy ground
+    // isn't ended by the first snow layer in its way.
+    const SLOW_DIG_MS = 2000;
     const checkDigProgress = () => {
         if (bot.interrupt_code) return;
         if (bot.targetDigBlock) {
             const targetBlock = bot.targetDigBlock;
             const itemId = bot.heldItem ? bot.heldItem.type : null;
-            if (!targetBlock.canHarvest(itemId)) {
+            const slow = typeof bot.digTime === 'function' ? bot.digTime(targetBlock) > SLOW_DIG_MS : true;
+            if (!targetBlock.canHarvest(itemId) && slow) {
                 log(bot, `Pathfinding stopped: Cannot break ${targetBlock.name} with current tools.`);
                 bot.pathfinder.stop();
                 bot.stopDigging();
