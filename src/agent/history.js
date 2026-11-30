@@ -110,7 +110,7 @@ export class History {
             if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Memory file must contain an object');
             this.memory = typeof data.memory === 'string' ? data.memory : '';
             this.turns = Array.isArray(data.turns) ? data.turns.filter(t => t && ['system','user','assistant'].includes(t.role) && typeof t.content === 'string') : [];
-            this.agent.agentSystem?.restore(data.agent_system);
+            this.agent.agentSystem?.restore(data.agent_system, this.getHistory());
             console.log('Loaded memory:', this.memory);
             return data;
         } catch (error) {
