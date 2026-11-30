@@ -160,6 +160,18 @@ test('state saves atomically and restores durable goals, notes and same-world lo
     assert.equal(system.brain.goals.active()[0].name,'iron tools');assert.deepEqual(agent.restored,{home:[1,64,2]});
     agent.restored=null;agent.bot.worldIdentity='world-b';system.restore(data.agent_system);system.onSpawn();assert.equal(agent.restored,null);
 });
+test('each player request receives an error reply, while repeated supervision replies are suppressed', async t => {
+    const {system, agent, said} = setup(t);
+    agent.prompter.handleRequest = async () => { throw new Error('Andy temporarily unavailable'); };
+
+    await system.handleMessage('Player', 'First question');
+    await system.handleMessage('Player', 'Second question');
+    await system.handleMessage('Player', '[Supervision event] Status update');
+
+    assert.equal(said.length, 2);
+    assert.match(said[0][1], /try again shortly/);
+    assert.equal(said[0][1], said[1][1]);
+});
 test('Brain receives recent conversation restored from memory before it has been summarized', async t => {
     const {system, agent} = setup(t);
     const dir = mkdtempSync(path.join(tmpdir(), 'ce-brain-memory-'));

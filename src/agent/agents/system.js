@@ -42,8 +42,13 @@ export class AgentSystem {
         const interrupted=()=>generation!==this.generation||shouldInterrupt();
         const operation=this.pending.then(async()=>{
             if(interrupted()) return false;
-            if(!message.startsWith('[Supervision event]')) this.retasks=0;
-            if(this.agent.decisions?.enabled && !['system',this.agent.name,'ADMIN'].includes(source) && !message.startsWith('[Supervision event]')) {
+            const supervision = message.startsWith('[Supervision event]');
+            if (!supervision) {
+                this.retasks = 0;
+                // A reply to an earlier request must not silence the current one.
+                if (this.lastSaid?.source === source) this.lastSaid = null;
+            }
+            if(this.agent.decisions?.enabled && !['system',this.agent.name,'ADMIN'].includes(source) && !supervision) {
                 const triage=await this.agent.decisions.triage(source,message);
                 if(interrupted()) return false;
                 const named=message.toLowerCase().includes(String(this.agent.name).toLowerCase());
