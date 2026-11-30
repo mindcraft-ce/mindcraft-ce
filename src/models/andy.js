@@ -158,7 +158,7 @@ export class Andy {
         return await request;
     }
 
-    async send(endpoint, body) {
+    async send(endpoint, body, { signal } = {}) {
         const url = new URL(endpoint, this.base_url);
         const headers = { 'Content-Type': 'application/json' };
         const apiKey = hasKey('ANDY_API_KEY') ? getKey('ANDY_API_KEY') : null;
@@ -168,7 +168,8 @@ export class Andy {
         const request = new Request(url, {
             method: 'POST',
             headers,
-            body: JSON.stringify(body)
+            body: JSON.stringify(body),
+            signal
         });
         const res = await fetch(request);
         if (!res.ok) {
