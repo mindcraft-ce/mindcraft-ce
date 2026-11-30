@@ -1057,7 +1057,46 @@ export async function consume(bot, itemName="") {
 }
 
 
-export async function giveToPlayer(bot, itemType, username, num=1) {
+// A tossed stack carries a couple of blocks before it lands. Standing 2-3.5 blocks from the player
+// drops it at their feet; the old code backed away until the player was 5 blocks off, so the stack
+// landed short of a player who stayed still.
+const GIVE_STAND_MIN = 1.5;
+const GIVE_STAND_TARGET = 2.5;
+const GIVE_STAND_MAX = 3.5;
+const GIVE_BACKOFF_TARGET = 2;
+const GIVE_COLLECT_TIMEOUT_MS = 10000;
+const GIVE_POLL_MS = 100;
+
+// A player on a pillar needs more room: thrown from right below them the stack sails over the top.
+// Backing off to the normal 2.5-block toss distance drops it onto the pillar instead.
+const GIVE_ELEVATED_MIN = 2.2;
+
+export function giveStandingPlan(distance, { elevated = false } = {}) {
+    const min = elevated ? GIVE_ELEVATED_MIN : GIVE_STAND_MIN;
+    if (distance < min) return { action: 'backoff', distance: elevated ? GIVE_STAND_TARGET : GIVE_BACKOFF_TARGET };
+    if (distance > GIVE_STAND_MAX) return { action: 'approach', distance: GIVE_STAND_TARGET };
+    return { action: 'toss', distance };
+}
+
+// A GoalFollow on the player measures 3D distance, so it is already "satisfied" when the player is
+// two blocks above the bot. Walk to a point the same distance away horizontally instead.
+async function backOffHorizontally(bot, player, distance) {
+    const dx = bot.entity.position.x - player.position.x;
+    const dz = bot.entity.position.z - player.position.z;
+    const length = Math.hypot(dx, dz);
+    const ux = length > 0.001 ? dx / length : 1;
+    const uz = length > 0.001 ? dz / length : 0;
+    await goToPosition(bot, player.position.x + ux * distance, bot.entity.position.y,
+        player.position.z + uz * distance, 0.25);
+}
+
+function inventoryCount(bot, itemName) {
+    return bot.inventory.items()
+        .filter(item => item.name === itemName)
+        .reduce((total, item) => total + item.count, 0);
+}
+
+export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
     assertActionOwner(bot);
     /**
      * Give one of the specified item to the specified player
@@ -1069,63 +1108,125 @@ export async function giveToPlayer(bot, itemType, username, num=1) {
      * @example
      * await skills.giveToPlayer(bot, "oak_log", "player1");
      **/
+    const timeoutMs = options.collectTimeoutMs ?? GIVE_COLLECT_TIMEOUT_MS;
+    const pollMs = options.pollMs ?? GIVE_POLL_MS;
     if (bot.username === username) {
         log(bot, `You cannot give items to yourself.`);
         return false;
     }
-    let player = bot.players[username]?.entity
+    let player = bot.players[username]?.entity;
     if (!player) {
         log(bot, `Could not find ${username}.`);
         return false;
     }
-    await goToPlayer(bot, username, 3);
-    // if we are 2 below the player
-    if (bot.entity.position.y < player.position.y - 1) {
-        await goToPlayer(bot, username, 1);
+    const available = inventoryCount(bot, itemType);
+    if (available === 0) {
+        log(bot, `You do not have any ${itemType} to give ${username}.`);
+        return false;
     }
-    // if we are too close, make some distance
-    if (bot.entity.position.distanceTo(player.position) < 2) {
-        let too_close = true;
-        let start_moving_away = Date.now();
-        await moveAwayFromEntity(bot, player, 2);
-        while (too_close && !bot.interrupt_code) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-            too_close = bot.entity.position.distanceTo(player.position) < 5;
-            if (too_close) {
-                await moveAwayFromEntity(bot, player, 5);
-            }
-            if (Date.now() - start_moving_away > 3000) {
-                break;
-            }
-        }
-        if (too_close) {
-            log(bot, `Failed to give ${itemType} to ${username}, too close.`);
-            return false;
-        }
+    const requested = num === -1 ? available : Math.min(num, available);
+    if (num !== -1 && requested < num) {
+        log(bot, `You only have ${available} ${itemType}; giving ${requested}.`);
     }
 
-    await bot.lookAt(player.position);
-    if (await discard(bot, itemType, num)) {
-        let given = false;
-        bot.once('playerCollect', (collector, collected) => {
-            console.log(collected.name);
-            if (collector.username === username) {
-                log(bot, `${username} received ${itemType}.`);
-                given = true;
-            }
-        });
-        let start = Date.now();
-        while (!given && !bot.interrupt_code) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-            if (given) {
-                return true;
-            }
-            if (Date.now() - start > 3000) {
-                break;
-            }
+    // Measure the gap horizontally: a player two blocks up a pillar is only 1 block away in 3D when
+    // the bot is at their feet, and a 1-block throw carries the stack right over the pillar.
+    // Recheck once after moving: a 3D GoalFollow can stop short of the horizontal toss distance
+    // when the player is above the bot.
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const current = bot.players[username]?.entity ?? player;
+        const horizontal = Math.hypot(bot.entity.position.x - current.position.x,
+            bot.entity.position.z - current.position.z);
+        const elevated = current.position.y > bot.entity.position.y + 1.2;
+        const plan = giveStandingPlan(horizontal, { elevated });
+        if (plan.action === 'toss') break;
+        if (elevated) await backOffHorizontally(bot, current, plan.distance);
+        else if (plan.action === 'approach') await goToPlayer(bot, username, plan.distance);
+        else await moveAwayFromEntity(bot, current, plan.distance);
+    }
+    player = bot.players[username]?.entity ?? player;
+
+    // Aim at the player's eyes rather than their feet, so the arc still reaches them when they
+    // stand on a block or a pillar.
+    const eyeHeight = player.eyeHeight ?? Math.min(player.height ?? 1.62, 1.62);
+    await bot.lookAt(player.position.offset(0, eyeHeight, 0));
+
+    // Watch for our own stacks landing, and for the target player picking them up. Both listeners
+    // go on before the toss: the drop can land and be collected before discard() has even returned.
+    const origin = bot.entity.position.clone();
+    const known = new Set();
+    for (const entity of Object.values(bot.entities ?? {})) {
+        if (entity?.name === 'item') known.add(entity.id);
+    }
+    const dropped = new Map(); // item entity id -> stack size
+    const pending = new Set(); // spawned near us, item metadata not seen yet
+    const dropCount = entity => {
+        // entitySpawn arrives before the item metadata packet, and getDroppedItem() throws while
+        // the stack is still missing. Treat that as "wait for itemDrop" rather than crashing the bot.
+        try {
+            const item = typeof entity?.getDroppedItem === 'function' ? entity.getDroppedItem() : null;
+            return item?.name === itemType ? (item.count ?? 1) : 0;
+        }
+        catch {
+            return 0;
+        }
+    };
+    const trackDrop = entity => {
+        if (!entity || entity.name !== 'item' || entity.id == null) return;
+        if (known.has(entity.id) || dropped.has(entity.id)) return;
+        if (entity.position && entity.position.distanceTo(origin) > 4) return;
+        const count = dropCount(entity);
+        if (count > 0) {
+            dropped.set(entity.id, count);
+            pending.delete(entity.id);
+        }
+        else {
+            pending.add(entity.id);
+        }
+    };
+    let received = 0;
+    const onCollect = (collector, collected) => {
+        if (collector?.username !== username) return; // the bot picking up its own stack is not a gift
+        const id = collected?.id;
+        if (id == null) return;
+        let count = dropped.get(id);
+        if (count == null && pending.has(id)) {
+            count = dropCount(collected);
+            if (count > 0) pending.delete(id);
+        }
+        if (!count) return;
+        dropped.delete(id);
+        received += count;
+    };
+
+    bot.on('entitySpawn', trackDrop);
+    bot.on('itemDrop', trackDrop);
+    bot.on('playerCollect', onCollect);
+    try {
+        if (!await discard(bot, itemType, requested)) {
+            log(bot, `You do not have any ${itemType} to give ${username}.`);
+            return false;
+        }
+        // Stay put while the player collects: walking over our own stack would pick it back up.
+        bot.pathfinder?.setGoal?.(null);
+        const start = Date.now();
+        while (received < requested && !bot.interrupt_code) {
+            const remaining = timeoutMs - (Date.now() - start);
+            if (remaining <= 0) break;
+            await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, remaining)));
         }
     }
-    log(bot, `Failed to give ${itemType} to ${username}, it was never received.`);
+    finally {
+        bot.off('entitySpawn', trackDrop);
+        bot.off('itemDrop', trackDrop);
+        bot.off('playerCollect', onCollect);
+    }
+
+    if (received >= requested) {
+        log(bot, `${username} received ${received} ${itemType}.`);
+        return true;
+    }
+    log(bot, `${username} received ${received} of ${requested} ${itemType}; ${requested - received} still on the ground near you.`);
     return false;
 }
 
