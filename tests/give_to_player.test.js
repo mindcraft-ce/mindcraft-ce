@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: CC0-1.0
+// Handing items over used to listen for playerCollect only after the toss, and only for one event.
+// The bot often picked its own stack back up first, so the one listener was consumed by the bot and
+// the player was reported as never receiving the gift. These tests pin down the replacement.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import Vec3 from 'vec3';
+import { giveToPlayer, giveStandingPlan } from '../src/agent/library/skills.js';
+
+function makeBot({ playerPos = new Vec3(2.5, 64, 0), stacks = [{ name: 'dirt', count: 3 }] } = {}) {
+    const bot = new EventEmitter();
+    bot.username = 'andy';
+    bot.output = '';
+    bot.interrupt_code = false;
+    bot.entity = { id: 1, username: 'andy', name: 'player', position: new Vec3(0, 64, 0), height: 1.8, eyeHeight: 1.62 };
+    bot.entities = { 1: bot.entity };
+    bot.game = { gameMode: 'survival' };
+    const player = {
+        id: 2, username: 'SmokeTester', name: 'player', type: 'player',
+        position: playerPos.clone(), height: 1.8, eyeHeight: 1.62,
+    };
+    bot.players = { SmokeTester: { username: 'SmokeTester', entity: player } };
+    bot.modes = { isOn: () => false, pause() {} };
+    const slots = stacks.map((stack, slot) => ({ ...stack, slot, type: 3 }));
+    bot.inventory = {
+        items: () => slots.filter(Boolean),
+        findInventoryItem: name => slots.find(item => item?.name === name) ?? null,
+    };
+    bot.lookAt = async () => {};
+    bot.nextEntityId = 100;
+    bot.tossed = [];
+    bot.toss = async (type, metadata, count) => {
+        const slot = slots.findIndex(item => item?.type === type);
+        assert.notEqual(slot, -1, 'toss has an item to throw');
+        const thrown = slots[slot];
+        thrown.count -= count;
+        if (thrown.count === 0) slots[slot] = null;
+        // The server spawns the item entity: spawn packet first, then the item metadata packet.
+        // mineflayer's getDroppedItem() throws if it is read before that metadata arrives.
+        const dropped = { name: thrown.name, count };
+        let metadataReady = false;
+        const entity = {
+            id: bot.nextEntityId++, name: 'item', position: bot.entity.position.clone(),
+            getDroppedItem: () => {
+                if (!metadataReady) throw new TypeError("Cannot read properties of undefined (reading 'present')");
+                return dropped;
+            },
+        };
+        bot.tossed.push({ entity, count });
+        bot.emit('entitySpawn', entity);
+        metadataReady = true;
+        bot.emit('itemDrop', entity);
+        // A player standing on top of the landing spot can collect before toss() returns.
+        await bot.onToss?.(bot, entity);
+    };
+    return { bot, player };
+}
+
+test('the target player collecting the tossed stack returns true with the exact count', async () => {
+    const { bot, player } = makeBot();
+    // Emitting from inside toss() proves the listener was registered before the stack existed.
+    bot.onToss = (bot, entity) => bot.emit('playerCollect', player, entity);
+    const given = await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 500, pollMs: 10 });
+    assert.equal(given, true);
+    assert.match(bot.output, /SmokeTester received 3 dirt\./);
+    assert.doesNotMatch(bot.output, /still on the ground|never received/);
+});
+
+test('the bot picking its own stack back up is not counted as a gift', async () => {
+    const { bot } = makeBot();
+    bot.onToss = (bot, entity) => bot.emit('playerCollect', bot.entity, entity);
+    const given = await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 });
+    assert.equal(given, false);
+    assert.match(bot.output, /SmokeTester received 0 of 3 dirt; 3 still on the ground near you\./);
+    assert.doesNotMatch(bot.output, /received 3 dirt/);
+});
+
+test('someone else collecting the stack is not counted as a gift', async () => {
+    const { bot, player } = makeBot();
+    bot.onToss = (bot, entity) => bot.emit('playerCollect', { ...player, username: 'Bystander' }, entity);
+    const given = await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 });
+    assert.equal(given, false);
+    assert.match(bot.output, /received 0 of 3 dirt/);
+});
+
+test('a partial pickup reports how many arrived and how many are still on the ground', async () => {
+    const { bot, player } = makeBot({ stacks: [{ name: 'dirt', count: 2 }, { name: 'dirt', count: 1 }] });
+    bot.onToss = (bot, entity) => {
+        if (bot.tossed.length === 1) bot.emit('playerCollect', player, entity);
+    };
+    const given = await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 });
+    assert.equal(given, false);
+    assert.match(bot.output, /SmokeTester received 2 of 3 dirt; 1 still on the ground near you\./);
+});
+
+test('a timeout returns false and says the items are on the ground, never that they were never received', async () => {
+    const { bot } = makeBot();
+    const given = await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 });
+    assert.equal(given, false);
+    assert.match(bot.output, /SmokeTester received 0 of 3 dirt; 3 still on the ground near you\./);
+    assert.doesNotMatch(bot.output, /never received/);
+});
+
+test('a player on a pillar is measured horizontally, so a 3-block gap is still a toss, not an approach', async () => {
+    const { bot, player } = makeBot({ playerPos: new Vec3(3, 66, 0) });
+    bot.onToss = (bot, entity) => bot.emit('playerCollect', player, entity);
+    const given = await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 500, pollMs: 10 });
+    assert.equal(given, true, 'a 3-block horizontal gap is within toss range even 2 blocks up');
+    assert.match(bot.output, /SmokeTester received 3 dirt\./);
+});
+
+test('too close in means stepping back to toss range, not backing off to five blocks', () => {
+    for (const distance of [0.5, 1, 1.49]) {
+        const plan = giveStandingPlan(distance);
+        assert.equal(plan.action, 'backoff');
+        assert.ok(plan.distance >= 2 && plan.distance <= 3.5, `${plan.distance} is within toss range`);
+    }
+    assert.deepEqual(giveStandingPlan(1.5), { action: 'toss', distance: 1.5 });
+    assert.deepEqual(giveStandingPlan(3.5), { action: 'toss', distance: 3.5 });
+    assert.deepEqual(giveStandingPlan(8), { action: 'approach', distance: 2.5 });
+    // A player two blocks up needs the full 2.5 blocks of horizontal room, otherwise the stack
+    // passes over the pillar and lands behind it.
+    for (const distance of [1.58, 1.8, 2.1]) {
+        const plan = giveStandingPlan(distance, { elevated: true });
+        assert.equal(plan.action, 'backoff');
+        assert.equal(plan.distance, 2.5);
+    }
+    assert.deepEqual(giveStandingPlan(2.5, { elevated: true }), { action: 'toss', distance: 2.5 });
+});
