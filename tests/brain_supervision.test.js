@@ -160,6 +160,31 @@ test('state saves atomically and restores durable goals, notes and same-world lo
     assert.equal(system.brain.goals.active()[0].name,'iron tools');assert.deepEqual(agent.restored,{home:[1,64,2]});
     agent.restored=null;agent.bot.worldIdentity='world-b';system.restore(data.agent_system);system.onSpawn();assert.equal(agent.restored,null);
 });
+test('Brain receives recent conversation restored from memory before it has been summarized', async t => {
+    const {system, agent} = setup(t);
+    const dir = mkdtempSync(path.join(tmpdir(), 'ce-brain-memory-'));
+    t.after(() => rmSync(dir, {recursive: true, force: true}));
+    agent.self_prompter = {state: 'stopped', isStopped: () => true};
+    agent.task = {taskStartTime: 1};
+    const history = new History(agent);
+    history.memory_fp = path.join(dir, 'memory.json');
+    agent.history = history;
+    const priorTurn = {role: 'user', content: 'Player: Remember the passphrase cobalt lantern.'};
+    writeFileSync(history.memory_fp, JSON.stringify({memory: '', turns: [priorTurn]}));
+    history.load();
+    system.onSpawn();
+
+    let request;
+    agent.prompter.handleRequest = async (role, turns) => {
+        assert.equal(role, 'brain');
+        request = structuredClone(turns);
+        return ['cobalt lantern', []];
+    };
+    await system.handleMessage('Player', 'What passphrase did I ask you to remember?');
+
+    assert.deepEqual(request[0], priorTurn);
+    assert.match(request.at(-1).content, /What passphrase/);
+});
 test('restart reassesses a saved objective against fresh inventory instead of replaying work',async t=>{
     const {system,agent,said,counts}=setup(t,[turn(call('completeGoal',{name:'logs'}),call('say',{message:'The logs are already here.'}),call('wait'))]);
     agent.bot.inventory.items=()=>[{name:'oak_log',count:3}];

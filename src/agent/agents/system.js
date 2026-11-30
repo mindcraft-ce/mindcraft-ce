@@ -245,7 +245,15 @@ export class AgentSystem {
     snapshot() {return {version:1,goals:this.brain.goals.toJSON(),notes:this.rp.playerNotes,locations:this.agent.memory_bank?.getJson?.(),
         directive:this.currentDirective,lastDirective:this.lastDirective,scope:this.scope()};}
     scope() {return `${settings.host}:${settings.port}/${settings.world_id||this.agent.bot?.worldIdentity||'unknown'}/${this.agent.bot?.game?.dimension||'unknown'}`;}
-    restore(state) {if(state?.version===1) this.saved=state;}
+    restore(state, turns = []) {
+        if (state?.version === 1) this.saved = state;
+        if (this.agent.prompter.use_brain && turns.length) {
+            this.brain.message_history.push(...turns, {
+                role: 'system',
+                content: 'The preceding conversation is from before the restart. Use it for context. Reassess any prior work against the current world and the latest request before taking action.'
+            });
+        }
+    }
     onSpawn() {
         this.ready=true;
         if(this.saved) {
