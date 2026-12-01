@@ -1151,6 +1151,23 @@ export async function searchPath(bot, movements, goal, timeoutMs) {
     return last;
 }
 
+// Snow drops nothing without a shovel, but it breaks by hand in a moment, and snowy ground is full of it: a walk
+// that stopped for snow ended at the first snow layer in its way. So snow is dug whatever is in hand. Only snow:
+// another block the tool can't harvest still stops the walk, however quickly it would break, since digging it
+// wastes it (diamond ore with a gold pickaxe breaks in about a second and drops nothing).
+const SNOW = new Set(['snow', 'snow_block', 'powder_snow']);
+
+/**
+ * Would goToPosition stop a walk that digs this block with the best tool the bot has: one it can't harvest, and
+ * not snow? Route planning leaves such blocks out, so a route goes round stone the bot has no pickaxe for instead
+ * of planning through it and being stopped at the first block, again on every try.
+ */
+function walkStopsAt(bot, block) {
+    if (!block?.type || typeof block.canHarvest !== 'function' || SNOW.has(block.name)) return false;
+    const tool = bot.pathfinder?.bestHarvestTool?.(block) ?? null;
+    return !block.canHarvest(tool ? tool.type : null);
+}
+
 export async function goToGoal(bot, goal) {
     assertActionOwner(bot);
     /**
@@ -1170,6 +1187,10 @@ export async function goToGoal(bot, goal) {
     nonDestructiveMovements.digCost = 10;
 
     const destructiveMovements = new pf.Movements(bot);
+    // Neither digs what goToPosition would stop it digging (walkStopsAt): the route goes round it instead.
+    for (const movements of [nonDestructiveMovements, destructiveMovements]) {
+        movements.exclusionAreasBreak?.push(block => (walkStopsAt(bot, block) ? 100 : 0));
+    }
 
     let final_movements = destructiveMovements;
 
@@ -1295,11 +1316,6 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
         return true;
     }
     
-    // Snow drops nothing without a shovel, but it breaks by hand in a moment, and snowy ground is full of it: a
-    // walk that stopped for snow ended at the first snow layer in its way. So snow is dug whatever is in hand. Only
-    // snow: another block the tool can't harvest still stops the walk, however quickly it would break, since
-    // digging it wastes it (diamond ore with a gold pickaxe breaks in about a second and drops nothing).
-    const SNOW = new Set(['snow', 'snow_block', 'powder_snow']);
     const checkDigProgress = () => {
         if (bot.interrupt_code) return;
         if (bot.targetDigBlock) {
