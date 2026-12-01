@@ -15,8 +15,9 @@ import { goToPosition } from '../src/agent/library/skills.js';
 
 const version = '1.21.11';
 
-// A bot whose pathfinder, once it sets off, digs `blockName` for a while and then arrives, unless stopped.
-function diggingBot(blockName) {
+// A bot whose pathfinder, once it sets off, digs `blockName` for a while and then arrives, unless stopped. It holds
+// `heldName`, or nothing.
+function diggingBot(blockName, heldName = null) {
     const registry = minecraftData(version);
     const Block = prismarineBlock(registry);
     const block = Block.fromStateId(registry.blocksByName[blockName].defaultState, 0);
@@ -27,11 +28,11 @@ function diggingBot(blockName) {
         game: { minY: -64 },
         entity: { position: new Vec3(0, 64, 0) },
         output: '',
-        heldItem: null,
+        heldItem: heldName ? { type: registry.itemsByName[heldName].id, name: heldName } : null,
         modes: { isOn: () => false },
         blockAt: () => null,
-        // As mineflayer works it out: with nothing in hand, on the ground, out of water.
-        digTime: target => target.digTime(null, false, false, false, [], {}),
+        // As mineflayer works it out: with what is in hand, on the ground, out of water.
+        digTime: target => target.digTime(heldName ? registry.itemsByName[heldName].id : null, false, false, false, [], {}),
         stopDigging: () => {},
         pathfinder: {
             *getPathFromTo() { yield { result: { status: 'success', path: [] } }; },
@@ -71,9 +72,29 @@ test('a walk through snow without a shovel goes on, and one through stone by han
     assert.equal(await goToPosition(stone.bot, 5, 64, 0, 1), false);
     assert.equal(stone.calls.stopped, true, 'stone by hand takes seven and a half seconds');
     assert.match(stone.bot.output, /Cannot break stone with current tools/);
+
+    // A full snow block too, which a route digs through where a layer would be walked over.
+    const block = diggingBot('snow_block');
+    assert.equal(await goToPosition(block.bot, 5, 64, 0, 1), true);
+    assert.equal(block.calls.stopped, false, 'a snow block breaks by hand in a moment');
 });
 
-test('snow can\'t be harvested by hand but breaks quickly, which is what the check now weighs', () => {
+test('a block the tool can\'t harvest stops the walk even when it would break quickly, so it isn\'t wasted', async () => {
+    // Diamond ore with a gold pickaxe breaks in about a second and drops nothing: dug, the diamond is gone.
+    const registry = minecraftData(version);
+    const Block = prismarineBlock(registry);
+    const ore = Block.fromStateId(registry.blocksByName.diamond_ore.defaultState, 0);
+    const gold = registry.itemsByName.golden_pickaxe.id;
+    assert.ok(!ore.canHarvest(gold));
+    assert.ok(ore.digTime(gold, false, false, false, [], {}) <= 2000, 'it is quick to break');
+
+    const { bot, calls } = diggingBot('diamond_ore', 'golden_pickaxe');
+    assert.equal(await goToPosition(bot, 5, 64, 0, 1), false);
+    assert.equal(calls.stopped, true, 'the walk stopped before the ore was dug');
+    assert.match(bot.output, /Cannot break diamond_ore with current tools/);
+});
+
+test('snow can\'t be harvested by hand but breaks quickly, which is why the check lets it be dug', () => {
     const registry = minecraftData(version);
     const Block = prismarineBlock(registry);
     const snow = Block.fromStateId(registry.blocksByName.snow.defaultState, 0);

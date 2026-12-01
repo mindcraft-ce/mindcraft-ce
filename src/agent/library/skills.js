@@ -1295,17 +1295,17 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
         return true;
     }
     
-    // A block the held tool can't harvest still breaks, only slowly and with no drop: a snow layer by hand
-    // takes half a second, stone seven and a half. Stop only for the slow ones, so a walk over snowy ground
-    // isn't ended by the first snow layer in its way.
-    const SLOW_DIG_MS = 2000;
+    // Snow drops nothing without a shovel, but it breaks by hand in a moment, and snowy ground is full of it: a
+    // walk that stopped for snow ended at the first snow layer in its way. So snow is dug whatever is in hand. Only
+    // snow: another block the tool can't harvest still stops the walk, however quickly it would break, since
+    // digging it wastes it (diamond ore with a gold pickaxe breaks in about a second and drops nothing).
+    const SNOW = new Set(['snow', 'snow_block', 'powder_snow']);
     const checkDigProgress = () => {
         if (bot.interrupt_code) return;
         if (bot.targetDigBlock) {
             const targetBlock = bot.targetDigBlock;
             const itemId = bot.heldItem ? bot.heldItem.type : null;
-            const slow = typeof bot.digTime === 'function' ? bot.digTime(targetBlock) > SLOW_DIG_MS : true;
-            if (!targetBlock.canHarvest(itemId) && slow) {
+            if (!targetBlock.canHarvest(itemId) && !SNOW.has(targetBlock.name)) {
                 log(bot, `Pathfinding stopped: Cannot break ${targetBlock.name} with current tools.`);
                 bot.pathfinder.stop();
                 bot.stopDigging();
