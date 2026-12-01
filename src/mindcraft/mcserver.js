@@ -201,8 +201,15 @@ export async function getServer(host, port, version) {
 
     if (!isSupported)
         throw new Error(`MC server was found ${serverString}, but version is unsupported. Supported versions are: ${mc.supportedVersions.join(', ')}.`);
-    else if (version !== 'auto' && server.version !== version)
-        throw new Error(`MC server was found ${serverString}, but version is incorrect. Expected ${version}, but found ${server.version}. Check the server version in settings.js.`);
+    else if (version !== 'auto' && server.version !== version) {
+        if (mc.supportedVersions.includes(server.version)) {
+            throw new Error(`MC server was found ${serverString}, but version is incorrect. Expected ${version}, but found ${server.version}. Check the server version in settings.js.`);
+        }
+        // The detected version is not supported by this client library, so this is
+        // most likely a protocol-translating proxy (e.g. ViaProxy) reporting the
+        // backend server version. Keep going with the configured client version.
+        console.warn(`MC server was found ${serverString}, but reports a version this client cannot speak directly. Assuming a protocol-translating proxy; using configured version ${version}.`);
+    }
     else
         console.log(`MC server found. ${serverString}`);
 
