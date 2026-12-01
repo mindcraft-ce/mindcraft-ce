@@ -364,6 +364,11 @@
         "default": true,
         "description": "Include the far-features line from previously seen ground in the TOPOGRAPHY block."
     },
+    "topography_routing": {
+        "type": "boolean",
+        "default": true,
+        "description": "Route far !goToCoordinates and !goToRememberedPlace targets over the map. Only applies when cartography_enabled is on."
+    },
     "topography_max_chars": {
         "type": "number",
         "default": 1200,

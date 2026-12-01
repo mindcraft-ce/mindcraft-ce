@@ -154,6 +154,7 @@ const settings = {
     "topography_feed": "bot", // "bot" forwards loaded chunks; "off" disables the feed
     "topography_debug": false,
     "topography_far_line": true,
+    "topography_routing": true, // route far go-to targets over the map (needs cartography_enabled)
     "topography_max_chars": 1200,
     "topography_render_chunks": 16,
     "topography_perception_materials": false,
