@@ -155,6 +155,20 @@ export class Prompter {
             this.embedding_model = createModel({api: chat_model_profile.api});
         }
 
+        // One chat line per bot session, whichever Andy model hits the anonymous limit.
+        let andyLimitAnnounced = false;
+        const announceAndyLimit = (message) => {
+            if (andyLimitAnnounced) return true;
+            const bot = this.agent?.bot;
+            if (!bot || typeof bot.chat !== 'function') return false;
+            bot.chat(message);
+            andyLimitAnnounced = true;
+            return true;
+        };
+        for (const model of [this.chat_model, this.brain_model, this.task_model, this.rp_model, this.code_model, this.vision_model, this.embedding_model]) {
+            if (typeof model?.setRateLimitNotice === 'function') model.setRateLimitNotice(announceAndyLimit);
+        }
+
         this.skill_libary = new SkillLibrary(agent, this.embedding_model);
         mkdirSync(`./bots/${name}`, { recursive: true });
         writeFileSync(`./bots/${name}/last_profile.json`, JSON.stringify(this.profile, null, 4), (err) => {
