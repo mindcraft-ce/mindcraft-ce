@@ -12,6 +12,8 @@ const defaults = {
 
 export function normalizeToolResponse(text, calls = []) {
     if (text != null && typeof text !== 'string') throw new Error('Provider returned non-text completion content');
+    // OpenAI-compatible providers may send "tool_calls": null for a plain text answer.
+    calls ??= [];
     if (!Array.isArray(calls)) throw new Error('Provider returned an invalid tool call list');
     const normalized = calls.map(call => ({
         ...call, id: call.id || randomUUID(), name: call.name || call.function?.name,

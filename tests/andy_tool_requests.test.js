@@ -19,3 +19,14 @@ test('cancelling an Andy native request aborts its HTTP transport', async t => {
         error => error === reason
     );
 });
+
+test('a text answer with "tool_calls": null is a normal reply, not an invalid tool call list', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: "I'm here, Steve.", tool_calls: null, refusal: null } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    const [text, calls] = await sendToolRequest(provider, [{ role: 'user', content: 'andy, come here' }], 'system', [], null, {});
+    assert.equal(text, "I'm here, Steve.");
+    assert.deepEqual(calls, []);
+});
