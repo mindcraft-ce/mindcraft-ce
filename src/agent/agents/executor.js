@@ -50,6 +50,10 @@ export class ExecutorCodeAgent {
 
             try {
                 const result = await this._executeCode(response.function_body);
+                if (result?.status && !['ok', 'partial'].includes(result.status)) {
+                    log.warn('Execution stopped:', result.text);
+                    return result;
+                }
                 log.info('Execution succeeded.');
                 return result || 'Code executed successfully.';
             } catch (error) {
@@ -113,8 +117,11 @@ export class ExecutorCodeAgent {
             { timeout: settings.code_timeout_mins }
         );
 
-        if (code_return.interrupted && !code_return.timedout)
-            return 'Code execution was interrupted.';
+        // The action manager captures exceptions and returns a structured
+        // failure. Preserve it instead of reporting the error text as success.
+        // Do not retry here: the code may already have changed the world.
+        if (code_return.status && !['ok', 'partial'].includes(code_return.status))
+            return code_return;
 
         return result || code_return.message || 'Code executed.';
     }

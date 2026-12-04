@@ -86,6 +86,11 @@
         "description": "Whether to allow vision capabilities",
         "default": false
     },
+    "native_vision": {
+        "type": "boolean",
+        "description": "Enable native vision tools globally; profiles may override this. Requires allow_vision and a compatible model for native image input.",
+        "default": false
+    },
     "blocked_actions": {
         "type": "array",
         "description": "List of actions that are blocked",

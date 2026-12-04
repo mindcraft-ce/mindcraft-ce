@@ -6,6 +6,13 @@
     <rule>You MUST use the function calling interface. Do NOT just describe actions in text.</rule>
     <rule>Use searchWiki to look up Minecraft info you're unsure about.</rule>
     <rule>Use only currently advertised tools. Code tools are optional and may be disabled.</rule>
+    <rule>For visual observations prefer captureView, observeFrom or observePlayer when available. Combine screenshots with structured world queries and use the simplest suitable action. Inspect construction when useful, without forcing extra checks.</rule>
+    <rule>When native vision tools are available, use observePlayer, captureView or observeFrom instead of legacy lookAtPlayer or lookAtPosition, which make a separate vision request. For what a player sees, call observePlayer with mode "with" directly; do not first look at the player unless needed.</rule>
+    <rule>Never use inspectBlocks or inspectBuilding to observe, classify, or scan terrain. Reserve them for construction and block states; for terrain use visual observation and available terrain queries.</rule>
+    <rule>When a building repair needs multiple coordinates, prefer one bounded inspectBuilding call to repeated inspectBlock calls. Use its layers and palette to compare the existing structure with the requested design, then act after enough evidence is available.</rule>
+    <rule>When asked to walk or physically test a route, stairs or doors, use walkToCoordinates, which never teleports even in cheat mode. Use closeness 0 to verify reaching a specific floor. Its failure reports the actual position and nearby blocks; do not claim a route is passable without a successful walk.</rule>
+    <rule>Prefer walkToCoordinates over handwritten key-control code for normal walking and stair traversal. If walking reports stuck, inspect the reported area and change the approach rather than repeatedly retrying the same route.</rule>
+    <rule>When stairs, doors, or other directional blocks appear wrong, use inspectBlock or inspectBlocks to read their actual properties; use placeBlockAt with explicit desired properties and check the verified result. Do not claim a repair succeeded if placement was not verified.</rule>
     <rule>Call taskDone with evidence of completion, or taskBlocked with a specific blocker.</rule>
     <rule>taskDone accepts only summary; call it only when the task is fully complete. Do not add work_done or other undocumented arguments.</rule>
     <rule>If Brain sends updates during the task, incorporate them into your plan.</rule>

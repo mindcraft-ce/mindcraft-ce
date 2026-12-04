@@ -189,6 +189,60 @@ test('native agent serializes overlapping conversations and stop invalidates que
     assert.equal(count, 1);
 });
 
+test('single-agent work answers a player update without waiting for the original loop to finish', async () => {
+    setSettings({agent_max_steps: 5});
+    let release;
+    const firstReply = new Promise(resolve => {release = resolve;});
+    const requests = [], replies = [];
+    const agent = {name:'TestBot', bot:{}, history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async history=>{
+            requests.push(structuredClone(history));
+            if (requests.length===1) return firstReply;
+            if (requests.length===2) return ['正在建造墙壁。',[]];
+            return ['我会继续建造。',[]];
+        }},routeResponse:async(source,text)=>replies.push({source,text})};
+    const system=new AgentSystem(agent);
+    const work=system.handleMessage('Player','build',()=>false,5);
+    await new Promise(resolve=>setImmediate(resolve));
+    await system.handleMessage('Player','进度怎么样？',()=>false,5);
+    assert.equal(requests.length,1);
+    release(['', [{id:'s',name:'stats',arguments:{}}]]);
+    await work;
+    assert.ok(requests[1].some(turn=>String(turn.content).includes('进度怎么样？')));
+    assert.ok(replies.some(reply=>reply.source==='Player' && reply.text==='正在建造墙壁。'));
+    assert.ok(requests[2].some(turn=>String(turn.content).includes('Continue the active task')));
+});
+
+test('a message received during a running tool is handled after that tool ends', async t => {
+    setSettings({agent_max_steps:5});
+    const command=getCommand('!stay'), original=command.perform;
+    let finishTool;
+    const waiting=new Promise(resolve=>{finishTool=resolve;});
+    command.perform=async()=>{await waiting;return 'done';};
+    t.after(()=>{command.perform=original;});
+    let toolStarted;
+    const started=new Promise(resolve=>{toolStarted=resolve;});
+    const perform=command.perform;
+    command.perform=async(...args)=>{toolStarted();return perform(...args);};
+    const requests=[], replies=[];
+    const agent={name:'TestBot',bot:{},history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async history=>{
+            requests.push(structuredClone(history));
+            if(requests.length===1) return ['', [{id:'wait',name:'stay',arguments:{type:1}}]];
+            if(requests.length===2) return ['现在正在建造。',[]];
+            return ['继续工作。',[]];
+        }},routeResponse:async(source,text)=>replies.push({source,text})};
+    const system=new AgentSystem(agent);
+    const work=system.handleMessage('Player','build',()=>false,5);
+    await started;
+    await system.handleMessage('Player','怎么样啦？',()=>false,5);
+    assert.equal(replies.length,0);
+    finishTool();
+    await work;
+    assert.ok(requests[1].some(turn=>String(turn.content).includes('怎么样啦？')));
+    assert.ok(replies.some(reply=>reply.text==='现在正在建造。'));
+});
+
 test('generated augments require explicit code permission and registries are bot-scoped', async () => {
     setSettings({allow_insecure_coding: false});
     await assert.rejects(new CodeAgent({}).generateAugment({}), /disabled/);

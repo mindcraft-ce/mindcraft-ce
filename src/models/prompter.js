@@ -368,7 +368,7 @@ export class Prompter {
         let text, calls;
         try {
             [text, calls] = await this.usage.run(role, () => Promise.race([
-                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal,role}),
+                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal,role, maxContextImages:this.profile.max_context_images ?? 4}),
                 new Promise((_, reject) => {
                     abort = () => reject(signal.reason);
                     signal.addEventListener('abort', abort, {once:true});

@@ -8,7 +8,13 @@ export class VisionInterpreter {
         this.allow_vision = allow_vision;
         this.fp = './bots/'+agent.name+'/screenshots/';
         if (allow_vision) {
-            this.camera = new Camera(agent.bot, this.fp);
+            const profile = agent.prompter?.profile || {};
+            try {
+                this.camera = new Camera(agent.bot, this.fp, {width:profile.vision_image_width, height:profile.vision_image_height, quality:profile.vision_image_quality, maxContextImages:profile.max_context_images});
+            } catch (error) {
+                this.cameraError = error;
+                console.error('Camera initialization failed:', error.message);
+            }
         }
     }
 
@@ -78,4 +84,4 @@ export class VisionInterpreter {
             return `Error reading image: ${error.message}`;
         }
     }
-} 
+}

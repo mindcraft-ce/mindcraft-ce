@@ -1,16 +1,23 @@
 import { executeTool, getToolDefinitions, isToolAction } from '../commands/tool_registry.js';
-import { toolCallMessage } from '../../models/_tool_request.js';
+import { toolCallMessage, supportsToolImages } from '../../models/_tool_request.js';
 import settings from '../settings.js';
 import { asToolResult, toolResult, toolResultText } from '../tool_result.js';
 import { ToolNarrator } from '../narration.js';
 import { parseObject, chatText, functionTool, validateArguments } from './structured.js';
 import { playerNarration, problemMessage } from '../user_messages.js';
+import { readFile } from 'node:fs/promises';
 
 const controls = [
     functionTool('taskDone','Declare the assigned objective complete, with factual evidence.',{summary:{type:'string'}},[]),
     functionTool('taskBlocked','Return control to the Brain with a specific blocker after reasonable recovery attempts.',{reason:{type:'string'}}),
     functionTool('requestTools','Request additional available tools for this directive.',{names:{type:'array',items:{type:'string'}},reason:{type:'string'}},['names']),
 ];
+
+// A conservative guard for explicit terrain-observation requests. Keep this
+// scoped to the active objective rather than older conversation history.
+export function isTerrainObservationRequest(text) {
+    return /地形|地貌|地势|地勢|地形图|terrain|landscape|landforms?|topography/i.test(String(text || ''));
+}
 
 export class TaskAgent {
     constructor(agent, messageQueue) {
@@ -35,12 +42,14 @@ export class TaskAgent {
     }
     async runLoop(history,prompt=null,conversation=true,shouldInterrupt=()=>false,maxSteps=settings.agent_max_steps??50) {
         if(!Number.isSafeInteger(maxSteps)||maxSteps<1) throw new Error('agent_max_steps must be a positive integer');
-        let usedTool=false,noTools=0;
+        let usedTool=false,noTools=0,pendingPlayerReply=null;
         let executed=0;
         const callLimit=settings.agent_max_tool_calls??80;
         const batchLimit=settings.max_tool_calls_per_response??12;
         if(!Number.isSafeInteger(callLimit)||callLimit<1||!Number.isSafeInteger(batchLimit)||batchLimit<1) throw new Error('Tool call limits must be positive integers');
         const wasRunning=this.is_running;
+        const latestUser = [...history].reverse().find(turn => turn.role === 'user');
+        let terrainObservation = isTerrainObservationRequest(conversation ? latestUser?.content : this.currentTaskDescription);
         this.is_running=true;
         let narrator;
         try {
@@ -49,12 +58,21 @@ export class TaskAgent {
             this.requestRole=conversation?'conversation':'task';
             for(let step=1;step<=maxSteps;step++) {
                 this.currentStep=step;
-                for(const item of this.messageQueue?.drain()||[]) {
+                const updates = conversation
+                    ? (pendingPlayerReply ? [] : [this.messageQueue?.dequeue()].filter(Boolean))
+                    : (this.messageQueue?.drain() || []);
+                for(const item of updates) {
                     if(item.type==='cancel') this.cancelTask();
-                    else history.push({role:'user',content:`[Update from ${item.source}]: ${item.message}`});
+                    else {
+                        if (isTerrainObservationRequest(item.message)) terrainObservation = true;
+                        history.push({role:'user',content:`[Update from ${item.source}]: ${item.message}\nAnswer this player directly before continuing the task.`});
+                        if (conversation) pendingPlayerReply=item.source;
+                    }
                 }
                 if(this.cancelJob||shouldInterrupt()) break;
-                const available=getToolDefinitions(this.agent);
+                // Terrain observation must not turn into a detailed block scan,
+                // even if the model invents a call or asks for extra tools.
+                const available=getToolDefinitions(this.agent).filter(t => !(terrainObservation && ['inspectBlocks','inspectBuilding'].includes(t.function.name)));
                 const definitions=available.filter(t=>!this.allowedTools||this.allowedTools.has(t.function.name)||!isToolAction(this.agent,t.function.name));
                 if(!conversation) definitions.push(...controls);
                 narrator.startThinking();
@@ -68,7 +86,10 @@ export class TaskAgent {
                 const recorded=[text,...calls.map(c=>`Tool call ${c.name}: ${JSON.stringify(c.arguments)}`)].filter(Boolean).join('\n');
                 if(recorded) await this.agent.history?.add(this.agent.name,recorded);
                 if(this.cancelJob||shouldInterrupt()) break;
-                await narrator.assistant(visible,{hasCalls:calls.length>0,question:parsed?.input_from_user_needed===true});
+                const answeredPlayer = Boolean(pendingPlayerReply && visible);
+                if (answeredPlayer) narrator.source=pendingPlayerReply;
+                await narrator.assistant(visible,{hasCalls:calls.length>0,question:answeredPlayer||parsed?.input_from_user_needed===true});
+                if (answeredPlayer) {pendingPlayerReply=null;narrator.source=this.source;}
                 let handoff=null;
                 let batchExecuted=0;
                 for(const call of calls) {
@@ -105,8 +126,20 @@ export class TaskAgent {
                         }
                     } catch(error) {result=toolResult('failed',error.message,error.code||'error');}
                     if(this.cancelJob||shouldInterrupt()) break;
+                    const currentModel = conversation ? this.agent.prompter.chat_model : (this.model || this.agent.prompter.task_model || this.agent.prompter.chat_model);
+                    if (result.attachments?.length && !supportsToolImages(currentModel)) {
+                        const vision = this.agent.prompter.vision_model;
+                        if (this.agent.prompter.profile?.vision_model && vision?.sendVisionRequest) {
+                            try {
+                                const image = await readFile(result.attachments[0].path);
+                                const description = await vision.sendVisionRequest([], 'Describe this first-person Minecraft screenshot accurately.', image);
+                                result = {...result, text: `${result.text}\n[Separate vision model text fallback]: ${description}`, attachments: []};
+                            } catch (error) { result = {...result, text:`${result.text}\n[Vision fallback failed: ${error.message}]`, attachments: []}; }
+                        } else result = {...result, text:`${result.text}\n[Image saved; this model has no configured native vision or separate vision model.]`, attachments: []};
+                    }
                     const content=toolResultText(result);
-                    history.push({role:'tool',name:call.name,tool_call_id:call.id,content});
+                    history.push({role:'tool',name:call.name,tool_call_id:call.id,content,
+                        ...(result.attachments?.length ? {attachments:result.attachments} : {})});
                     await this.agent.history?.add('system',`${call.name}: ${content}`);
                     this.lastResults.push({name:call.name,...result});this.lastResults=this.lastResults.slice(-8);
                     if(!control) await narrator.afterTool(result,call);
@@ -116,6 +149,11 @@ export class TaskAgent {
                 if(handoff) return {...handoff,steps:step,usedTool};
                 if(executed>=callLimit) return {chat_response:"I'm having trouble finishing this. Could you give me a smaller next step?",steps:step,work_done:false,usedTool};
                 if(!calls.length) {
+                    if (conversation && this.messageQueue?.hasItems()) continue;
+                    if (conversation && answeredPlayer && step < maxSteps) {
+                        history.push({role:'user',content:'Continue the active task if appropriate given the latest player message; otherwise follow that message. If nothing else is needed, finish.'});
+                        continue;
+                    }
                     if(conversation) return {chat_response:visible,steps:step,work_done:true,usedTool};
                     if(parsed?.work_done===true) return {chat_response:visible,steps:step,work_done:true,usedTool};
                     noTools++;
@@ -128,7 +166,8 @@ export class TaskAgent {
                     history.push({role:'user',content:'Continue the next concrete step with native tools, or call taskDone/taskBlocked with evidence.'});
                 } else noTools=0;
             }
-            return {chat_response:this.cancelJob||shouldInterrupt()?'':"I'm having trouble finishing this. Could you give me a smaller next step?",steps:this.currentStep,work_done:false,usedTool};
+            const hasUpdates=conversation&&this.messageQueue?.hasItems();
+            return {chat_response:this.cancelJob||shouldInterrupt()||hasUpdates?'':"I'm having trouble finishing this. Could you give me a smaller next step?",steps:this.currentStep,work_done:false,usedTool};
         } catch(error) {
             if(this.cancelJob||shouldInterrupt()) return {chat_response:'',steps:this.currentStep,work_done:false,usedTool};
             throw error;

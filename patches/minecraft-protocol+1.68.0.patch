@@ -1,0 +1,19 @@
+diff --git a/node_modules/minecraft-protocol/src/client/chat.js b/node_modules/minecraft-protocol/src/client/chat.js
+index 579aac0..9cdc655 100644
+--- a/node_modules/minecraft-protocol/src/client/chat.js
++++ b/node_modules/minecraft-protocol/src/client/chat.js
+@@ -382 +382 @@ module.exports = function (client, options) {
+-  function getAcknowledgements () {
++  function getAcknowledgements (commit = true) {
+@@ -392 +392 @@ module.exports = function (client, options) {
+-        message.pending = false
++        if (commit) message.pending = false
+@@ -414 +413,0 @@ module.exports = function (client, options) {
+-        const { acknowledged, acknowledgements } = getAcknowledgements()
+@@ -415,0 +415,3 @@ module.exports = function (client, options) {
++        // Since 1.20.5 an unsigned chat_command has no acknowledgement fields.
++        const carriesAcknowledgements = canSign || !mcData.supportFeature('seperateSignedChatCommandPacket')
++        const { acknowledged, acknowledgements } = getAcknowledgements(carriesAcknowledgements)
+@@ -426 +428 @@ module.exports = function (client, options) {
+-        client._lastSeenMessages.pending = 0
++        if (carriesAcknowledgements) client._lastSeenMessages.pending = 0

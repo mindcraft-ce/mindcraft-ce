@@ -4,6 +4,15 @@ Movement dependencies are pinned in `package-lock.json`. `npm ci` applies these
 patches automatically and fails if a patch no longer applies. After upgrading a
 patched package, compare its upstream source before rebasing or removing the patch.
 
+## Minecraft-protocol 1.68.0
+
+On 1.20.5 and later, unsigned `chat_command` packets do not include chat
+acknowledgements. Preserve the pending acknowledgement counter and per-message
+state until a packet actually carries them. Without this, a command such as
+`/tp` followed by chat may produce `multiplayer.disconnect.chat_validation_failed`.
+The counter change follows [upstream issue #1541](https://github.com/PrismarineJS/node-minecraft-protocol/issues/1541)
+and its proposed fix; the pending state is likewise left intact for unsigned commands.
+
 ## Pathfinder 2.4.5
 
 This is the latest published npm release checked on September 30, 2026. The patch
@@ -91,3 +100,8 @@ Modern enchantment components contain registry IDs and levels inside an
 by Mineflayer and prismarine-block, including stored book enchantments. This
 prevents enchanted mining tools from throwing during dig-time calculation and
 allows callers to distinguish Silk Touch from Fortune.
+
+## Prismarine-viewer 1.33.0
+
+Treat only actual air block names as invisible. A substring check for `air`
+also matched every `*_stairs` block, leaving staircases out of screenshots.
