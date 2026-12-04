@@ -125,3 +125,32 @@ test('terrain tasks cannot call or re-request inspectBlocks; construction tasks 
     assert.ok(available.some(t=>t.function.name==='inspectBlocks'));
     assert.ok(available.some(t=>t.function.name==='inspectBuilding'));
 });
+
+test('mixed terrain and construction objectives keep inspection available', async () => {
+    const objective = '\u5148\u770b\u5730\u5f62\uff0c\u518d\u68c0\u67e5\u623f\u5b50\u7684\u697c\u68af';
+    assert.equal(isTerrainObservationRequest(objective), false);
+    assert.equal(isTerrainObservationRequest('Inspect terrain, then check the stairs'), false);
+    let available;
+    const task = new TaskAgent({name:'Andy', prompter:{profile:{}, requestTools:(_history,_prompt,tools)=>{
+        available=tools;
+        return ['', [{id:'done',name:'taskDone',arguments:{summary:'done'}}]];
+    }},routeResponse:async()=>{}});
+    await task.performTask(objective);
+    assert.ok(available.some(t=>t.function.name==='inspectBuilding'));
+});
+
+test('a construction update restores inspection tools after a terrain-only objective', async () => {
+    const queue = {items:[], drain() { return this.items.splice(0); }};
+    let step=0;
+    const agent={name:'Andy',prompter:{profile:{},requestTools:(_history,_prompt,tools)=>{
+        if (++step===1) {
+            assert.ok(!tools.some(t=>t.function.name==='inspectBuilding'));
+            queue.items.push({type:'context',source:'player',message:'\u68c0\u67e5\u697c\u68af'});
+            return ['', [{id:'request',name:'requestTools',arguments:{names:[]}}]];
+        }
+        assert.ok(tools.some(t=>t.function.name==='inspectBuilding'));
+        return ['', [{id:'done',name:'taskDone',arguments:{summary:'done'}}]];
+    }},routeResponse:async()=>{}};
+    await new TaskAgent(agent,queue).performTask('\u67e5\u770b\u5730\u5f62');
+    assert.equal(step, 2);
+});

@@ -1,6 +1,7 @@
 // Profile values override global settings; keep the same limits for capture and requests.
 export function visionSettings(profile = {}, settings = {}) {
     return {
+        nativeVision: profile.native_vision ?? settings.native_vision ?? false,
         maxContextImages: profile.max_context_images ?? settings.max_context_images ?? 4,
         width: profile.vision_image_width ?? settings.vision_image_width ?? 800,
         height: profile.vision_image_height ?? settings.vision_image_height ?? 512,

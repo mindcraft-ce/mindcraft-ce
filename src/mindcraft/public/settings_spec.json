@@ -93,7 +93,7 @@
     },
     "max_context_images": {
         "type": "number",
-        "description": "Maximum recent images in a native tool conversation (0-8); also controls screenshot retention. Profiles can override this.",
+        "description": "Maximum recent images in a native tool conversation (0-8); also controls screenshot retention when native vision is enabled. Profiles can override this.",
         "default": 4
     },
     "vision_image_width": {

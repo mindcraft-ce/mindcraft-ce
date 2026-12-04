@@ -34,6 +34,10 @@ export async function pruneScreenshots(directory, maxContextImages, currentFilen
     }
 }
 
+export async function cleanupScreenshots(directory, maxContextImages, currentFilename, nativeVision) {
+    if (nativeVision) await pruneScreenshots(directory, maxContextImages, currentFilename);
+}
+
 
 export class Camera extends EventEmitter {
     constructor (bot, fp, options = {}) {
@@ -45,6 +49,7 @@ export class Camera extends EventEmitter {
         this.height = Math.max(128, Math.min(1024, options.height ?? 512));
         this.quality = Math.max(1, Math.min(100, options.quality ?? 85));
         this.maxContextImages = options.maxContextImages;
+        this.nativeVision = options.nativeVision === true;
         this.canvas = createCanvas(this.width, this.height);
         this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas });
         this.viewer = new Viewer(this.renderer);
@@ -98,7 +103,7 @@ export class Camera extends EventEmitter {
         const buf = await getBufferFromStream(imageStream);
         await this._ensureScreenshotDirectory();
         await fs.writeFile(`${this.fp}/${filename}.jpg`, buf);
-        try { await pruneScreenshots(this.fp, this.maxContextImages, filename); }
+        try { await cleanupScreenshots(this.fp, this.maxContextImages, filename, this.nativeVision); }
         catch (error) { console.warn('Screenshot cleanup failed:', error.message); }
         console.log('saved', filename);
         return filename;

@@ -13,10 +13,12 @@ const controls = [
     functionTool('requestTools','Request additional available tools for this directive.',{names:{type:'array',items:{type:'string'}},reason:{type:'string'}},['names']),
 ];
 
-// A conservative guard for explicit terrain-observation requests. Keep this
-// scoped to the active objective rather than older conversation history.
+// Only restrict clearly terrain-only objectives. Mixed construction tasks need
+// building inspection tools; their descriptions still forbid terrain scans.
+const constructionRequest = /建筑|房屋|房子|楼梯|阶梯|方块|墙壁|屋顶|地板|修复|建造|搭建|门|\b(?:build(?:ing)?|construct(?:ion)?|stairs?|doors?|blocks?|walls?|roofs?|floors?|repair)\b/i;
 export function isTerrainObservationRequest(text) {
-    return /地形|地貌|地势|地勢|地形图|terrain|landscape|landforms?|topography/i.test(String(text || ''));
+    const request = String(text || '');
+    return /地形|地貌|地势|地勢|地形图|terrain|landscape|landforms?|topography/i.test(request) && !constructionRequest.test(request);
 }
 
 export class TaskAgent {
@@ -65,13 +67,13 @@ export class TaskAgent {
                     if(item.type==='cancel') this.cancelTask();
                     else {
                         if (isTerrainObservationRequest(item.message)) terrainObservation = true;
+                        else if (constructionRequest.test(item.message)) terrainObservation = false;
                         history.push({role:'user',content:`[Update from ${item.source}]: ${item.message}\nAnswer this player directly before continuing the task.`});
                         if (conversation) pendingPlayerReply=item.source;
                     }
                 }
                 if(this.cancelJob||shouldInterrupt()) break;
-                // Terrain observation must not turn into a detailed block scan,
-                // even if the model invents a call or asks for extra tools.
+                // Restrict bulk inspection during clearly terrain-only requests.
                 const available=getToolDefinitions(this.agent).filter(t => !(terrainObservation && ['inspectBlocks','inspectBuilding'].includes(t.function.name)));
                 const definitions=available.filter(t=>!this.allowedTools||this.allowedTools.has(t.function.name)||!isToolAction(this.agent,t.function.name));
                 if(!conversation) definitions.push(...controls);
