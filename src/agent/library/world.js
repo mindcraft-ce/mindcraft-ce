@@ -407,7 +407,18 @@ export async function isClearPath(bot, target) {
     movements.canPlaceOn = false;
     movements.canOpenDoors = false;
     let goal = new pf.goals.GoalNear(target.position.x, target.position.y, target.position.z, 1);
-    let path = await bot.pathfinder.getPathTo(movements, goal, 100);
+    // getPathTo(movements, goal, timeout) runs only the first slice of the search: the pathfinder stops after
+    // bot.pathfinder.tickTimeout (40 ms) and says "partial", expecting to be called again. A way that took
+    // longer than that to find came back as no clear path, though the search was given 100 ms, and a reflex
+    // that needs one (fleeing a monster) was passed over for the next. So the search goes on slice by slice
+    // until it succeeds, fails or runs out of its time, letting the game run in between.
+    movements.updateLavaAvoidance?.(); // as getPathTo does before it searches
+    let path = null;
+    for (const { result } of bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: 100 })) {
+        path = result;
+        if (result.status !== 'partial') break;
+        await new Promise(resolve => setImmediate(resolve));
+    }
     return path.status === 'success';
 }
 

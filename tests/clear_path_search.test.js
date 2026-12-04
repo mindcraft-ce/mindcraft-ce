@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: CC0-1.0
+// world.isClearPath asks the pathfinder whether the bot can walk to a mob or an item, and the reflexes act on
+// the answer: flee a monster, fight it, pick up an item. The pathfinder thinks in slices (40 ms each by
+// default) and reports "partial" after every slice but the last; reading only the first slice took every
+// route that needed longer than 40 ms to find for no route at all, though the search was given 100 ms.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import minecraftData from 'minecraft-data';
+import { isClearPath } from '../src/agent/library/world.js';
+
+const registry = minecraftData('1.21.11');
+
+// A stand-in for mineflayer-pathfinder's search: the same generator shape as bot.pathfinder.getPathFromTo,
+// yielding one result per slice, and a getPathTo that, like the real one, returns only the first.
+function fakeBot(statuses) {
+    const calls = { slices: 0, options: null };
+    const bot = {
+        registry,
+        entity: { position: { x: 0, y: 64, z: 0 } },
+        pathfinder: {
+            getPathFromTo: function* (_movements, _start, _goal, options) {
+                calls.options = options;
+                for (const status of statuses) {
+                    calls.slices++;
+                    yield { result: { status, path: [] } };
+                    if (status !== 'partial') return;
+                }
+            },
+            getPathTo(movements, goal, timeout) {
+                return this.getPathFromTo(movements, bot.entity.position, goal, { timeout }).next().value.result;
+            },
+        },
+    };
+    return { bot, calls };
+}
+
+const zombie = { id: 7, name: 'zombie', position: { x: 0, y: 64, z: -6 } };
+
+test('a way found in a later slice of the search is a clear path', async () => {
+    const { bot, calls } = fakeBot(['partial', 'partial', 'success']);
+    assert.equal(await isClearPath(bot, zombie), true);
+    assert.equal(calls.slices, 3, 'the search went on past its first slice');
+    assert.equal(calls.options.timeout, 100, 'within the time it was always given');
+});
+
+test('a search that finds no way, or runs out of time, is still no clear path', async () => {
+    assert.equal(await isClearPath(fakeBot(['partial', 'noPath']).bot, zombie), false);
+    assert.equal(await isClearPath(fakeBot(['partial', 'partial', 'timeout']).bot, zombie), false);
+});
