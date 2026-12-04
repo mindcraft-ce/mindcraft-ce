@@ -198,18 +198,18 @@ test('single-agent work answers a player update without waiting for the original
         prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async history=>{
             requests.push(structuredClone(history));
             if (requests.length===1) return firstReply;
-            if (requests.length===2) return ['正在建造墙壁。',[]];
-            return ['我会继续建造。',[]];
+            if (requests.length===2) return ['I am building the wall.',[]];
+            return ['I will continue building.',[]];
         }},routeResponse:async(source,text)=>replies.push({source,text})};
     const system=new AgentSystem(agent);
     const work=system.handleMessage('Player','build',()=>false,5);
     await new Promise(resolve=>setImmediate(resolve));
-    await system.handleMessage('Player','进度怎么样？',()=>false,5);
+    await system.handleMessage('Player','How is the progress?',()=>false,5);
     assert.equal(requests.length,1);
     release(['', [{id:'s',name:'stats',arguments:{}}]]);
     await work;
-    assert.ok(requests[1].some(turn=>String(turn.content).includes('进度怎么样？')));
-    assert.ok(replies.some(reply=>reply.source==='Player' && reply.text==='正在建造墙壁。'));
+    assert.ok(requests[1].some(turn=>String(turn.content).includes('How is the progress?')));
+    assert.ok(replies.some(reply=>reply.source==='Player' && reply.text==='I am building the wall.'));
     assert.ok(requests[2].some(turn=>String(turn.content).includes('Continue the active task')));
 });
 
@@ -229,18 +229,18 @@ test('a message received during a running tool is handled after that tool ends',
         prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async history=>{
             requests.push(structuredClone(history));
             if(requests.length===1) return ['', [{id:'wait',name:'stay',arguments:{type:1}}]];
-            if(requests.length===2) return ['现在正在建造。',[]];
-            return ['继续工作。',[]];
+            if(requests.length===2) return ['I am building now.',[]];
+            return ['Continuing the work.',[]];
         }},routeResponse:async(source,text)=>replies.push({source,text})};
     const system=new AgentSystem(agent);
     const work=system.handleMessage('Player','build',()=>false,5);
     await started;
-    await system.handleMessage('Player','怎么样啦？',()=>false,5);
+    await system.handleMessage('Player','How is it going?',()=>false,5);
     assert.equal(replies.length,0);
     finishTool();
     await work;
-    assert.ok(requests[1].some(turn=>String(turn.content).includes('怎么样啦？')));
-    assert.ok(replies.some(reply=>reply.text==='现在正在建造。'));
+    assert.ok(requests[1].some(turn=>String(turn.content).includes('How is it going?')));
+    assert.ok(replies.some(reply=>reply.text==='I am building now.'));
 });
 
 test('generated augments require explicit code permission and registries are bot-scoped', async () => {

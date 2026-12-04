@@ -34,7 +34,7 @@ export class AgentSystem {
     handleMessage(source,message,shouldInterrupt=()=>false,maxResponses=settings.agent_max_steps??50) {
         if(maxResponses<=0) return Promise.resolve(false);
         const addressed=message.trim().replace(new RegExp(`^${String(this.agent.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}[, ]+`,'i'),'');
-        if(/^(?:stop|cancel|stop it|cancel that|stop now|停止|停下|停下来|取消|不要继续)[.!。！\s]*$/i.test(addressed)) {
+        if(/^(?:stop|cancel|stop it|cancel that|stop now)[.!\s]*$/i.test(addressed)) {
             this.cancelTask();
             return Promise.resolve(this.agent.actions?.stop()).then(async()=>{await this.say(source,'Stopped.');return true;});
         }

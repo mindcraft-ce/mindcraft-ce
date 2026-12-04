@@ -13,14 +13,6 @@ const controls = [
     functionTool('requestTools','Request additional available tools for this directive.',{names:{type:'array',items:{type:'string'}},reason:{type:'string'}},['names']),
 ];
 
-// Only restrict clearly terrain-only objectives. Mixed construction tasks need
-// building inspection tools; their descriptions still forbid terrain scans.
-const constructionRequest = /建筑|房屋|房子|楼梯|阶梯|方块|墙壁|屋顶|地板|修复|建造|搭建|门|\b(?:build(?:ing)?|construct(?:ion)?|stairs?|doors?|blocks?|walls?|roofs?|floors?|repair)\b/i;
-export function isTerrainObservationRequest(text) {
-    const request = String(text || '');
-    return /地形|地貌|地势|地勢|地形图|terrain|landscape|landforms?|topography/i.test(request) && !constructionRequest.test(request);
-}
-
 export class TaskAgent {
     constructor(agent, messageQueue) {
         this.agent=agent;this.messageQueue=messageQueue;this.is_running=false;this.cancelJob=false;
@@ -50,8 +42,6 @@ export class TaskAgent {
         const batchLimit=settings.max_tool_calls_per_response??12;
         if(!Number.isSafeInteger(callLimit)||callLimit<1||!Number.isSafeInteger(batchLimit)||batchLimit<1) throw new Error('Tool call limits must be positive integers');
         const wasRunning=this.is_running;
-        const latestUser = [...history].reverse().find(turn => turn.role === 'user');
-        let terrainObservation = isTerrainObservationRequest(conversation ? latestUser?.content : this.currentTaskDescription);
         this.is_running=true;
         let narrator;
         try {
@@ -66,15 +56,12 @@ export class TaskAgent {
                 for(const item of updates) {
                     if(item.type==='cancel') this.cancelTask();
                     else {
-                        if (isTerrainObservationRequest(item.message)) terrainObservation = true;
-                        else if (constructionRequest.test(item.message)) terrainObservation = false;
                         history.push({role:'user',content:`[Update from ${item.source}]: ${item.message}\nAnswer this player directly before continuing the task.`});
                         if (conversation) pendingPlayerReply=item.source;
                     }
                 }
                 if(this.cancelJob||shouldInterrupt()) break;
-                // Restrict bulk inspection during clearly terrain-only requests.
-                const available=getToolDefinitions(this.agent).filter(t => !(terrainObservation && ['inspectBlocks','inspectBuilding'].includes(t.function.name)));
+                const available=getToolDefinitions(this.agent);
                 const definitions=available.filter(t=>!this.allowedTools||this.allowedTools.has(t.function.name)||!isToolAction(this.agent,t.function.name));
                 if(!conversation) definitions.push(...controls);
                 narrator.startThinking();

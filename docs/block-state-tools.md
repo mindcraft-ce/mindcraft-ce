@@ -14,4 +14,4 @@ The bot validates the requested properties against the server's block registry a
 
 These tools use native function calling and are available independently of native vision and code execution settings. The agent's decision to inspect or repair remains model-dependent.
 
-The Task loop also hides `inspectBlocks` and `inspectBuilding` for an objective explicitly mentioning terrain, landscape, topography, 地形, 地貌 or 地势. This guard is keyword-based and applies for the whole task; an ambiguously worded terrain request may not be recognized, while a mixed terrain-and-building task may also lose access to these tools until a new task is started.
+The tool descriptions and agent prompts reserve building inspection tools for construction rather than terrain. This is model guidance, not a hard restriction; tool availability does not depend on the language or wording of the task.

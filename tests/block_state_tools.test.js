@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mcData from 'minecraft-data';
 import { Vec3 } from 'vec3';
 import { executeTool, getToolDefinitions } from '../src/agent/commands/tool_registry.js';
-import { TaskAgent, isTerrainObservationRequest } from '../src/agent/agents/task.js';
+import { TaskAgent } from '../src/agent/agents/task.js';
 import { setSettings } from '../src/agent/settings.js';
 
 function fixture({cheat = true, acknowledge = true} = {}) {
@@ -97,60 +97,19 @@ test('normal stair placement waits for rotation and checks the resulting facing'
     assert.deepEqual(calls,[[-Math.PI/2,0,false]]);
 });
 
-test('terrain tasks cannot call or re-request inspectBlocks; construction tasks retain it', async () => {
+test('terrain and mixed construction tasks retain inspection tools with terrain guidance', async () => {
     setSettings({agent_max_steps:5, agent_max_tool_calls:20, max_tool_calls_per_response:12});
-    assert.equal(isTerrainObservationRequest('看看我面前是什么地形'),true);
-    assert.equal(isTerrainObservationRequest('Describe the terrain'),true);
-    assert.equal(isTerrainObservationRequest('检查楼梯的方向'),false);
-    let step=0, readCount=0;
-    const agent={name:'Andy',bot:{blockAt:()=>{readCount++;throw new Error('must not inspect');}},
-        prompter:{profile:{},requestTools:async (history,_prompt,tools)=>{
-            assert.ok(!tools.some(t=>['inspectBlocks','inspectBuilding'].includes(t.function.name)));
-            if (++step===1) return ['', [{id:'one',name:'inspectBlocks',arguments:{x:0,y:64,z:0,type:'grass_block'}}]];
-            if (step===2) {
-                assert.match(history.at(-1).content,/not granted/);
-                return ['', [{id:'two',name:'requestTools',arguments:{names:['inspectBlocks','inspectBuilding'],reason:'terrain'}}]];
-            }
-            assert.match(history.at(-1).content,/Unavailable: inspectBlocks, inspectBuilding/);
-            return ['', [{id:'done',name:'taskDone',arguments:{summary:'Observed visually'}}]];
-        }},routeResponse:async()=>{}};
-    const task=new TaskAgent(agent);
-    assert.equal((await task.performTask('查看玩家面前的地形')).work_done,true);
-    assert.equal(readCount,0);
-    let available;
-    const building=new TaskAgent({name:'Andy',prompter:{profile:{},requestTools:async (_h,_p,tools)=>{
-        available=tools;return ['', [{id:'done',name:'taskDone',arguments:{summary:'done'}}]];
-    }},routeResponse:async()=>{}});
-    await building.performTask('检查建筑中楼梯的朝向');
-    assert.ok(available.some(t=>t.function.name==='inspectBlocks'));
-    assert.ok(available.some(t=>t.function.name==='inspectBuilding'));
-});
-
-test('mixed terrain and construction objectives keep inspection available', async () => {
-    const objective = '\u5148\u770b\u5730\u5f62\uff0c\u518d\u68c0\u67e5\u623f\u5b50\u7684\u697c\u68af';
-    assert.equal(isTerrainObservationRequest(objective), false);
-    assert.equal(isTerrainObservationRequest('Inspect terrain, then check the stairs'), false);
-    let available;
+    const seen = [];
     const task = new TaskAgent({name:'Andy', prompter:{profile:{}, requestTools:(_history,_prompt,tools)=>{
-        available=tools;
+        seen.push(tools);
         return ['', [{id:'done',name:'taskDone',arguments:{summary:'done'}}]];
-    }},routeResponse:async()=>{}});
-    await task.performTask(objective);
-    assert.ok(available.some(t=>t.function.name==='inspectBuilding'));
-});
-
-test('a construction update restores inspection tools after a terrain-only objective', async () => {
-    const queue = {items:[], drain() { return this.items.splice(0); }};
-    let step=0;
-    const agent={name:'Andy',prompter:{profile:{},requestTools:(_history,_prompt,tools)=>{
-        if (++step===1) {
-            assert.ok(!tools.some(t=>t.function.name==='inspectBuilding'));
-            queue.items.push({type:'context',source:'player',message:'\u68c0\u67e5\u697c\u68af'});
-            return ['', [{id:'request',name:'requestTools',arguments:{names:[]}}]];
-        }
-        assert.ok(tools.some(t=>t.function.name==='inspectBuilding'));
-        return ['', [{id:'done',name:'taskDone',arguments:{summary:'done'}}]];
-    }},routeResponse:async()=>{}};
-    await new TaskAgent(agent,queue).performTask('\u67e5\u770b\u5730\u5f62');
-    assert.equal(step, 2);
+    }}, routeResponse:async()=>{}});
+    await task.performTask('Observe the terrain');
+    await task.performTask('Observe the terrain and inspect the stairs in the house');
+    for (const tools of seen) {
+        const inspectBlocks = tools.find(t=>t.function.name==='inspectBlocks');
+        const inspectBuilding = tools.find(t=>t.function.name==='inspectBuilding');
+        assert.match(inspectBlocks.function.description, /never use.*terrain/i);
+        assert.match(inspectBuilding.function.description, /not for terrain/i);
+    }
 });
