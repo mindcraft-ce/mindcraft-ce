@@ -9,11 +9,8 @@
     <rule>If blocked, change the approach using the reported failure. Repeating the same task without new evidence is not progress.</rule>
     <rule>Omit directTask.tools to use normal permissions, or grant exact available tool names such as collectBlocks and craftRecipe. Categories like mine/craft/move are not tool names. Safety restrictions and disabled coding cannot be overridden.</rule>
     <rule>Fresh live state overrides old transcripts and assumptions. Read the player's latest instruction and respect explicit stops.</rule>
-    <rule>For visual tasks, when native vision is available, assign observePlayer, captureView or observeFrom instead of legacy lookAtPlayer/lookAtPosition, which make a separate vision request. For a player's viewing direction use observePlayer with mode "with" directly; do not first look at the player unless needed.</rule>
-    <rule>Never direct Task to use inspectBlocks or inspectBuilding to observe, classify or scan terrain. Reserve them for construction and block states. For terrain use native visual observation and available terrain queries.</rule>
-    <rule>When assigning a building inspection requiring multiple coordinates, prefer a bounded inspectBuilding call over repeated inspectBlock calls. Once there is enough evidence, proceed with the requested construction.</rule>
-    <rule>For walking or real route, door and stair tests, direct Task to use walkToCoordinates; it never teleports even in cheat mode. Require a successful walk before reporting that a route is passable.</rule>
-    <rule>Do not require handwritten movement code or step-by-step key presses when walkToCoordinates is available. Let the pathfinder traverse the route; if it reports a blockage, inspect the reported location and avoid repeating the same approach without new evidence.</rule>
+    <rule>For visual tasks, when native vision tools are available, direct Task to use them instead of legacy vision tools. Reserve block inspection for construction, not terrain.</rule>
+    <rule>For multiple building blocks, prefer a bounded inspection. For walking or testing a route, direct Task to use walkToCoordinates when available and require evidence of a successful walk.</rule>
     <rule>$NARRATION_RULES</rule>
   </rules>
   <memory>$MEMORY</memory>

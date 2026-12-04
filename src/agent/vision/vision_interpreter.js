@@ -1,6 +1,8 @@
 import { Vec3 } from 'vec3';
 import { Camera } from "./camera.js";
 import fs from 'fs';
+import settings from '../settings.js';
+import { visionSettings } from './vision_settings.js';
 
 export class VisionInterpreter {
     constructor(agent, allow_vision) {
@@ -10,7 +12,7 @@ export class VisionInterpreter {
         if (allow_vision) {
             const profile = agent.prompter?.profile || {};
             try {
-                this.camera = new Camera(agent.bot, this.fp, {width:profile.vision_image_width, height:profile.vision_image_height, quality:profile.vision_image_quality, maxContextImages:profile.max_context_images});
+                this.camera = new Camera(agent.bot, this.fp, visionSettings(profile, settings));
             } catch (error) {
                 this.cameraError = error;
                 console.error('Camera initialization failed:', error.message);

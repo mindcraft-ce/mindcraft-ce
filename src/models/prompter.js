@@ -5,6 +5,7 @@ import { SkillLibrary } from "../agent/library/skill_library.js";
 import { stringifyTurns } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
 import settings from '../agent/settings.js';
+import { visionSettings } from '../agent/vision/vision_settings.js';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -368,7 +369,7 @@ export class Prompter {
         let text, calls;
         try {
             [text, calls] = await this.usage.run(role, () => Promise.race([
-                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal,role, maxContextImages:this.profile.max_context_images ?? 4}),
+                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal,role, maxContextImages:visionSettings(this.profile, settings).maxContextImages}),
                 new Promise((_, reject) => {
                     abort = () => reject(signal.reason);
                     signal.addEventListener('abort', abort, {once:true});
