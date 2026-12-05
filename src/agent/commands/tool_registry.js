@@ -33,8 +33,11 @@ function availableTools(agent) {
         const properties = Object.fromEntries(Object.entries(command.params || {}).map(([key, param]) => [key, {
             type: types[param.type] || param.type, description: param.description,
         }]));
+        const description = name === 'goToCoordinates'
+            ? `${command.description} In cheat mode this may teleport; otherwise navigation may dig or place blocks. For a non-destructive walking test use walkToCoordinates.`
+            : command.description;
         tools.set(name, {
-            name, description: command.description, is_action: isAction(command.name),
+            name, description, is_action: isAction(command.name),
             parameters: { type: 'object', properties, required: Object.keys(properties).filter(key => !command.params[key].optional), additionalProperties: false },
             command,
             execute: (...args) => (command.perform.structured || command.perform)(...args),

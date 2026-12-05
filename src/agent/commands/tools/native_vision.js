@@ -3,8 +3,7 @@ import { Vec3 } from 'vec3';
 import pf from 'mineflayer-pathfinder';
 import BaseTool from '../base_tool.js';
 import Property from '../property.js';
-import { goToGoal } from '../../library/skills.js';
-import { cancellable, assertActionOwner, actionContext, onActionCleanup } from '../../action_context.js';
+import { cancellable, assertActionOwner, onActionCleanup } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
 
 const number = (name, description, required = false) => new Property(name, description, 'number', required);
@@ -42,7 +41,7 @@ async function capture(agent, targetX, targetY, targetZ, yaw, pitch, requestedPo
 }
 
 class ObservePosition extends BaseTool {
-    constructor() { super('observePosition', 'Capture the actual first-person RGB view from the bot position. Provide targetX, targetY and targetZ to look at a world position before capturing, or omit orientation to capture the current view. The image enters the model context when native vision is configured.', orientation); }
+    constructor() { super('observePosition', 'Capture the actual first-person RGB view from the bot position, including after a separate move. Provide targetX, targetY and targetZ to look at a world position before capturing, or omit orientation to capture the current view. The image enters the model context when native vision is configured.', orientation); }
     async execute(agent, ...args) {
         validateOrientation(...args);
         return await agent.actions.runAction('action:observePosition', () => capture(agent, ...args), {timeout: 0.6});
@@ -50,7 +49,7 @@ class ObservePosition extends BaseTool {
 }
 
 class ObserveFrom extends BaseTool {
-    constructor() { super('observeFrom', 'Navigate to a world coordinate, then capture a first-person RGB view. Navigation can dig or place blocks. Screenshots enter the model context when native vision is configured.',
+    constructor() { super('observeFrom', 'Walk to a world coordinate without digging or placing blocks, then capture a first-person RGB view. If unreachable, choose another viewpoint or move separately before using observePosition. Screenshots enter the model context when native vision is configured.',
         [number('x','Destination X.',true), number('y','Destination Y.',true), number('z','Destination Z.',true), ...orientation,
             number('closeness','Maximum distance from destination, 0.5 to 8 blocks (default 2).'), number('timeoutMs','Movement timeout in milliseconds, 1000 to 120000 (default 30000).')]); }
     async execute(agent, x, y, z, targetX, targetY, targetZ, yaw, pitch, closeness = 2, timeoutMs = 30000) {
@@ -60,11 +59,33 @@ class ObserveFrom extends BaseTool {
         return await agent.actions.runAction('action:observeFrom', async () => {
             const bot = agent.bot;
             if (!bot.blockAt(new Vec3(Math.floor(x), Math.floor(y), Math.floor(z)))) throw new Error('Destination chunk is not loaded.');
-            const owner = actionContext(bot);
-            const timer = setTimeout(() => owner?.controller.abort(Object.assign(new Error('Movement timed out.'), {code:'timeout'})), timeoutMs);
-            const unregister = onActionCleanup(bot, () => { clearTimeout(timer); bot.pathfinder.setGoal(null); });
-            try { await goToGoal(bot, new pf.goals.GoalNear(x,y,z,closeness)); }
-            finally { clearTimeout(timer); unregister(); }
+            const previous = bot.pathfinder.movements;
+            const movements = new pf.Movements(bot);
+            movements.canDig=false; movements.allow1by1towers=false; movements.allowParkour=false;
+            movements.allowSprinting=false; movements.scafoldingBlocks=[]; movements.canOpenDoors=true;
+            let cleaned=false;
+            const cleanup=()=>{
+                if(cleaned) return;
+                cleaned=true;
+                bot.pathfinder.setGoal(null);
+                if(previous) bot.pathfinder.setMovements(previous);
+            };
+            const unregister=onActionCleanup(bot,cleanup);
+            try {
+                assertActionOwner(bot);
+                if(bot.interrupt_code) throw new Error('Movement interrupted.');
+                bot.pathfinder.setMovements(movements);
+                let moved;
+                try { moved=await cancellable(bot,()=>bot.pathfinder.goto(new pf.goals.GoalNear(x,y,z,closeness)),timeoutMs,cleanup); }
+                catch(error) {
+                    assertActionOwner(bot);
+                    const failure=new Error(`Could not reach the viewpoint without digging or placing blocks: ${error.message}. Choose another viewpoint or move separately, then use observePosition.`,{cause:error});
+                    if(error?.code) failure.code=error.code;
+                    throw failure;
+                }
+                assertActionOwner(bot);
+                if(moved===false||bot.interrupt_code) throw new Error('Movement interrupted.');
+            } finally { cleanup(); unregister(); }
             assertActionOwner(bot);
             const p = bot.entity.position;
             if (Math.hypot(p.x-x,p.y-y,p.z-z) > closeness + 1) throw new Error(`Could not reach destination; actual position is ${p.x}, ${p.y}, ${p.z}.`);

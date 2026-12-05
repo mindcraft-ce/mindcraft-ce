@@ -11,6 +11,8 @@ import { ActionManager } from '../src/agent/action_manager.js';
 import { EventEmitter } from 'node:events';
 import { createModel } from '../src/models/_model_map.js';
 import { supportsToolImages } from '../src/models/_tool_request.js';
+import mcData from 'minecraft-data';
+import { Vec3 } from 'vec3';
 
 class QwenMock { static prefix = 'qwen'; }
 const image = (file) => ({type:'image',mimeType:'image/jpeg',path:file});
@@ -139,6 +141,74 @@ test('observeFrom refuses an unloaded destination without taking a screenshot', 
     agent.actions=new ActionManager(agent);
     const result=await executeTool(agent,'observeFrom',{x:10,y:64,z:10});
     assert.equal(result.status,'failed'); assert.match(result.text,/not loaded/); assert.equal(result.attachments,undefined);
+});
+
+function observeFixture(goto) {
+    const bot=new EventEmitter();
+    Object.assign(bot,{registry:mcData('1.21.4'),entity:{position:new Vec3(0.5,64,0.5),height:1.6,yaw:0,pitch:0},blockAt:()=>({name:'air'})});
+    const previous={previous:true};let selected,stops=0,captures=0;
+    bot.pathfinder={movements:previous,setMovements(value){this.movements=value;if(value!==previous) selected=value;},
+        setGoal(goal){assert.equal(goal,null);stops++;},goto:goal=>goto(bot,goal)};
+    const agent={bot,prompter:{profile:{native_vision:true}},clearBotLogs(){},requestInterrupt(){},
+        vision_interpreter:{fp:'shots',camera:{width:800,height:512,capture:()=>{captures++;return Promise.resolve('test');}}}};
+    agent.actions=new ActionManager(agent);
+    return {agent,bot,previous,selected:()=>selected,stops:()=>stops,captures:()=>captures};
+}
+
+test('observeFrom uses collision-only movement and restores configuration before capture',async()=>{
+    setSettings({allow_vision:true});
+    const f=observeFixture(bot=>{bot.entity.position=new Vec3(2.5,64,3.5);return Promise.resolve();});
+    const result=await executeTool(f.agent,'observeFrom',{x:2,y:64,z:3});
+    assert.equal(result.status,'ok');assert.equal(f.captures(),1);
+    assert.equal(f.selected().canDig,false);assert.equal(f.selected().allow1by1towers,false);
+    assert.deepEqual(f.selected().scafoldingBlocks,[]);assert.equal(f.bot.pathfinder.movements,f.previous);
+    assert.equal(f.stops(),1);
+});
+
+test('observeFrom does not capture after movement failure or interruption near the destination',async()=>{
+    setSettings({allow_vision:true});
+    for(const move of [()=>Promise.reject(new Error('No path')),()=>Promise.resolve(false),bot=>{bot.interrupt_code=true;return Promise.resolve();}]) {
+        const f=observeFixture(move);
+        const result=await executeTool(f.agent,'observeFrom',{x:0,y:64,z:0});
+        assert.equal(result.status,'failed');assert.equal(f.captures(),0);
+        assert.equal(f.bot.pathfinder.movements,f.previous);assert.equal(f.stops(),1);
+    }
+});
+
+test('an unreachable viewpoint suggests separate movement and never retries destructively',async()=>{
+    setSettings({allow_vision:true});
+    let calls=0;
+    const f=observeFixture(()=>{calls++;return Promise.reject(new Error('No path'));});
+    const result=await executeTool(f.agent,'observeFrom',{x:2,y:64,z:3});
+    assert.equal(result.status,'failed');assert.match(result.text,/move separately.*observePosition/);
+    assert.equal(calls,1);assert.equal(f.captures(),0);assert.equal(f.selected().canDig,false);
+    assert.equal(f.bot.pathfinder.movements,f.previous);
+});
+
+test('a separate walk can be followed by an observation at the reached position',async()=>{
+    setSettings({allow_vision:true});
+    const f=observeFixture(bot=>{bot.entity.position=new Vec3(2.5,64,3.5);return Promise.resolve();});
+    const moved=await executeTool(f.agent,'walkToCoordinates',{x:2,y:64,z:3});
+    assert.equal(moved.status,'ok');assert.equal(f.captures(),0);
+    const observed=await executeTool(f.agent,'observePosition',{});
+    assert.equal(observed.status,'ok');assert.equal(f.captures(),1);
+    assert.deepEqual(observed.metadata.actualPosition,{x:2.5,y:64,z:3.5});
+});
+
+test('observeFrom timeout and cancellation restore movement without late cleanup or capture',async()=>{
+    setSettings({allow_vision:true});
+    let finish;const f=observeFixture(()=>new Promise(resolve=>{finish=resolve;}));
+    const timeout=await executeTool(f.agent,'observeFrom',{x:0,y:64,z:0,timeoutMs:1000});
+    assert.equal(timeout.status,'failed');assert.equal(timeout.code,'timeout');assert.match(timeout.text,/move separately.*observePosition/);assert.equal(f.captures(),0);
+    assert.equal(f.bot.pathfinder.movements,f.previous);assert.equal(f.stops(),1);
+    finish();await new Promise(resolve=>setImmediate(resolve));assert.equal(f.stops(),1);
+    const pending=executeTool(f.agent,'observeFrom',{x:0,y:64,z:0});
+    await new Promise(resolve=>setImmediate(resolve));await f.agent.actions.stop();
+    assert.equal((await pending).status,'cancelled');assert.equal(f.captures(),0);
+    assert.equal(f.bot.pathfinder.movements,f.previous);assert.equal(f.stops(),2);
+    const newMovements={newAction:true};f.bot.pathfinder.movements=newMovements;
+    finish();await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(f.bot.pathfinder.movements,newMovements);assert.equal(f.stops(),2);
 });
 
 test('a text-only model receives a separate vision model description, not an image', async t => {
