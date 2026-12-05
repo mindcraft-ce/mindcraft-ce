@@ -38,6 +38,13 @@ export class AgentSystem {
             this.cancelTask();
             return Promise.resolve(this.agent.actions?.stop()).then(async()=>{await this.say(source,'Stopped.');return true;});
         }
+        // A single-agent tool loop can run for many steps. Deliver new player
+        // messages into that loop instead of waiting for the entire task to end.
+        if (!this.agent.prompter.use_brain && this.task.is_running && this.task.requestRole === 'conversation' &&
+            !['system', this.agent.name, 'ADMIN'].includes(source)) {
+            this.queue.enqueue({source, message, type:'context'});
+            return Promise.resolve(true);
+        }
         const generation=this.generation;
         const interrupted=()=>generation!==this.generation||shouldInterrupt();
         const operation=this.pending.then(async()=>{
@@ -58,12 +65,22 @@ export class AgentSystem {
                 }
             }
             if(!this.agent.prompter.use_brain) {
-                const runner=new TaskAgent(this.agent);
+                const runner=new TaskAgent(this.agent,this.queue);
                 this.task=runner;this.agent.taskAgent=runner;runner.source=source;
-                let result;
+                let result, usedTool=false;
                 try {
                     result=await runner.runLoop(this.agent.history.getHistory(),null,true,interrupted,
                         Math.min(maxResponses,settings.agent_max_steps??50));
+                    usedTool ||= result.usedTool;
+                    if(!result.work_done&&result.chat_response&&!interrupted()) await this.say(result.replySource||source,result.chat_response);
+                    // A message can arrive at the end of the tool budget. Do not
+                    // silently discard it just because the original loop ended.
+                    while (this.queue.hasItems() && !runner.cancelJob && !interrupted()) {
+                        result=await runner.runLoop(this.agent.history.getHistory(),null,true,interrupted,
+                            Math.min(maxResponses,settings.agent_max_steps??50));
+                        usedTool ||= result.usedTool;
+                        if(!result.work_done&&result.chat_response&&!interrupted()) await this.say(result.replySource||source,result.chat_response);
+                    }
                 } catch(error) {
                     if(!interrupted()) {
                         console.warn('Native conversation failed:',error.stack||error);
@@ -71,8 +88,7 @@ export class AgentSystem {
                     }
                     return false;
                 }
-                if(!result.work_done&&result.chat_response&&!interrupted()) await this.say(source,result.chat_response);
-                await this.agent.history.save();return result.usedTool;
+                await this.agent.history.save();return usedTool;
             }
             try { return await this.assess(source,message,interrupted); }
             catch(error) {

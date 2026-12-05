@@ -14,6 +14,10 @@ export class MessageQueue {
         return this.queue.splice(0);
     }
 
+    dequeue() {
+        return this.queue.shift();
+    }
+
     hasItems() {
         return this.queue.length > 0;
     }

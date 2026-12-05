@@ -15,10 +15,23 @@ export class Qwen {
         this.openai = new OpenAIApi(config);
     }
 
-    async sendRequest(turns, systemMessage, stop_seq='***') {
+    async sendRequest(turns, systemMessage, stop_seq='***', imageBuffer=null) {
         let messages = [{'role': 'system', 'content': systemMessage}].concat(turns);
 
         messages = strictFormat(messages);
+
+        if (imageBuffer) {
+            const imageContent = [
+                { type: 'text', text: systemMessage },
+                { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imageBuffer.toString('base64')}` } },
+            ];
+            const last = messages[messages.length - 1];
+            if (last.role === 'user') {
+                last.content = [{ type: 'text', text: last.content }, ...imageContent];
+            } else {
+                messages.push({ role: 'user', content: imageContent });
+            }
+        }
 
         const pack = {
             model: this.model_name || "qwen-plus",
@@ -27,7 +40,7 @@ export class Qwen {
             ...(this.params || {})
         };
 
-        let res = null;
+        let res;
         try {
             console.log('Awaiting Qwen api response...');
             // console.log('Messages:', messages);
@@ -40,13 +53,17 @@ export class Qwen {
         catch (err) {
             if ((err.message == 'Context length exceeded' || err.code == 'context_length_exceeded') && turns.length > 1) {
                 console.log('Context length exceeded, trying again with shorter context.');
-                return await this.sendRequest(turns.slice(1), systemMessage, stop_seq);
+                return await this.sendRequest(turns.slice(1), systemMessage, stop_seq, imageBuffer);
             } else {
                 console.log(err);
                 res = 'My brain disconnected, try again.';
             }
         }
         return res;
+    }
+
+    sendVisionRequest(messages, systemMessage, imageBuffer) {
+        return this.sendRequest(messages, systemMessage, '***', imageBuffer);
     }
 
     // Why random backoff?

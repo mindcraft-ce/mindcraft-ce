@@ -1,13 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-    ANDY_KEYS_URL,
-    Andy,
-    andyAPIKey,
-    andyKeyWarning,
-    hasAndyAPIKey,
-    usesAndyAPI,
-} from '../src/models/andy.js';
+import { mkdtempSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+// keys.js loads keys.json at import time. Run these environment-variable
+// tests without picking up the developer's unrelated local keys file.
+const originalDirectory = process.cwd();
+const emptyDirectory = mkdtempSync(path.join(tmpdir(), 'andy-key-test-'));
+let andy;
+try {
+    process.chdir(emptyDirectory);
+    andy = await import('../src/models/andy.js');
+} finally {
+    process.chdir(originalDirectory);
+    rmdirSync(emptyDirectory);
+}
+const { ANDY_KEYS_URL, Andy, andyAPIKey, andyKeyWarning, hasAndyAPIKey, usesAndyAPI } = andy;
 
 const RATE_LIMIT_MESSAGE = 'Anonymous limit reached (6 requests a minute, 120 a day). Create a free key at https://andy.mindcraft-ce.com/keys for 30 a minute and 2,000 a day.';
 

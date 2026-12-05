@@ -1,6 +1,7 @@
 // Separate from sendRequest: develop's text, vision and embedding contracts stay intact.
 import { randomUUID } from 'node:crypto';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
+import { readFile, stat } from 'node:fs/promises';
 
 const defaults = {
     openai: 'gpt-5.4-mini', anthropic: 'claude-sonnet-4-6', google: 'gemini-2.5-flash',
@@ -39,6 +40,7 @@ export function toolCallMessage(text, calls) {
         id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) },
     }));
     if (calls[0]?.provider_content) message.provider_content = calls[0].provider_content;
+    if (calls[0]?.reasoning_content != null) message.reasoning_content = calls[0].reasoning_content;
     return message;
 }
 
@@ -61,13 +63,45 @@ export function supportsNativeTools(provider) {
         ['ollama','ollama_cloud','andy'].includes(provider.constructor.prefix) || typeof provider.sendToolRequest === 'function');
 }
 
-export async function sendToolRequest(provider, turns, systemMessage, tools = [], responseFormat = null, {signal, role} = {}) {
+export function supportsToolImages(provider) {
+    if (provider?.constructor?.prefix !== 'qwen') return false;
+    return provider.capabilities?.tool_image_input === true;
+}
+
+export async function sendToolRequest(provider, turns, systemMessage, tools = [], responseFormat = null, {signal, role, maxContextImages = 4} = {}) {
     const model = provider.model_name || defaults[provider.constructor.prefix];
     if (!model) throw new Error('Select an explicit model for native tool calling');
     const params = { ...(provider.params || {}) };
     // The experimental path owns its tools, structured messages and non-streaming response.
     for (const key of ['tools', 'tool_choice', 'messages', 'stream', 'response_format', 'stop']) delete params[key];
     const history = structuredClone(turns);
+    // Only the explicitly configured Qwen tool-image format is supported. References
+    // remain on the in-memory history; base64 exists only in this request copy.
+    let remaining = Math.max(0, Math.min(8, Number.isInteger(maxContextImages) ? maxContextImages : 4));
+    let bytesRemaining = 8 * 1024 * 1024;
+    for (const turn of [...history].reverse()) {
+        const attachments = turn.attachments || [];
+        delete turn.attachments;
+        if (!attachments.length) continue;
+        if (!supportsToolImages(provider)) {
+            turn.content += '\n[Image not sent: this model has no configured native tool-image capability.]';
+            continue;
+        }
+        const parts = [{type:'text', text:turn.content}];
+        for (const attachment of attachments.slice().reverse()) {
+            if (!remaining) { parts[0].text += '\n[Older image omitted from context.]'; continue; }
+            try {
+                if (attachment.type !== 'image' || !['image/jpeg','image/png'].includes(attachment.mimeType) || typeof attachment.path !== 'string') throw new Error('invalid image reference');
+                const info = await stat(attachment.path);
+                if (!info.isFile() || info.size > bytesRemaining) throw new Error('image exceeds payload limit');
+                const data = await readFile(attachment.path);
+                if (data.length > bytesRemaining) throw new Error('image exceeds payload limit');
+                parts.push({type:'image_url',image_url:{url:`data:${attachment.mimeType};base64,${data.toString('base64')}`}});
+                bytesRemaining -= data.length; remaining--;
+            } catch { parts[0].text += '\n[Image unavailable or exceeds payload limit.]'; }
+        }
+        turn.content = parts.length > 1 ? parts : parts[0].text;
+    }
     if (provider.anthropic) {
         const messages = history.map(systemNoteInPlace).map(turn => {
             if (turn.role === 'tool') return { role: 'user', content: [{ type: 'tool_result', tool_use_id: turn.tool_call_id, content: turn.content }] };
@@ -141,5 +175,7 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
     if (!choice?.message) throw new Error('Provider returned no completion');
     if (choice.finish_reason === 'length') throw new Error('Tool response was truncated; increase the output token limit');
     if (choice.message.refusal) throw new Error(`Provider declined completion: ${choice.message.refusal}`);
-    return normalizeToolResponse(choice.message.content, choice.message.tool_calls);
+    const normalized = normalizeToolResponse(choice.message.content, choice.message.tool_calls);
+    if (choice.message.reasoning_content != null) for (const call of normalized[1]) call.reasoning_content = choice.message.reasoning_content;
+    return normalized;
 }

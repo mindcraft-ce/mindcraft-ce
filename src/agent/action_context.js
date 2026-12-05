@@ -31,7 +31,7 @@ export function guardBotActions(bot) {
         get() { return interrupt || Boolean(actionContext(bot)?.signal.aborted); },
         set(value) { if (!actionContext(bot)?.signal.aborted) interrupt = Boolean(value); },
     });
-    for (const name of ['dig', 'equip', 'placeBlock', 'activateBlock', 'lookAt', 'toss', 'tossStack',
+    for (const name of ['dig', 'equip', 'placeBlock', '_placeBlockWithOptions', 'activateBlock', 'look', 'lookAt', 'toss', 'tossStack',
         'craft','openFurnace','openChest','openContainer','clickWindow','closeWindow','transfer','consume','fish','sleep']) {
         const original = bot[name];
         if (typeof original !== 'function') continue;

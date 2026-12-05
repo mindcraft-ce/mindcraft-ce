@@ -434,7 +434,7 @@ export const actionsList = [
     },
     {
         name: '!lookAtPlayer',
-        description: 'Look at a player or look in the same direction as the player.',
+        description: 'Look at a player or in their direction using the legacy vision interpreter, which triggers a separate image analysis request. When native vision tools are available, prefer observePlayer (mode at/with) instead.',
         params: {
             'player_name': { type: 'string', description: 'Name of the target player' },
             'direction': {
@@ -456,7 +456,7 @@ export const actionsList = [
     },
     {
         name: '!lookAtPosition',
-        description: 'Look at specified coordinates.',
+        description: 'Look at coordinates using the legacy vision interpreter, which triggers a separate image analysis request. When native vision tools are available, prefer captureView with target coordinates instead.',
         params: {
             'x': { type: 'int', description: 'x coordinate' },
             'y': { type: 'int', description: 'y coordinate' },

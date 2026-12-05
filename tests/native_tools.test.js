@@ -189,6 +189,82 @@ test('native agent serializes overlapping conversations and stop invalidates que
     assert.equal(count, 1);
 });
 
+test('single-agent work answers a player update without waiting for the original loop to finish', async () => {
+    setSettings({agent_max_steps: 5});
+    let release;
+    const firstReply = new Promise(resolve => {release = resolve;});
+    const requests = [], replies = [];
+    const agent = {name:'TestBot', bot:{}, history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async history=>{
+            requests.push(structuredClone(history));
+            if (requests.length===1) return firstReply;
+            if (requests.length===2) return ['I am building the wall.',[]];
+            return ['I will continue building.',[]];
+        }},routeResponse:async(source,text)=>replies.push({source,text})};
+    const system=new AgentSystem(agent);
+    const work=system.handleMessage('Player','build',()=>false,5);
+    await new Promise(resolve=>setImmediate(resolve));
+    await system.handleMessage('Player','How is the progress?',()=>false,5);
+    assert.equal(requests.length,1);
+    release(['', [{id:'s',name:'stats',arguments:{}}]]);
+    await work;
+    assert.ok(requests[1].some(turn=>String(turn.content).includes('How is the progress?')));
+    assert.ok(replies.some(reply=>reply.source==='Player' && reply.text==='I am building the wall.'));
+    assert.ok(requests[2].some(turn=>String(turn.content).includes('Continue the active task')));
+});
+
+test('budget fallback for a queued player is routed to that player', async () => {
+    setSettings({agent_max_steps:1,agent_max_tool_calls:80});
+    let release, requests=0;
+    const waiting=new Promise(resolve=>{release=resolve;});
+    const replies=[];
+    const agent={name:'TestBot',bot:{},history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async()=>{
+            if (++requests===1) return waiting;
+            return ['', [{id:'s2',name:'stats',arguments:{}}]];
+        }},routeResponse:async(source,text)=>replies.push({source,text})};
+    const system=new AgentSystem(agent);
+    const work=system.handleMessage('Alice','build',()=>false,1);
+    await new Promise(resolve=>setImmediate(resolve));
+    await system.handleMessage('Bob','How is it going?',()=>false,1);
+    await system.handleMessage('Carol','Is it done?',()=>false,1);
+    release(['', [{id:'s1',name:'stats',arguments:{}}]]);
+    await work;
+    assert.ok(replies.some(reply=>reply.source==='Bob' && /trouble finishing/.test(reply.text)));
+    assert.ok(replies.some(reply=>reply.source==='Carol' && /trouble finishing/.test(reply.text)));
+    assert.ok(!replies.some(reply=>reply.source==='Alice' && /trouble finishing/.test(reply.text)));
+});
+
+test('a message received during a running tool is handled after that tool ends', async t => {
+    setSettings({agent_max_steps:5});
+    const command=getCommand('!stay'), original=command.perform;
+    let finishTool;
+    const waiting=new Promise(resolve=>{finishTool=resolve;});
+    command.perform=async()=>{await waiting;return 'done';};
+    t.after(()=>{command.perform=original;});
+    let toolStarted;
+    const started=new Promise(resolve=>{toolStarted=resolve;});
+    const perform=command.perform;
+    command.perform=async(...args)=>{toolStarted();return perform(...args);};
+    const requests=[], replies=[];
+    const agent={name:'TestBot',bot:{},history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async history=>{
+            requests.push(structuredClone(history));
+            if(requests.length===1) return ['', [{id:'wait',name:'stay',arguments:{type:1}}]];
+            if(requests.length===2) return ['I am building now.',[]];
+            return ['Continuing the work.',[]];
+        }},routeResponse:async(source,text)=>replies.push({source,text})};
+    const system=new AgentSystem(agent);
+    const work=system.handleMessage('Player','build',()=>false,5);
+    await started;
+    await system.handleMessage('Player','How is it going?',()=>false,5);
+    assert.equal(replies.length,0);
+    finishTool();
+    await work;
+    assert.ok(requests[1].some(turn=>String(turn.content).includes('How is it going?')));
+    assert.ok(replies.some(reply=>reply.text==='I am building now.'));
+});
+
 test('generated augments require explicit code permission and registries are bot-scoped', async () => {
     setSettings({allow_insecure_coding: false});
     await assert.rejects(new CodeAgent({}).generateAugment({}), /disabled/);

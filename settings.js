@@ -129,6 +129,11 @@ const settings = {
     // Ordinary mining, crafting and building tools work while this is false.
     "allow_insecure_coding": false,
     "allow_vision": false, // allows vision model to interpret screenshots as inputs
+    "native_vision": false, // enable native tool image input when vision is allowed
+    "max_context_images": 4, // maximum recent images per tool conversation (0-8); also controls screenshot retention
+    "vision_image_width": 800, // screenshot width in pixels
+    "vision_image_height": 512, // screenshot height in pixels
+    "vision_image_quality": 85, // JPEG quality (1-100)
     "blocked_actions" : ["!checkBlueprint", "!checkBlueprintLevel", "!getBlueprint", "!getBlueprintLevel"] , // commands to disable and remove from docs. Ex: ["!setMode"]
     "code_timeout_mins": -1, // minutes code is allowed to run. -1 for no timeout
     "relevant_docs_count": 5, // number of relevant code function docs to select for prompting. -1 for all

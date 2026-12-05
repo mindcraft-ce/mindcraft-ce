@@ -637,12 +637,12 @@ export async function breakBlockAt(bot, x, y, z) {
 }
 
 
-const placementMatches = (actual, expected) => actual === expected ||
+export const placementMatches = (actual, expected) => actual === expected ||
     (actual === 'grass_block' && expected === 'dirt') ||
     (actual === 'wall_torch' && expected === 'torch') ||
     (actual === 'redstone_wall_torch' && expected === 'redstone_torch');
 
-export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontCheat=false) {
+export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontCheat=false, desiredProperties={}) {
     assertActionOwner(bot);
     /**
      * Place the given block type at the given position. It will build off from any adjacent blocks. Will fail if there is a block in the way or nothing to build off of.
@@ -723,7 +723,8 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     }
     // Placement describes the desired world state. An existing matching block
     // satisfies it without another item, click, or model recovery attempt.
-    if (placementMatches(targetBlock.name, blockType)) {
+    const desiredMatches = block => placementMatches(block?.name, blockType) && Object.entries(desiredProperties).every(([key, value]) => String(block.getProperties?.()[key]) === value);
+    if (desiredMatches(targetBlock)) {
         log(bot, `${blockType} is already in place at ${target_dest}. No placement needed.`);
         return true;
     }
@@ -748,6 +749,19 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     }
 
     const empty_blocks = ['air', 'water', 'lava', 'grass', 'short_grass', 'tall_grass', 'snow', 'dead_bush', 'fern'];
+    if (Object.keys(desiredProperties).length && blockType.endsWith('_stairs')) {
+        const candidates = [new Vec3(0,-1,0), new Vec3(0,1,0), new Vec3(1,0,0), new Vec3(-1,0,0), new Vec3(0,0,1), new Vec3(0,0,-1)];
+        const supported = candidates.some(d => {
+            if (desiredProperties.half === 'top' && d.y < 0) return false;
+            if (desiredProperties.half === 'bottom' && d.y > 0) return false;
+            const block = bot.blockAt(target_dest.plus(d));
+            return block && !empty_blocks.includes(block.name);
+        });
+        if (!supported) {
+            log(bot, `Cannot place requested stair half at ${target_dest}: no suitable support block.`);
+            return false;
+        }
+    }
     if (!empty_blocks.includes(targetBlock.name)) {
         log(bot, `${targetBlock.name} in the way at ${targetBlock.position}.`);
         const removed = await breakBlockAt(bot, x, y, z);
@@ -782,8 +796,10 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     dirs.push(...Object.values(dir_map).filter(d => !dirs.includes(d)));
 
     for (let d of dirs) {
+        if (desiredProperties.half === 'top' && d.y < 0) continue;
+        if (desiredProperties.half === 'bottom' && d.y > 0) continue;
         const block = bot.blockAt(target_dest.plus(d));
-        if (!empty_blocks.includes(block.name)) {
+        if (block && !empty_blocks.includes(block.name)) {
             buildOffBlock = block;
             faceVec = new Vec3(-d.x, -d.y, -d.z); // invert
             break;
@@ -820,15 +836,25 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         }
         else {
             await bot.equip(block_item, 'hand');
-            await bot.lookAt(buildOffBlock.position.offset(0.5, 0.5, 0.5));
-            await bot.placeBlock(buildOffBlock, faceVec);
+            if (Object.keys(desiredProperties).length && item_name.endsWith('_stairs')) {
+                const yaw = {north: 0, south: Math.PI, east: -Math.PI / 2, west: Math.PI / 2}[desiredProperties.facing];
+                // Wait for Mineflayer's rotation packet before placing. Forced
+                // look only updates local state and can race the placement packet.
+                if (yaw !== undefined) await bot.look(yaw, 0, false);
+                else await bot.lookAt(buildOffBlock.position.offset(0.5, 0.5, 0.5));
+                assertActionOwner(bot);
+                await bot._placeBlockWithOptions(buildOffBlock, faceVec, {forceLook:'ignore', half:desiredProperties.half, swingArm:'right'});
+            } else {
+                await bot.lookAt(buildOffBlock.position.offset(0.5, 0.5, 0.5));
+                await bot.placeBlock(buildOffBlock, faceVec);
+            }
             log(bot, `Placed ${blockType} at ${target_dest}.`);
             await new Promise(resolve => setTimeout(resolve, 200));
             return true;
         }
     } catch (err) {
         assertActionOwner(bot);
-        if (placementMatches(bot.blockAt(target_dest)?.name, blockType)) {
+        if (desiredMatches(bot.blockAt(target_dest))) {
             log(bot, `Confirmed ${blockType} at ${target_dest} after placement feedback: ${err.message}.`);
             return true;
         }
