@@ -3,8 +3,7 @@ import { Vec3 } from 'vec3';
 import pf from 'mineflayer-pathfinder';
 import BaseTool from '../base_tool.js';
 import Property from '../property.js';
-import { goToGoal } from '../../library/skills.js';
-import { cancellable, assertActionOwner, actionContext, onActionCleanup } from '../../action_context.js';
+import { cancellable, assertActionOwner, onActionCleanup } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
 
 const number = (name, description, required = false) => new Property(name, description, 'number', required);
@@ -60,12 +59,30 @@ class ObserveFrom extends BaseTool {
         return await agent.actions.runAction('action:observeFrom', async () => {
             const bot = agent.bot;
             if (!bot.blockAt(new Vec3(Math.floor(x), Math.floor(y), Math.floor(z)))) throw new Error('Destination chunk is not loaded.');
-            const owner = actionContext(bot);
-            const timer = setTimeout(() => owner?.controller.abort(Object.assign(new Error('Movement timed out.'), {code:'timeout'})), timeoutMs);
-            const unregister = onActionCleanup(bot, () => { clearTimeout(timer); bot.pathfinder.setGoal(null); });
-            try { await goToGoal(bot, new pf.goals.GoalNear(x,y,z,closeness)); }
-            finally { clearTimeout(timer); unregister(); }
+            if (!bot.pathfinder) throw new Error('Observation pathfinder is unavailable.');
+            const previous = bot.pathfinder.movements;
+            const movements = new pf.Movements(bot);
+            movements.canDig = false; movements.allow1by1towers = false; movements.allowParkour = false;
+            movements.allowSprinting = false; movements.scafoldingBlocks = []; movements.canOpenDoors = true;
+            let cleaned = false;
+            const cleanup = () => {
+                if (cleaned) return;
+                cleaned = true;
+                try { bot.pathfinder.setGoal(null); }
+                finally { if (previous) bot.pathfinder.setMovements(previous); }
+            };
+            const unregister = onActionCleanup(bot, cleanup);
+            try {
+                assertActionOwner(bot);
+                if (bot.interrupt_code) throw new Error('Movement interrupted before observation.');
+                bot.pathfinder.setMovements(movements);
+                const moved = await cancellable(bot, () => bot.pathfinder.goto(new pf.goals.GoalNear(x,y,z,closeness)), timeoutMs, cleanup);
+                assertActionOwner(bot);
+                if (moved === false) throw new Error('Movement failed before observation.');
+                if (bot.interrupt_code) throw new Error('Movement interrupted before observation.');
+            } finally { cleanup(); unregister(); }
             assertActionOwner(bot);
+            if (bot.interrupt_code) throw new Error('Movement interrupted before observation.');
             const p = bot.entity.position;
             if (Math.hypot(p.x-x,p.y-y,p.z-z) > closeness + 1) throw new Error(`Could not reach destination; actual position is ${p.x}, ${p.y}, ${p.z}.`);
             const result = await capture(agent,targetX,targetY,targetZ,yaw,pitch,{x,y,z});
