@@ -136,7 +136,7 @@ export class TaskAgent {
                 }
                 await this.agent.history?.save();
                 if(handoff) return {...handoff,steps:step,usedTool};
-                if(executed>=callLimit) return {chat_response:"I'm having trouble finishing this. Could you give me a smaller next step?",steps:step,work_done:false,usedTool};
+                if(executed>=callLimit) return {chat_response:"I'm having trouble finishing this. Could you give me a smaller next step?",replySource:pendingPlayerReply,steps:step,work_done:false,usedTool};
                 if(!calls.length) {
                     if (conversation && this.messageQueue?.hasItems()) continue;
                     if (conversation && answeredPlayer && step < maxSteps) {
@@ -156,7 +156,7 @@ export class TaskAgent {
                 } else noTools=0;
             }
             const hasUpdates=conversation&&this.messageQueue?.hasItems();
-            return {chat_response:this.cancelJob||shouldInterrupt()||hasUpdates?'':"I'm having trouble finishing this. Could you give me a smaller next step?",steps:this.currentStep,work_done:false,usedTool};
+            return {chat_response:this.cancelJob||shouldInterrupt()||(hasUpdates&&!pendingPlayerReply)?'':"I'm having trouble finishing this. Could you give me a smaller next step?",replySource:pendingPlayerReply,steps:this.currentStep,work_done:false,usedTool};
         } catch(error) {
             if(this.cancelJob||shouldInterrupt()) return {chat_response:'',steps:this.currentStep,work_done:false,usedTool};
             throw error;
