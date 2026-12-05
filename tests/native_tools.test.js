@@ -212,12 +212,12 @@ test('single-agent work answers a player update without waiting for the original
     const firstReply = new Promise(resolve => {release = resolve;});
     const requests = [], replies = [];
     const agent = {name:'TestBot', bot:{}, history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
-        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async history=>{
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:history=>{
             requests.push(structuredClone(history));
             if (requests.length===1) return firstReply;
-            if (requests.length===2) return ['I am building the wall.',[]];
-            return ['I will continue building.',[]];
-        }},routeResponse:async(source,text)=>replies.push({source,text})};
+            if (requests.length===2) return Promise.resolve(['I am building the wall.',[]]);
+            return Promise.resolve(['I will continue building.',[]]);
+        }},routeResponse:(source,text)=>Promise.resolve(replies.push({source,text}))};
     const system=new AgentSystem(agent);
     const work=system.handleMessage('Player','build',()=>false,5);
     await new Promise(resolve=>setImmediate(resolve));
@@ -236,10 +236,10 @@ test('budget fallback for queued players is routed to each player', async () => 
     const waiting=new Promise(resolve=>{release=resolve;});
     const replies=[];
     const agent={name:'TestBot',bot:{},history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
-        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async()=>{
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:()=>{
             if (++requests===1) return waiting;
-            return ['', [{id:'s2',name:'stats',arguments:{}}]];
-        }},routeResponse:async(source,text)=>replies.push({source,text})};
+            return Promise.resolve(['', [{id:'s2',name:'stats',arguments:{}}]]);
+        }},routeResponse:(source,text)=>Promise.resolve(replies.push({source,text}))};
     const system=new AgentSystem(agent);
     const work=system.handleMessage('Alice','build',()=>false,1);
     await new Promise(resolve=>setImmediate(resolve));
@@ -262,15 +262,15 @@ test('a message received during a running tool is handled after that tool ends',
     let toolStarted;
     const started=new Promise(resolve=>{toolStarted=resolve;});
     const perform=command.perform;
-    command.perform=async(...args)=>{toolStarted();return perform(...args);};
+    command.perform=(...args)=>{toolStarted();return perform(...args);};
     const requests=[], replies=[];
     const agent={name:'TestBot',bot:{},history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
-        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async history=>{
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:history=>{
             requests.push(structuredClone(history));
-            if(requests.length===1) return ['', [{id:'wait',name:'stay',arguments:{type:1}}]];
-            if(requests.length===2) return ['I am building now.',[]];
-            return ['Continuing the work.',[]];
-        }},routeResponse:async(source,text)=>replies.push({source,text})};
+            if(requests.length===1) return Promise.resolve(['', [{id:'wait',name:'stay',arguments:{type:1}}]]);
+            if(requests.length===2) return Promise.resolve(['I am building now.',[]]);
+            return Promise.resolve(['Continuing the work.',[]]);
+        }},routeResponse:(source,text)=>Promise.resolve(replies.push({source,text}))};
     const system=new AgentSystem(agent);
     const work=system.handleMessage('Player','build',()=>false,5);
     await started;

@@ -11,7 +11,7 @@ function fixture({cheat = true, acknowledge = true} = {}) {
     const sent = [];
     const bot = {registry:mcData('1.21.4'), modes:{isOn:()=>cheat}, blockAt:()=>current,
         chat:message=>{sent.push(message); if (acknowledge) current={name:'oak_stairs',getProperties:()=>({facing:'north',half:'bottom',shape:'straight'})};}};
-    return {agent:{bot,actions:{runAction:async (_label,fn)=>fn()}},sent,setBlock:value=>{current=value;}};
+    return {agent:{bot,actions:{runAction:async (_label,fn)=>await fn()}},sent,setBlock:value=>{current=value;}};
 }
 
 test('inspect tools expose actual block properties and report unloaded chunks', async () => {
@@ -89,9 +89,9 @@ test('normal stair placement waits for rotation and checks the resulting facing'
         entity:{position:new Vec3(1,64,5)},inventory:{findInventoryItem:()=>({name:'oak_stairs'})},
         blockAt:pos=>pos.equals(support) ? {name:'stone',position:support} : pos.equals(target) && placed
             ? {name:'oak_stairs',position:target,getProperties:()=>({facing:'east',half:'bottom'})} : {name:'air',position:pos,getProperties:()=>({})},
-        equip:async()=>{},look:async (...args)=>calls.push(args),
-        _placeBlockWithOptions:async (_block,_face,options)=>{assert.equal(options.forceLook,'ignore'); placed=true;}};
-    const agent={bot,actions:{runAction:async (_label,fn)=>fn()}};
+        equip:async()=>{},look:(...args)=>Promise.resolve(calls.push(args)),
+        _placeBlockWithOptions:async (_block,_face,options)=>{assert.equal(options.forceLook,'ignore'); placed=true;await Promise.resolve();}};
+    const agent={bot,actions:{runAction:async (_label,fn)=>await fn()}};
     const result=await executeTool(agent,'placeBlockAt',{type:'oak_stairs',x:1,y:64,z:2,properties:{facing:'east',half:'bottom'}});
     assert.equal(result.status,'ok');
     assert.deepEqual(calls,[[-Math.PI/2,0,false]]);

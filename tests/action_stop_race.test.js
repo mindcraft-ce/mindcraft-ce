@@ -19,7 +19,7 @@ const ticks = async n => { for (let i = 0; i < n; i++) await Promise.resolve(); 
 for (const name of ['look', '_placeBlockWithOptions']) {
     test(`${name} rejects a late call from a cancelled action`, async () => {
         let release, error, calls=0;
-        const bot=Object.assign(new EventEmitter(),{[name]:async()=>{calls++;}});
+        const bot=Object.assign(new EventEmitter(),{[name]:()=>{calls++;return Promise.resolve();}});
         const agent={bot,clearBotLogs(){},requestInterrupt(){}};
         guardBotActions(bot);
         const actions=new ActionManager(agent);

@@ -23,7 +23,7 @@ function fixture(goto) {
 
 test('walking uses safe collision-aware pathfinding in cheat mode and verifies the destination',async()=>{
     setSettings({allow_insecure_coding:false});
-    const f=fixture(async(bot)=>{bot.entity.position=new Vec3(2.5,65,3.5);});
+    const f=fixture(bot=>{bot.entity.position=new Vec3(2.5,65,3.5);return Promise.resolve();});
     const args={x:2,y:65,z:3};
     const result=await executeTool(f.agent,'walkToCoordinates',args);
     assert.equal(result.status,'ok'); assert.match(result.text,/"reached":true/);
@@ -34,7 +34,7 @@ test('walking uses safe collision-aware pathfinding in cheat mode and verifies t
 });
 
 test('failed walking reports the actual position and surrounding blocks instead of success',async()=>{
-    const f=fixture(async()=>{throw new Error('No path to the goal!');});
+    const f=fixture(()=>Promise.reject(new Error('No path to the goal!')));
     const result=await executeTool(f.agent,'walkToCoordinates',{x:2,y:65,z:3});
     assert.equal(result.status,'failed');assert.equal(result.code,'unreachable');
     assert.match(result.text,/"actual":\{"x":0.5,"y":64,"z":0.5\}/);

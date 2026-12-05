@@ -6,10 +6,10 @@ test('Qwen sends the image and preserves it when shortening history', async () =
     process.env.QWEN_API_KEY ??= 'test-key-not-used';
     const model = new Qwen('vision-model', undefined, { temperature: 0.2 });
     const requests = [];
-    model.openai = { chat: { completions: { create: async request => {
+    model.openai = { chat: { completions: { create: request => {
         requests.push(request);
-        if (requests.length === 1) throw Object.assign(new Error('too long'), { code: 'context_length_exceeded' });
-        return { choices: [{ finish_reason: 'stop', message: { content: 'A view' } }] };
+        if (requests.length === 1) return Promise.reject(Object.assign(new Error('too long'), { code: 'context_length_exceeded' }));
+        return Promise.resolve({ choices: [{ finish_reason: 'stop', message: { content: 'A view' } }] });
     } } } };
     const history = [{ role: 'user', content: 'old question' }, { role: 'assistant', content: 'answer' }, { role: 'user', content: 'look here' }];
     const original = structuredClone(history);
@@ -33,9 +33,9 @@ test('Qwen appends an image after an assistant turn', async () => {
     process.env.QWEN_API_KEY ??= 'test-key-not-used';
     const model = new Qwen('vision-model');
     let sent;
-    model.openai = { chat: { completions: { create: async request => {
+    model.openai = { chat: { completions: { create: request => {
         sent = request;
-        return { choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] };
+        return Promise.resolve({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] });
     } } } };
     await model.sendVisionRequest([{ role: 'assistant', content: 'answer' }], 'Describe', Buffer.from('image'));
     assert.equal(sent.messages.at(-2).role, 'assistant');
