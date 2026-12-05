@@ -29,12 +29,12 @@ test('model capability is explicit and provider-specific', () => {
 
 test('native vision inherits the global setting and profiles can override it', async () => {
     const agent = {prompter:{profile:{}}};
-    const hasVision = () => getToolDefinitions(agent).some(t => t.function.name === 'captureView');
+    const hasVision = () => getToolDefinitions(agent).some(t => t.function.name === 'observePosition');
     setSettings({allow_vision:true,native_vision:true});
     assert.equal(hasVision(),true);
     agent.prompter.profile.native_vision=false;
     assert.equal(hasVision(),false);
-    await assert.rejects(executeTool(agent,'captureView',{}),/not found or disabled/);
+    await assert.rejects(executeTool(agent,'observePosition',{}),/not found or disabled/);
     setSettings({allow_vision:true,native_vision:false});
     agent.prompter.profile.native_vision=true;
     assert.equal(hasVision(),true);
@@ -52,7 +52,7 @@ test('Qwen serializes recent images in matching tool results and preserves reaso
     await writeFile(a,'first'); await writeFile(b,'second');
     const packs=[]; const provider=new QwenMock();
     provider.model_name='test'; provider.capabilities={tool_image_input:true};
-    provider.openai={chat:{completions:{create:async pack=>{packs.push(pack); return completion({content:'',reasoning_content:'thinking',tool_calls:[{id:'a',function:{name:'captureView',arguments:'{}'}},{id:'b',function:{name:'captureView',arguments:'{}'}}]});}}}};
+    provider.openai={chat:{completions:{create:async pack=>{packs.push(pack); return completion({content:'',reasoning_content:'thinking',tool_calls:[{id:'a',function:{name:'observePosition',arguments:'{}'}},{id:'b',function:{name:'observePosition',arguments:'{}'}}]});}}}};
     const [text,calls]=await sendToolRequest(provider,[],'prompt');
     const history=[toolCallMessage(text,calls),{role:'tool',tool_call_id:'a',content:'first',attachments:[image(a)]}, {role:'tool',tool_call_id:'b',content:'second',attachments:[image(b)]}];
     await sendToolRequest(provider,history,'prompt',[],null,{maxContextImages:1});
@@ -75,18 +75,21 @@ test('non-Qwen providers never receive native image attachments', async () => {
 
 test('vision tool validation, camera errors and captured pose use the action manager', async () => {
     setSettings({allow_vision:true});
-    const bot={entity:{position:{x:1,y:64,z:2},height:1.6,yaw:0,pitch:0},players:{},look:async()=>{},lookAt:async()=>{}};
+    let lookedAt;
+    const bot={entity:{position:{x:1,y:64,z:2},height:1.6,yaw:0,pitch:0},players:{},look:async()=>{},lookAt:pos=>{lookedAt=pos;return Promise.resolve();}};
     const agent={bot,prompter:{profile:{native_vision:true}},vision_interpreter:{fp:'shots',camera:{width:800,height:512,capture:async()=> 'test'}},actions:{runAction:async (_label,fn)=>fn()}};
-    assert.ok(getToolDefinitions(agent).some(t=>t.function.name==='captureView'));
-    await assert.rejects(executeTool(agent,'captureView',{targetX:1}),/all three/);
-    await assert.rejects(executeTool(agent,'captureView',{yaw:0,pitch:2}),/Pitch/);
+    assert.ok(getToolDefinitions(agent).some(t=>t.function.name==='observePosition'));
+    await assert.rejects(executeTool(agent,'observePosition',{targetX:1}),/all three/);
+    await assert.rejects(executeTool(agent,'observePosition',{yaw:0,pitch:2}),/Pitch/);
     await assert.rejects(executeTool(agent,'observePlayer',{playerName:'a',mode:'bad'}),/mode/);
     await assert.rejects(executeTool(agent,'observePlayer',{playerName:'a',mode:'at'}),/offline/);
-    const result=await executeTool(agent,'captureView',{});
+    const result=await executeTool(agent,'observePosition',{});
     assert.equal(result.status,'ok'); assert.equal(result.attachments[0].path,path.join('shots','test.jpg'));
     assert.deepEqual(result.metadata.actualPosition,{x:1,y:64,z:2});
+    await executeTool(agent,'observePosition',{targetX:4,targetY:65,targetZ:6});
+    assert.deepEqual({x:lookedAt.x,y:lookedAt.y,z:lookedAt.z},{x:4,y:65,z:6});
     agent.vision_interpreter.camera=null;
-    await assert.rejects(executeTool(agent,'captureView',{}),/Camera unavailable/);
+    await assert.rejects(executeTool(agent,'observePosition',{}),/Camera unavailable/);
     agent.blocked_actions=['goToCoordinates'];
     assert.ok(!getToolDefinitions(agent).some(t=>t.function.name==='observeFrom'));
 });
@@ -98,7 +101,7 @@ test('task loop retains only a file reference in short history and text in persi
     const bot={entity:{position:{x:1,y:64,z:2},height:1.6,yaw:0,pitch:0},players:{},look:async()=>{}};
     const saved=[], requests=[]; const model=new QwenMock(); model.capabilities={tool_image_input:true}; model.model_name='test';
     model.openai={chat:{completions:{create:async pack=>{requests.push(pack);return requests.length===1
-        ? completion({content:'',tool_calls:[{id:'v',function:{name:'captureView',arguments:'{}'}},{id:'s',function:{name:'stats',arguments:'{}'}}]})
+        ? completion({content:'',tool_calls:[{id:'v',function:{name:'observePosition',arguments:'{}'}},{id:'s',function:{name:'stats',arguments:'{}'}}]})
         : completion({content:'seen'});}}}};
     const agent={name:'bot',bot,prompter:{profile:{native_vision:true},chat_model:model,promptTools:(h,defs)=>sendToolRequest(model,h,'prompt',defs)},
         history:{add:async(...v)=>saved.push(v),save:async()=>{}},vision_interpreter:{fp:dir,camera:{width:800,height:512,capture:async()=> 'test'}},
@@ -119,10 +122,10 @@ test('camera failures and stop leave no successful image result', async () => {
     const agent={bot,prompter:{profile:{native_vision:true}},clearBotLogs(){},requestInterrupt(){}};
     agent.actions=new ActionManager(agent);
     agent.vision_interpreter={fp:'shots',camera:{capture:async()=>{throw new Error('render failed');}}};
-    const failed=await executeTool(agent,'captureView',{});
+    const failed=await executeTool(agent,'observePosition',{});
     assert.equal(failed.status,'failed'); assert.match(failed.text,/render failed/); assert.equal(failed.attachments,undefined);
     agent.vision_interpreter.camera.capture=()=>new Promise(()=>{});
-    const pending=executeTool(agent,'captureView',{});
+    const pending=executeTool(agent,'observePosition',{});
     await new Promise(resolve=>setTimeout(resolve,400));
     await agent.actions.stop();
     const stopped=await pending;
@@ -145,7 +148,7 @@ test('a text-only model receives a separate vision model description, not an ima
     const bot={entity:{position:{x:0,y:64,z:0},height:1.6,yaw:0,pitch:0},players:{}};
     let count=0, secondHistory;
     const prompter={profile:{native_vision:true,vision_model:{api:'qwen'}},chat_model:{},vision_model:{sendVisionRequest:async()=> 'A tree'},
-        promptTools:async history=>{if (++count===1) return ['', [{id:'v',name:'captureView',arguments:{}}]];secondHistory=structuredClone(history);return ['Done',[]];}};
+        promptTools:async history=>{if (++count===1) return ['', [{id:'v',name:'observePosition',arguments:{}}]];secondHistory=structuredClone(history);return ['Done',[]];}};
     const agent={name:'bot',bot,prompter,routeResponse:async()=>{},history:{add:async()=>{},save:async()=>{}},
         vision_interpreter:{fp:dir,camera:{width:800,height:512,capture:async()=> 'test'}},
         actions:{runAction:async(_label,fn)=>fn()},self_prompter:{handleUserPromptedCmd:()=>{}}};

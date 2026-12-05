@@ -9,8 +9,6 @@
     <rule>If blocked, change the approach using the reported failure. Repeating the same task without new evidence is not progress.</rule>
     <rule>Omit directTask.tools to use normal permissions, or grant exact available tool names such as collectBlocks and craftRecipe. Categories like mine/craft/move are not tool names. Safety restrictions and disabled coding cannot be overridden.</rule>
     <rule>Fresh live state overrides old transcripts and assumptions. Read the player's latest instruction and respect explicit stops.</rule>
-    <rule>For visual tasks, when native vision tools are available, direct Task to use them instead of legacy vision tools. Reserve block inspection for construction, not terrain.</rule>
-    <rule>For multiple building blocks, prefer a bounded inspection. For walking or testing a route, direct Task to use walkToCoordinates when available and require evidence of a successful walk.</rule>
     <rule>$NARRATION_RULES</rule>
   </rules>
   <memory>$MEMORY</memory>

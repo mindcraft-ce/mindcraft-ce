@@ -17,6 +17,24 @@ function create(profile = {}, settings = {}) {
     return new Prompter(agent, {name: 'TestBot', model: 'ollama/test', cooldown: 0, ...profile});
 }
 
+test('Brain sees available vision tool descriptions and no unavailable alternatives', async () => {
+    const prompter=create({native_vision:true},{allow_vision:true});
+    prompter.agent.prompter=prompter;
+    prompter.replaceStrings=prompt=>Promise.resolve(prompt);
+    prompter.requestTools=(_messages,prompt)=>Promise.resolve(prompt);
+    let prompt=await prompter.handleRequest('brain');
+    assert.match(prompt,/Available Task vision tool descriptions:/);
+    assert.match(prompt,/observePlayer/);
+    assert.match(prompt,/observePosition/);
+    assert.doesNotMatch(prompt,/lookAtPlayer/);
+    prompter.agent.blocked_actions=['!observePlayer'];
+    prompt=await prompter.handleRequest('brain');
+    assert.match(prompt,/Available Task vision tool descriptions:/);
+    assert.doesNotMatch(prompt,/observePlayer/);
+    prompter.profile.native_vision=false;
+    assert.doesNotMatch(await prompter.handleRequest('brain'),/Available Task vision tool descriptions:/);
+});
+
 test('explicit legacy opt-out preserves develop prompts', () => {
     const prompter = create({use_function_calling:false});
     const defaults = JSON.parse(readFileSync(new URL('../profiles/defaults/_default.json', import.meta.url)));

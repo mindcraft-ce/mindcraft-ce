@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
 import { readFile, stat } from 'node:fs/promises';
+import { parseBuildingSnapshot, buildingSnapshotSummary } from '../agent/building_inspections.js';
 
 const defaults = {
     openai: 'gpt-5.4-mini', anthropic: 'claude-sonnet-4-6', google: 'gemini-2.5-flash',
@@ -68,13 +69,29 @@ export function supportsToolImages(provider) {
     return provider.capabilities?.tool_image_input === true;
 }
 
-export async function sendToolRequest(provider, turns, systemMessage, tools = [], responseFormat = null, {signal, role, maxContextImages = 4} = {}) {
+// Old saved system messages are historical: never reload their full grid into a new task.
+export function compactBuildingInspections(history, limit = 2) {
+    if (!Number.isSafeInteger(limit) || limit < 0 || limit > 20) limit = 2;
+    let retained = 0;
+    for (const turn of [...history].reverse()) {
+        const prefix = turn.role === 'system' && typeof turn.content === 'string' && turn.content.startsWith('inspectBuilding: ') ? 'inspectBuilding: ' : '';
+        if (!(turn.role === 'tool' && turn.name === 'inspectBuilding') && !prefix) continue;
+        if (typeof turn.content !== 'string') continue;
+        const snapshot = parseBuildingSnapshot(turn.content.slice(prefix.length));
+        if (!snapshot) continue;
+        if (!prefix && retained++ < limit) continue;
+        turn.content = prefix + buildingSnapshotSummary(snapshot);
+    }
+    return history;
+}
+
+export async function sendToolRequest(provider, turns, systemMessage, tools = [], responseFormat = null, {signal, role, maxContextImages = 4, maxContextBuildingInspections = 2} = {}) {
     const model = provider.model_name || defaults[provider.constructor.prefix];
     if (!model) throw new Error('Select an explicit model for native tool calling');
     const params = { ...(provider.params || {}) };
     // The experimental path owns its tools, structured messages and non-streaming response.
     for (const key of ['tools', 'tool_choice', 'messages', 'stream', 'response_format', 'stop']) delete params[key];
-    const history = structuredClone(turns);
+    const history = compactBuildingInspections(structuredClone(turns), maxContextBuildingInspections);
     // Only the explicitly configured Qwen tool-image format is supported. References
     // remain on the in-memory history; base64 exists only in this request copy.
     let remaining = Math.max(0, Math.min(8, Number.isInteger(maxContextImages) ? maxContextImages : 4));

@@ -88,8 +88,13 @@
     },
     "native_vision": {
         "type": "boolean",
-        "description": "Enable native vision tools globally; profiles may override this. Requires allow_vision and a compatible model for native image input.",
+        "description": "Enable native vision tools when allow_vision is true; profiles may override this. When active, hides legacy lookAtPlayer and lookAtPosition in native tool calls. Requires a compatible model for native image input.",
         "default": false
+    },
+    "max_context_building_inspections": {
+        "type": "number",
+        "description": "Full recent building inspections attached per active tool request (integer 0-20); profiles can override this.",
+        "default": 2
     },
     "max_context_images": {
         "type": "number",

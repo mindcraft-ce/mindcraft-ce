@@ -10,6 +10,7 @@ import { getAugmentRegistry } from '../agents/code.js';
 import { visionTools } from './tools/native_vision.js';
 import { inspectBlock, inspectBlocks, inspectBuilding } from './tools/block_state.js';
 import WalkToCoordinates from './tools/walk_to_coordinates.js';
+import { visionSettings } from '../vision/vision_settings.js';
 
 const extras = [new PlaceBlockAt(), new WalkToCoordinates(), inspectBlock, inspectBlocks, inspectBuilding, new ExecuteCode(), new GenerateAugment(), new SearchSkills()];
 const codeTools = new Set(['newAction', 'executeCode', 'generateAugment']);
@@ -25,9 +26,10 @@ function enabled(agent, name) {
 
 function availableTools(agent) {
     const tools = new Map();
+    const nativeVision = visionSettings(agent?.prompter?.profile, settings).nativeVision;
     for (const command of getCommands()) {
         const name = command.name.slice(1);
-        if (!enabled(agent, name) || isCommandHidden(agent, name)) continue;
+        if ((nativeVision && ['lookAtPlayer','lookAtPosition'].includes(name)) || !enabled(agent, name) || isCommandHidden(agent, name)) continue;
         const properties = Object.fromEntries(Object.entries(command.params || {}).map(([key, param]) => [key, {
             type: types[param.type] || param.type, description: param.description,
         }]));
@@ -38,8 +40,7 @@ function availableTools(agent) {
             execute: (...args) => (command.perform.structured || command.perform)(...args),
         });
     }
-    const nativeVision = agent?.prompter?.profile?.native_vision ?? settings.native_vision ?? false;
-    for (const tool of [...extras, ...(nativeVision && settings.allow_vision ? visionTools : []), ...getAugmentRegistry(agent).values()]) {
+    for (const tool of [...extras, ...(nativeVision ? visionTools : []), ...getAugmentRegistry(agent).values()]) {
         if (!enabled(agent, tool.name) || tools.has(tool.name)) continue;
         if (!extras.includes(tool) && !visionTools.includes(tool) && !settings.allow_insecure_coding) continue;
         const properties = Object.fromEntries(tool.parameters.map(param => [param.name, {

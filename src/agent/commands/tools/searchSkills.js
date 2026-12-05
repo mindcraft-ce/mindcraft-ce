@@ -5,7 +5,7 @@ class SearchSkillsTool extends BaseTool {
     constructor() {
         super(
             "searchSkills",
-            "Search the skill library for available bot functions and their documentation. Use this to find the right API calls for a task.",
+            "Search the skill library for bot functions and their documentation. These are code APIs; when executeCode is available, use them there for tasks such as bounded loops over repeated block placements.",
             [
                 new CommandProperty("query", "The search query describing the skill or capability you need.", "string", true),
                 new CommandProperty("num_results", "Number of results to return (default 5).", "integer", false)

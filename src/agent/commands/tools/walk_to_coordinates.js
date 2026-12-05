@@ -40,7 +40,7 @@ function nearbyObstacles(bot, target) {
 
 class WalkToCoordinates extends BaseTool {
     constructor() {
-        super('walkToCoordinates', 'Walk to a coordinate using normal collision-aware pathfinding, never teleporting even in cheat mode. Use for physically testing stairs, doors and routes. Does not break or place blocks; can open wooden doors. Reports actual position and nearby blocks on failure.',
+        super('walkToCoordinates', 'Walk to a coordinate using normal collision-aware pathfinding, never teleporting even in cheat mode. Use for physically testing stairs, doors and routes; report a route as passable only after a successful walk. Does not break or place blocks; can open wooden doors. Reports actual position and nearby blocks on failure.',
             [number('x','Destination X coordinate.',true),number('y','Destination feet Y coordinate.',true),number('z','Destination Z coordinate.',true),
                 number('closeness','Goal radius in blocks, 0 to 4 (default 0, requiring the destination block; use 0 to verify reaching an upper floor).'),
                 number('timeoutMs','Maximum walking time in milliseconds, 1000 to 120000 (default 30000).')]);

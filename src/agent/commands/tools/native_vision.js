@@ -41,16 +41,16 @@ async function capture(agent, targetX, targetY, targetZ, yaw, pitch, requestedPo
         null, {metadata, attachments:[{type:'image',mimeType:'image/jpeg',path:path.join(interpreter.fp, `${filename}.jpg`)}]});
 }
 
-class CaptureView extends BaseTool {
-    constructor() { super('captureView', 'Capture the actual first-person RGB game view of surroundings, buildings, players or objects. The image enters the model context when native vision is configured. Prefer this for visual observation; do not write code to reproduce it.', orientation); }
+class ObservePosition extends BaseTool {
+    constructor() { super('observePosition', 'Capture the actual first-person RGB view from the bot position. Provide targetX, targetY and targetZ to look at a world position before capturing, or omit orientation to capture the current view. The image enters the model context when native vision is configured.', orientation); }
     async execute(agent, ...args) {
         validateOrientation(...args);
-        return await agent.actions.runAction('action:captureView', () => capture(agent, ...args), {timeout: 0.6});
+        return await agent.actions.runAction('action:observePosition', () => capture(agent, ...args), {timeout: 0.6});
     }
 }
 
 class ObserveFrom extends BaseTool {
-    constructor() { super('observeFrom', 'Walk to a world coordinate, then capture an actual first-person RGB view. Use for a different viewpoint; screenshots enter the model context when native vision is configured.',
+    constructor() { super('observeFrom', 'Navigate to a world coordinate, then capture a first-person RGB view. Navigation can dig or place blocks. Screenshots enter the model context when native vision is configured.',
         [number('x','Destination X.',true), number('y','Destination Y.',true), number('z','Destination Z.',true), ...orientation,
             number('closeness','Maximum distance from destination, 0.5 to 8 blocks (default 2).'), number('timeoutMs','Movement timeout in milliseconds, 1000 to 120000 (default 30000).')]); }
     async execute(agent, x, y, z, targetX, targetY, targetZ, yaw, pitch, closeness = 2, timeoutMs = 30000) {
@@ -78,7 +78,7 @@ class ObserveFrom extends BaseTool {
 }
 
 class ObservePlayer extends BaseTool {
-    constructor() { super('observePlayer', 'Capture the actual first-person RGB view looking at a player or in their viewing direction. The camera remains at the bot, not the player. Use when asked to look at a player or where they look.',
+    constructor() { super('observePlayer', 'Capture the actual first-person RGB view looking at a player or in their viewing direction. The camera remains at the bot, not the player. To see where a player is looking, use mode with directly; use mode at to look at the player.',
         [new Property('playerName','Player name.','string',true), new Property('mode','"at" looks at player; "with" matches their direction.','string',true)]); }
     async execute(agent, playerName, mode) {
         if (!playerName.trim() || !['at','with'].includes(mode)) throw new Error('Provide a playerName and mode "at" or "with".');
@@ -91,4 +91,4 @@ class ObservePlayer extends BaseTool {
     }
 }
 
-export const visionTools = [new CaptureView(), new ObserveFrom(), new ObservePlayer()];
+export const visionTools = [new ObservePosition(), new ObserveFrom(), new ObservePlayer()];

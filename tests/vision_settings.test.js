@@ -8,7 +8,9 @@ test('vision settings use global defaults and allow per-bot overrides including 
     assert.deepEqual(visionSettings({max_context_images:0, vision_image_width:1024}, global),
         {nativeVision:false, maxContextImages:0, width:1024, height:480, quality:75});
     assert.deepEqual(visionSettings(), {nativeVision:false, maxContextImages:4, width:800, height:512, quality:85});
-    assert.equal(visionSettings({}, {native_vision:true}).nativeVision, true);
-    assert.equal(visionSettings({native_vision:false}, {native_vision:true}).nativeVision, false);
-    assert.equal(visionSettings({native_vision:true}, {native_vision:false}).nativeVision, true);
+    assert.equal(visionSettings({}, {native_vision:true}).nativeVision, false);
+    assert.equal(visionSettings({}, {allow_vision:true,native_vision:true}).nativeVision, true);
+    assert.equal(visionSettings({native_vision:false}, {allow_vision:true,native_vision:true}).nativeVision, false);
+    assert.equal(visionSettings({native_vision:true}, {allow_vision:true,native_vision:false}).nativeVision, true);
+    assert.equal(visionSettings({native_vision:true}, {allow_vision:false}).nativeVision, false);
 });

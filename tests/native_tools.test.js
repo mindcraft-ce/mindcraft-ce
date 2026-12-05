@@ -29,6 +29,23 @@ test('native schemas retain develop commands, optional arguments and per-agent r
         assert.ok(!getToolDefinitions({}).some(t => t.function.name === name));
 });
 
+test('native vision replaces legacy look tools per bot, including execution', async () => {
+    setSettings({allow_vision:true,native_vision:true});
+    const names = agent => getToolDefinitions(agent).map(t=>t.function.name);
+    assert.ok(names({}).includes('observePosition'));
+    assert.ok(!names({}).includes('lookAtPlayer'));
+    assert.ok(!names({}).includes('lookAtPosition'));
+    assert.ok(!names({}).includes('captureView'));
+    await assert.rejects(executeTool({},'lookAtPlayer',{player_name:'a',direction:'with'}),/not found or disabled/);
+    const disabled={prompter:{profile:{native_vision:false}}};
+    assert.ok(names(disabled).includes('lookAtPlayer'));
+    assert.ok(names(disabled).includes('lookAtPosition'));
+    assert.ok(!names(disabled).includes('observePosition'));
+    setSettings({allow_vision:false,native_vision:true});
+    assert.ok(names({}).includes('lookAtPosition'));
+    assert.ok(!names({}).includes('observePosition'));
+});
+
 test('structured execution rejects malformed, unknown, disabled and out-of-range arguments before running', async t => {
     setSettings({ allow_insecure_coding: false });
     const command = getCommand('!goToCoordinates');

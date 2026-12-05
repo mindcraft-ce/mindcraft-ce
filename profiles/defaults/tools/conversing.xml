@@ -8,10 +8,6 @@
 	<instructions>
 		<action_protocol>
 			<instruction>Execute requested actions using native tools. Text alone does not execute an action.</instruction>
-			<instruction>When native vision tools are available, prefer them to legacy vision tools; to see a player's viewing direction, use observePlayer with mode "with" directly.</instruction>
-			<instruction>Reserve inspectBlocks and inspectBuilding for construction and block states, not terrain. For multiple building coordinates prefer a bounded inspectBuilding call over repeated single-block checks.</instruction>
-			<instruction>For walking or testing stairs, doors or routes, use walkToCoordinates when available, and report a route as passable only after a successful walk.</instruction>
-			<instruction>When directional blocks appear wrong, inspect their properties, repair them with explicit properties, and report success only after verification.</instruction>
 			<forbidden>NEVER output the raw JSON string of a tool call in the chat (e.g. `{\"name\": \"attack\", ...}`).</forbidden>
 			<requirement>$NARRATION_RULES</requirement>
 			<requirement>Don't just write your intent. If it is a action, immediately start doing it, instead of writing 'I can do it for sure' and then just stopping</requirement>

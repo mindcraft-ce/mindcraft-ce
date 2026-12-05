@@ -130,6 +130,7 @@ const settings = {
     "allow_insecure_coding": false,
     "allow_vision": false, // allows vision model to interpret screenshots as inputs
     "native_vision": false, // enable native tool image input when vision is allowed
+    "max_context_building_inspections": 2, // full recent building snapshots attached per active tool request (0-20); profiles may override
     "max_context_images": 4, // maximum recent images per tool conversation (0-8); also controls screenshot retention
     "vision_image_width": 800, // screenshot width in pixels
     "vision_image_height": 512, // screenshot height in pixels

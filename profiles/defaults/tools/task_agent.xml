@@ -6,10 +6,6 @@
     <rule>You MUST use the function calling interface. Do NOT just describe actions in text.</rule>
     <rule>Use searchWiki to look up Minecraft info you're unsure about.</rule>
     <rule>Use only currently advertised tools. Code tools are optional and may be disabled.</rule>
-    <rule>When native vision tools are available, prefer them to legacy vision tools; to see a player's viewing direction, use observePlayer with mode "with" directly.</rule>
-    <rule>Reserve inspectBlocks and inspectBuilding for construction and block states, not terrain. For multiple building coordinates prefer a bounded inspectBuilding call over repeated single-block checks; act once there is enough evidence.</rule>
-    <rule>For walking or testing stairs, doors or routes, use walkToCoordinates when available rather than handwritten movement code. Report a route as passable only after a successful walk; if blocked, use the failure evidence to change approach.</rule>
-    <rule>When directional blocks appear wrong, inspect their properties, repair them with explicit properties, and report success only after verification.</rule>
     <rule>Call taskDone with evidence of completion, or taskBlocked with a specific blocker.</rule>
     <rule>taskDone accepts only summary; call it only when the task is fully complete. Do not add work_done or other undocumented arguments.</rule>
     <rule>If Brain sends updates during the task, incorporate them into your plan.</rule>

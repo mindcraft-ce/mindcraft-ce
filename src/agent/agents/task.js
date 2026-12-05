@@ -6,11 +6,12 @@ import { ToolNarrator } from '../narration.js';
 import { parseObject, chatText, functionTool, validateArguments } from './structured.js';
 import { playerNarration, problemMessage } from '../user_messages.js';
 import { readFile } from 'node:fs/promises';
+import { parseBuildingSnapshot, buildingSnapshotSummary } from '../building_inspections.js';
 
 const controls = [
     functionTool('taskDone','Declare the assigned objective complete, with factual evidence.',{summary:{type:'string'}},[]),
     functionTool('taskBlocked','Return control to the Brain with a specific blocker after reasonable recovery attempts.',{reason:{type:'string'}}),
-    functionTool('requestTools','Request additional available tools for this directive.',{names:{type:'array',items:{type:'string'}},reason:{type:'string'}},['names']),
+    functionTool('requestTools','Request additional available tools for this directive. For substantial repetitive building, request executeCode when useful; it may be disabled. Use help to discover available tools.',{names:{type:'array',items:{type:'string'}},reason:{type:'string'}},['names']),
 ];
 
 export class TaskAgent {
@@ -127,10 +128,12 @@ export class TaskAgent {
                         } else result = {...result, text:`${result.text}\n[Image saved; this model has no configured native vision or separate vision model.]`, attachments: []};
                     }
                     const content=toolResultText(result);
+                    const snapshot=call.name === 'inspectBuilding' && result.status === 'ok' ? parseBuildingSnapshot(content) : null;
+                    const recordedContent=snapshot ? buildingSnapshotSummary(snapshot) : content;
                     history.push({role:'tool',name:call.name,tool_call_id:call.id,content,
                         ...(result.attachments?.length ? {attachments:result.attachments} : {})});
-                    await this.agent.history?.add('system',`${call.name}: ${content}`);
-                    this.lastResults.push({name:call.name,...result});this.lastResults=this.lastResults.slice(-8);
+                    await this.agent.history?.add('system',`${call.name}: ${recordedContent}`);
+                    this.lastResults.push({name:call.name,...result,text:recordedContent});this.lastResults=this.lastResults.slice(-8);
                     if(!control) await narrator.afterTool(result,call);
                     if(handoff) break;
                 }
