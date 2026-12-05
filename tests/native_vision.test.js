@@ -132,6 +132,21 @@ test('camera failures and stop leave no successful image result', async () => {
     assert.equal(stopped.status,'cancelled'); assert.equal(stopped.attachments,undefined);
 });
 
+test('stopping a capture aborts the camera operation', async () => {
+    setSettings({allow_vision:true});
+    const bot=new EventEmitter();
+    Object.assign(bot,{entity:{position:{x:0,y:64,z:0},height:1.8},players:{}});
+    let signal;
+    const agent={bot,prompter:{profile:{native_vision:true}},clearBotLogs(){},requestInterrupt(){},
+        vision_interpreter:{fp:'shots',camera:{capture:options=>{signal=options.signal;return new Promise(()=>{});}}}};
+    agent.actions=new ActionManager(agent);
+    const pending=executeTool(agent,'captureView',{});
+    while (!signal) await new Promise(resolve=>setImmediate(resolve));
+    await agent.actions.stop();
+    assert.equal((await pending).status,'cancelled');
+    assert.equal(signal.aborted,true);
+});
+
 test('observeFrom refuses an unloaded destination without taking a screenshot', async () => {
     setSettings({allow_vision:true});
     const bot=new EventEmitter(); Object.assign(bot,{entity:{position:{x:0,y:64,z:0}},blockAt:()=>null});

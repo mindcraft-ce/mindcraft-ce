@@ -213,6 +213,28 @@ test('single-agent work answers a player update without waiting for the original
     assert.ok(requests[2].some(turn=>String(turn.content).includes('Continue the active task')));
 });
 
+test('budget fallback for a queued player is routed to that player', async () => {
+    setSettings({agent_max_steps:1,agent_max_tool_calls:80});
+    let release, requests=0;
+    const waiting=new Promise(resolve=>{release=resolve;});
+    const replies=[];
+    const agent={name:'TestBot',bot:{},history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:async()=>{
+            if (++requests===1) return waiting;
+            return ['', [{id:'s2',name:'stats',arguments:{}}]];
+        }},routeResponse:async(source,text)=>replies.push({source,text})};
+    const system=new AgentSystem(agent);
+    const work=system.handleMessage('Alice','build',()=>false,1);
+    await new Promise(resolve=>setImmediate(resolve));
+    await system.handleMessage('Bob','How is it going?',()=>false,1);
+    await system.handleMessage('Carol','Is it done?',()=>false,1);
+    release(['', [{id:'s1',name:'stats',arguments:{}}]]);
+    await work;
+    assert.ok(replies.some(reply=>reply.source==='Bob' && /trouble finishing/.test(reply.text)));
+    assert.ok(replies.some(reply=>reply.source==='Carol' && /trouble finishing/.test(reply.text)));
+    assert.ok(!replies.some(reply=>reply.source==='Alice' && /trouble finishing/.test(reply.text)));
+});
+
 test('a message received during a running tool is handled after that tool ends', async t => {
     setSettings({agent_max_steps:5});
     const command=getCommand('!stay'), original=command.perform;

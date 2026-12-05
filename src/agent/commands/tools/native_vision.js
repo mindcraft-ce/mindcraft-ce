@@ -29,10 +29,12 @@ async function capture(agent, targetX, targetY, targetZ, yaw, pitch, requestedPo
     else if (yaw !== undefined) await cancellable(bot, () => bot.look(yaw, pitch, true), 5000);
     await cancellable(bot, () => new Promise(resolve => setTimeout(resolve, 300)), 2000);
     assertActionOwner(bot);
-    const filename = await cancellable(bot, () => camera.capture(), 25000);
+    const controller = new AbortController();
+    const captured = await cancellable(bot, () => camera.capture({signal:controller.signal,includePose:true}), 25000, () => controller.abort());
     assertActionOwner(bot);
+    const filename = typeof captured === 'string' ? captured : captured.filename;
     const pos = bot.entity.position;
-    const pose = camera.lastPose || {actualPosition:{x:pos.x,y:pos.y,z:pos.z},
+    const pose = (typeof captured === 'string' ? camera.lastPose : captured.pose) || {actualPosition:{x:pos.x,y:pos.y,z:pos.z},
         cameraPosition:{x:pos.x,y:pos.y+bot.entity.height,z:pos.z}, yaw:bot.entity.yaw, pitch:bot.entity.pitch,
         timestamp:Date.now()};
     const metadata = {requestedPosition,...pose,width:camera.width,height:camera.height,screenshotId:filename};

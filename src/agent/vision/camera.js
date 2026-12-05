@@ -17,25 +17,27 @@ global.THREE = THREE;
 
 const screenshotName = /^screenshot_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:_[0-9a-f-]{36})?\.jpg$/i;
 
-export async function pruneScreenshots(directory, maxContextImages, currentFilename) {
+export async function pruneScreenshots(directory, maxContextImages, currentFilename, signal) {
     // A legacy vision request still needs to read its just-captured image when
     // no native images are retained in context.
     const limit = Math.max(1, Math.min(8, Number.isInteger(maxContextImages) ? maxContextImages : 4));
     const entries = await fs.readdir(directory, {withFileTypes:true});
+    signal?.throwIfAborted();
     const names = entries.filter(entry => entry.isFile() && screenshotName.test(entry.name))
         .map(entry => entry.name).sort().reverse();
     const current = `${currentFilename}.jpg`;
     const keep = new Set(names.filter(name => name !== current).slice(0, limit - 1));
     keep.add(current);
     for (const name of names) {
+        signal?.throwIfAborted();
         if (keep.has(name)) continue;
         try { await fs.unlink(path.join(directory, name)); }
         catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
 }
 
-export async function cleanupScreenshots(directory, maxContextImages, currentFilename, nativeVision) {
-    if (nativeVision) await pruneScreenshots(directory, maxContextImages, currentFilename);
+export async function cleanupScreenshots(directory, maxContextImages, currentFilename, nativeVision, signal) {
+    if (nativeVision) await pruneScreenshots(directory, maxContextImages, currentFilename, signal);
 }
 
 
@@ -75,12 +77,24 @@ export class Camera extends EventEmitter {
         this.worldView = worldView;
     }
 
-    async capture() {
+    capture({signal, includePose = false} = {}) {
+        // A cancelled render may still be settling; serialize all users of the shared viewer.
+        const pending = (this.captureQueue || Promise.resolve()).catch(() => {}).then(() => this._capture(signal, includePose));
+        this.captureQueue = pending;
+        return pending;
+    }
+
+    async _capture(signal, includePose) {
+        const check = () => signal?.throwIfAborted();
+        check();
         await this.ready;
+        check();
 
         let center = new Vec3(this.bot.entity.position.x, this.bot.entity.position.y+this.bot.entity.height, this.bot.entity.position.z);
         await this.worldView.updatePosition(center);
+        check();
         await this._waitForRender(20000);
+        check();
         const position = this.bot.entity.position.clone();
         center = new Vec3(position.x, position.y + this.bot.entity.height, position.z);
         const yaw = this.bot.entity.yaw, pitch = this.bot.entity.pitch;
@@ -88,7 +102,7 @@ export class Camera extends EventEmitter {
         this.viewer.update();
         this.viewer.camera.position.set(center.x, center.y, center.z);
         this.renderer.render(this.viewer.scene, this.viewer.camera);
-        this.lastPose = {actualPosition:{x:position.x,y:position.y,z:position.z},
+        const pose = {actualPosition:{x:position.x,y:position.y,z:position.z},
             cameraPosition:{x:center.x,y:center.y,z:center.z},yaw,pitch,timestamp:Date.now()};
 
         const imageStream = this.canvas.createJPEGStream({
@@ -101,12 +115,26 @@ export class Camera extends EventEmitter {
         const filename = `screenshot_${timestamp}_${randomUUID()}`;
 
         const buf = await getBufferFromStream(imageStream);
+        check();
         await this._ensureScreenshotDirectory();
-        await fs.writeFile(`${this.fp}/${filename}.jpg`, buf);
-        try { await cleanupScreenshots(this.fp, this.maxContextImages, filename, this.nativeVision); }
-        catch (error) { console.warn('Screenshot cleanup failed:', error.message); }
+        check();
+        const imagePath = path.join(this.fp, `${filename}.jpg`);
+        try {
+            await fs.writeFile(imagePath, buf, {signal});
+            check();
+        } catch (error) {
+            if (signal?.aborted) await fs.rm(imagePath, {force:true});
+            throw error;
+        }
+        try { await cleanupScreenshots(this.fp, this.maxContextImages, filename, this.nativeVision, signal); }
+        catch (error) { if (!signal?.aborted) console.warn('Screenshot cleanup failed:', error.message); }
+        if (signal?.aborted) {
+            await fs.rm(imagePath, {force:true});
+            check();
+        }
+        this.lastPose = pose;
         console.log('saved', filename);
-        return filename;
+        return includePose ? {filename, pose} : filename;
     }
 
     async _ensureScreenshotDirectory() {

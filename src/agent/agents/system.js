@@ -72,14 +72,14 @@ export class AgentSystem {
                     result=await runner.runLoop(this.agent.history.getHistory(),null,true,interrupted,
                         Math.min(maxResponses,settings.agent_max_steps??50));
                     usedTool ||= result.usedTool;
-                    if(!result.work_done&&result.chat_response&&!interrupted()) await this.say(source,result.chat_response);
+                    if(!result.work_done&&result.chat_response&&!interrupted()) await this.say(result.replySource||source,result.chat_response);
                     // A message can arrive at the end of the tool budget. Do not
                     // silently discard it just because the original loop ended.
                     while (this.queue.hasItems() && !runner.cancelJob && !interrupted()) {
                         result=await runner.runLoop(this.agent.history.getHistory(),null,true,interrupted,
                             Math.min(maxResponses,settings.agent_max_steps??50));
                         usedTool ||= result.usedTool;
-                        if(!result.work_done&&result.chat_response&&!interrupted()) await this.say(source,result.chat_response);
+                        if(!result.work_done&&result.chat_response&&!interrupted()) await this.say(result.replySource||source,result.chat_response);
                     }
                 } catch(error) {
                     if(!interrupted()) {
