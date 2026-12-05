@@ -489,16 +489,25 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
 //
 // GoalFollow keeps track of the item if it slides, and plans again once it has moved more than a block.
 class GoalPickUp extends pf.goals.GoalFollow {
-    constructor(item, previousApproach) {
+    constructor(item, previousApproach, inLiquid = () => false) {
         super(item, 1);
         this.previousApproach = previousApproach;
+        this.inLiquid = inLiquid;
     }
 
     isEnd(node) {
         // Once an approach stalls, try a different column around the drop.
         if (node.x === this.previousApproach?.x && node.z === this.previousApproach?.z) return false;
+        if (Math.abs(this.x - node.x) > 1 || Math.abs(this.z - node.z) > 1) return false;
         const below = this.y - node.y; // how far the bot's feet are under the item's cell
-        return Math.abs(this.x - node.x) <= 1 && Math.abs(this.z - node.z) <= 1 && (below === 0 || below === 1);
+        // An item lying on a block lower than a full one (farmland, a slab, a path) is in the cell under the
+        // feet of a bot standing beside it, and still within reach: the pickup box goes half a block below the
+        // feet.
+        const atTheFeet = below === -1 && node.y - this.entity.position.y <= 0.5;
+        if (below !== 0 && below !== 1 && !atTheFeet) return false;
+        // Standing in water ends the walk only for an item that is in water itself: one lying beside the water
+        // is fetched from the bank.
+        return !this.inLiquid(node) || this.inLiquid(this.entity.position.floored());
     }
 }
 
@@ -525,6 +534,9 @@ async function stepToward(bot, item, maxMs = 800) {
     }
 }
 
+// What a step taken in water adds to the cost of a pick-up walk, in steps on dry ground.
+const WADING_COST = 4;
+
 export async function pickupNearbyItems(bot, allowDig=false) {
     assertActionOwner(bot);
     /**
@@ -546,6 +558,11 @@ export async function pickupNearbyItems(bot, allowDig=false) {
     const digging = new pf.Movements(bot);
     digging.canDig = true;
     digging.allow1by1towers = false;
+    // Each step taken in water costs a pick-up walk a few steps on dry ground, so it goes round a pond to an
+    // item on the far bank, and still swims to one out in the water.
+    walking.liquidCost = WADING_COST;
+    digging.liquidCost = WADING_COST;
+    const inLiquid = cell => Boolean(bot.pathfinder.movements?.getBlock?.(cell, 0, 0, 0)?.liquid);
     let pickedUp = 0;
     const restore = () => { if (previous) bot.pathfinder.setMovements(previous); };
     const unregister = onActionCleanup(bot, restore);
@@ -564,7 +581,7 @@ export async function pickupNearbyItems(bot, allowDig=false) {
             attempts.set(nearest.id, tries + 1);
             bot.pathfinder.setMovements(tries > 0 && allowDig ? digging : walking);
             try {
-                await cancellable(bot, () => bot.pathfinder.goto(new GoalPickUp(nearest, approaches.get(nearest.id))),
+                await cancellable(bot, () => bot.pathfinder.goto(new GoalPickUp(nearest, approaches.get(nearest.id), inLiquid)),
                     3000, () => bot.pathfinder.setGoal(null));
                 await new Promise(resolve => setTimeout(resolve, 400));
                 if (bot.entities[nearest.id]) {

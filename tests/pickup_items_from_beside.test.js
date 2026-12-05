@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Vec3 } from 'vec3';
 import minecraftData from 'minecraft-data';
+import pf from 'mineflayer-pathfinder';
 import { pickupNearbyItems } from '../src/agent/library/skills.js';
 
 const registry = minecraftData('1.21.11');
@@ -25,7 +26,7 @@ function withinPickup(feet, item) {
  * for is recorded with the movement settings it used. A walk whose goal is already met changes nothing; any
  * other walk ends in the item's own cell, which may take digging or placing to get into.
  */
-function fakeBot({ itemAt, needsDiggingToReach, walkableToItem, botAt = { x: 0.5, y: 64, z: 0.5 } }) {
+function fakeBot({ itemAt, needsDiggingToReach, walkableToItem, botAt = { x: 0.5, y: 64, z: 0.5 }, waterAt = [] }) {
     const item = { id: 7, name: 'item', position: new Vec3(itemAt.x, itemAt.y, itemAt.z) };
     const walks = [];
     const bot = {
@@ -36,6 +37,11 @@ function fakeBot({ itemAt, needsDiggingToReach, walkableToItem, botAt = { x: 0.5
         inventory: { items: () => [], slots: [] },
         entity: { position: new Vec3(botAt.x, botAt.y, botAt.z), effects: {} },
         entities: { [item.id]: item },
+        // The cells in `waterAt` hold water; the pickup asks only whether a cell is water.
+        blockAt(pos) {
+            if (!waterAt.some(([x, y, z]) => x === pos.x && y === pos.y && z === pos.z)) return null;
+            return { type: registry.blocksByName.water.id, name: 'water', boundingBox: 'empty', shapes: [], position: pos };
+        },
         controls: [],
         looks: [],
         async lookAt(point) { this.looks.push(point.clone()); },
@@ -63,7 +69,7 @@ function fakeBot({ itemAt, needsDiggingToReach, walkableToItem, botAt = { x: 0.5
                 const movements = this.movements;
                 const placing = movements.scafoldingBlocks.length > 0;
                 const here = bot.entity.position.floored();
-                const walk = { canDig: movements.canDig, placing, changedWorld: false };
+                const walk = { canDig: movements.canDig, placing, changedWorld: false, liquidCost: movements.liquidCost, goal };
                 walks.push(walk);
                 if (!goal.isEnd(here)) {
                     // The walk ends in the item's own cell. In an open pit the bot just steps down into it;
@@ -121,6 +127,44 @@ test('an item one block down in a pit beside the bot is fetched, not given up on
     await pickupNearbyItems(bot, false);
     assert.ok(!bot.entities[item.id], `the item was picked up: ${JSON.stringify(walks)}`);
     assert.ok(walks.every(walk => !walk.changedWorld), 'nothing was dug or placed');
+});
+
+test('an item lying on a block lower than a full one is picked up from beside it, not from the cell under it', async () => {
+    // Farmland is a sixteenth short of a full block, so a drop lying on it is, in whole cells, one cell under
+    // the feet of a bot standing beside it, though it lies at the bot's feet. Seen live: the only place lower
+    // was the field's water, and the bot walked into it for a drop it could reach from where it stood.
+    const { bot, walks, item } = fakeBot({ itemAt: { x: 1.5, y: 63.9375, z: 0.5 }, walkableToItem: true });
+    assert.ok(withinPickup(bot.entity.position, item.position), 'within reach where the bot stands');
+    await pickupNearbyItems(bot, false);
+    assert.ok(!bot.entities[item.id], 'the item was picked up');
+    assert.equal(bot.entity.position.y, 64, `the bot stayed at its own height: ${JSON.stringify(walks)}`);
+});
+
+test('an item lying beside water is fetched from the bank; one in the water, from the water', async () => {
+    // The item lies on farmland at 2, 63, 0, and the cell east of it is water, a block lower than the bank.
+    // Both the bank and the water are next to the item and within reach of it.
+    const bank = new Vec3(1, 64, 0), water = new Vec3(3, 63, 0);
+    const beside = fakeBot({ itemAt: { x: 2.5, y: 63.9375, z: 0.5 }, waterAt: [[3, 63, 0]], botAt: { x: -3.5, y: 64, z: 0.5 }, walkableToItem: true });
+    await pickupNearbyItems(beside.bot, false);
+    const goal = beside.walks[0].goal;
+    assert.equal(goal.isEnd(bank), true, 'the bank ends the walk');
+    assert.equal(goal.isEnd(water), false, 'the water does not');
+
+    // The same item afloat in that water: now standing in the water ends the walk too.
+    const afloat = fakeBot({ itemAt: { x: 3.5, y: 63.7, z: 0.5 }, waterAt: [[3, 63, 0]], botAt: { x: -3.5, y: 64, z: 0.5 }, walkableToItem: true });
+    await pickupNearbyItems(afloat.bot, false);
+    assert.equal(afloat.walks[0].goal.isEnd(water), true, 'the water ends the walk for an item in it');
+    assert.equal(afloat.walks[0].goal.isEnd(new Vec3(2, 64, 0)), true, 'and so does the bank beside it');
+});
+
+test('a pick-up walk counts a step taken in water as dearer than a step on dry ground', async () => {
+    // It goes round a pond to an item on the far bank, and still swims to one out in the water: the price is
+    // a few steps, not a ban.
+    const { bot, walks } = fakeBot({ itemAt: { x: 4.5, y: 62, z: 0.5 }, needsDiggingToReach: true });
+    const usual = new pf.Movements(bot).liquidCost;
+    await pickupNearbyItems(bot, true);
+    assert.equal(walks.length, 2, 'the walking try and the digging one');
+    for (const walk of walks) assert.ok(walk.liquidCost > usual && walk.liquidCost < 100, `a few steps (${walk.liquidCost})`);
 });
 
 test('an item at the far side of its cell, just out of reach, is fetched with a short sneak forward', async () => {
