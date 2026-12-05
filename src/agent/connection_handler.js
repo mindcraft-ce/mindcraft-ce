@@ -55,7 +55,11 @@ export const log = (agentName, msg) => {
 export function parseKickReason(reason) {
     if (!reason) return { type: 'unknown', msg: 'Unknown reason (Empty)', isFatal: true };
     
-    const raw = (typeof reason === 'string' ? reason : JSON.stringify(reason)).toLowerCase();
+    let original;
+    try { original = typeof reason === 'string' ? reason : reason instanceof Error ? `${reason.name}: ${reason.message}` : JSON.stringify(reason); }
+    catch { original = String(reason); }
+    original ??= String(reason);
+    const raw = original.toLowerCase();
 
     // Search for keywords in definitions
     for (const [type, def] of Object.entries(ERROR_DEFINITIONS)) {
@@ -66,10 +70,11 @@ export function parseKickReason(reason) {
     }
     
     // Fallback: Extract text from JSON
-    let fallback = raw;
+    let fallback = original;
     try {
         const obj = typeof reason === 'string' ? JSON.parse(reason) : reason;
-        fallback = obj.translate || obj.text || (obj.value?.translate) || raw;
+        fallback = [obj?.translate, obj?.text, obj?.value?.translate?.value, obj?.value?.text?.value,
+            obj?.value?.translate, obj?.value?.text].find(value => typeof value === 'string' && value) || original;
     } catch (_) {}
     
     return { type: 'other', msg: `Disconnected: ${fallback}`, isFatal: true };

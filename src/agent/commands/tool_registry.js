@@ -7,38 +7,47 @@ import ExecuteCode from './tools/executeCode.js';
 import GenerateAugment from './tools/generateAugment.js';
 import SearchSkills from './tools/searchSkills.js';
 import { getAugmentRegistry } from '../agents/code.js';
+import { visionTools } from './tools/native_vision.js';
+import { inspectBlock, inspectBlocks, inspectBuilding } from './tools/block_state.js';
+import WalkToCoordinates from './tools/walk_to_coordinates.js';
+import { visionSettings } from '../vision/vision_settings.js';
 
-const extras = [new PlaceBlockAt(), new ExecuteCode(), new GenerateAugment(), new SearchSkills()];
+const extras = [new PlaceBlockAt(), new WalkToCoordinates(), inspectBlock, inspectBlocks, inspectBuilding, new ExecuteCode(), new GenerateAugment(), new SearchSkills()];
 const codeTools = new Set(['newAction', 'executeCode', 'generateAugment']);
 const unblockable = new Set(['stop', 'stats', 'inventory', 'goal']);
 const types = { int: 'integer', float: 'number', BlockName: 'string', ItemName: 'string', BlockOrItemName: 'string' };
 
 function enabled(agent, name) {
     if (codeTools.has(name) && !settings.allow_insecure_coding) return false;
+    if (['observeFrom','walkToCoordinates'].includes(name) && (agent?.blocked_actions || settings.blocked_actions || []).some(blocked => blocked.replace(/^!/, '') === 'goToCoordinates')) return false;
     return unblockable.has(name) || !(agent?.blocked_actions || settings.blocked_actions || [])
         .some(blocked => blocked.replace(/^!/, '') === name);
 }
 
 function availableTools(agent) {
     const tools = new Map();
+    const nativeVision = visionSettings(agent?.prompter?.profile, settings).nativeVision;
     for (const command of getCommands()) {
         const name = command.name.slice(1);
-        if (!enabled(agent, name) || isCommandHidden(agent, name)) continue;
+        if ((nativeVision && ['lookAtPlayer','lookAtPosition'].includes(name)) || !enabled(agent, name) || isCommandHidden(agent, name)) continue;
         const properties = Object.fromEntries(Object.entries(command.params || {}).map(([key, param]) => [key, {
             type: types[param.type] || param.type, description: param.description,
         }]));
+        const description = name === 'goToCoordinates'
+            ? `${command.description} In cheat mode this may teleport; otherwise navigation may dig or place blocks. For a non-destructive walking test use walkToCoordinates.`
+            : command.description;
         tools.set(name, {
-            name, description: command.description, is_action: isAction(command.name),
+            name, description, is_action: isAction(command.name),
             parameters: { type: 'object', properties, required: Object.keys(properties).filter(key => !command.params[key].optional), additionalProperties: false },
             command,
             execute: (...args) => (command.perform.structured || command.perform)(...args),
         });
     }
-    for (const tool of [...extras, ...getAugmentRegistry(agent).values()]) {
+    for (const tool of [...extras, ...(nativeVision ? visionTools : []), ...getAugmentRegistry(agent).values()]) {
         if (!enabled(agent, tool.name) || tools.has(tool.name)) continue;
-        if (!extras.includes(tool) && !settings.allow_insecure_coding) continue;
+        if (!extras.includes(tool) && !visionTools.includes(tool) && !settings.allow_insecure_coding) continue;
         const properties = Object.fromEntries(tool.parameters.map(param => [param.name, {
-            type: param.type, description: param.description,
+            type: param.type, description: param.description, ...(param.schema || {}),
         }]));
         tools.set(tool.name, {
             name: tool.name, description: tool.description, is_action: tool.is_action,
@@ -77,6 +86,7 @@ export async function executeTool(agent, name, args = {}) {
         if (value === undefined && !schema.required.includes(key)) { values.push(undefined); continue; }
         const valid = prop.type === 'integer' ? Number.isSafeInteger(value)
             : prop.type === 'number' ? typeof value === 'number' && Number.isFinite(value)
+            : prop.type === 'object' ? value !== null && typeof value === 'object' && !Array.isArray(value)
             : typeof value === prop.type;
         if (!valid) throw new Error(`Param '${key}' must be of type ${prop.type}`);
         const original = tool.command?.params?.[key];

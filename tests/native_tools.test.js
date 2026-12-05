@@ -29,6 +29,23 @@ test('native schemas retain develop commands, optional arguments and per-agent r
         assert.ok(!getToolDefinitions({}).some(t => t.function.name === name));
 });
 
+test('native vision replaces legacy look tools per bot, including execution', async () => {
+    setSettings({allow_vision:true,native_vision:true});
+    const names = agent => getToolDefinitions(agent).map(t=>t.function.name);
+    assert.ok(names({}).includes('observePosition'));
+    assert.ok(!names({}).includes('lookAtPlayer'));
+    assert.ok(!names({}).includes('lookAtPosition'));
+    assert.ok(!names({}).includes('captureView'));
+    await assert.rejects(executeTool({},'lookAtPlayer',{player_name:'a',direction:'with'}),/not found or disabled/);
+    const disabled={prompter:{profile:{native_vision:false}}};
+    assert.ok(names(disabled).includes('lookAtPlayer'));
+    assert.ok(names(disabled).includes('lookAtPosition'));
+    assert.ok(!names(disabled).includes('observePosition'));
+    setSettings({allow_vision:false,native_vision:true});
+    assert.ok(names({}).includes('lookAtPosition'));
+    assert.ok(!names({}).includes('observePosition'));
+});
+
 test('structured execution rejects malformed, unknown, disabled and out-of-range arguments before running', async t => {
     setSettings({ allow_insecure_coding: false });
     const command = getCommand('!goToCoordinates');
@@ -187,6 +204,82 @@ test('native agent serializes overlapping conversations and stop invalidates que
     resolve(['old response', []]);
     await Promise.all([first, second]);
     assert.equal(count, 1);
+});
+
+test('single-agent work answers a player update without waiting for the original loop to finish', async () => {
+    setSettings({agent_max_steps: 5});
+    let release;
+    const firstReply = new Promise(resolve => {release = resolve;});
+    const requests = [], replies = [];
+    const agent = {name:'TestBot', bot:{}, history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:history=>{
+            requests.push(structuredClone(history));
+            if (requests.length===1) return firstReply;
+            if (requests.length===2) return Promise.resolve(['I am building the wall.',[]]);
+            return Promise.resolve(['I will continue building.',[]]);
+        }},routeResponse:(source,text)=>Promise.resolve(replies.push({source,text}))};
+    const system=new AgentSystem(agent);
+    const work=system.handleMessage('Player','build',()=>false,5);
+    await new Promise(resolve=>setImmediate(resolve));
+    await system.handleMessage('Player','How is the progress?',()=>false,5);
+    assert.equal(requests.length,1);
+    release(['', [{id:'s',name:'stats',arguments:{}}]]);
+    await work;
+    assert.ok(requests[1].some(turn=>String(turn.content).includes('How is the progress?')));
+    assert.ok(replies.some(reply=>reply.source==='Player' && reply.text==='I am building the wall.'));
+    assert.ok(requests[2].some(turn=>String(turn.content).includes('Continue the active task')));
+});
+
+test('budget fallback for queued players is routed to each player', async () => {
+    setSettings({agent_max_steps:1,agent_max_tool_calls:80});
+    let release, requests=0;
+    const waiting=new Promise(resolve=>{release=resolve;});
+    const replies=[];
+    const agent={name:'TestBot',bot:{},history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:()=>{
+            if (++requests===1) return waiting;
+            return Promise.resolve(['', [{id:'s2',name:'stats',arguments:{}}]]);
+        }},routeResponse:(source,text)=>Promise.resolve(replies.push({source,text}))};
+    const system=new AgentSystem(agent);
+    const work=system.handleMessage('Alice','build',()=>false,1);
+    await new Promise(resolve=>setImmediate(resolve));
+    await system.handleMessage('Bob','How is it going?',()=>false,1);
+    await system.handleMessage('Carol','Is it done?',()=>false,1);
+    release(['', [{id:'s1',name:'stats',arguments:{}}]]);
+    await work;
+    assert.ok(replies.some(reply=>reply.source==='Bob' && /trouble finishing/.test(reply.text)));
+    assert.ok(replies.some(reply=>reply.source==='Carol' && /trouble finishing/.test(reply.text)));
+    assert.ok(!replies.some(reply=>reply.source==='Alice' && /trouble finishing/.test(reply.text)));
+});
+
+test('a message received during a running tool is handled after that tool ends', async t => {
+    setSettings({agent_max_steps:5});
+    const command=getCommand('!stay'), original=command.perform;
+    let finishTool;
+    const waiting=new Promise(resolve=>{finishTool=resolve;});
+    command.perform=async()=>{await waiting;return 'done';};
+    t.after(()=>{command.perform=original;});
+    let toolStarted;
+    const started=new Promise(resolve=>{toolStarted=resolve;});
+    const perform=command.perform;
+    command.perform=(...args)=>{toolStarted();return perform(...args);};
+    const requests=[], replies=[];
+    const agent={name:'TestBot',bot:{},history:{getHistory:()=>[...input],add:async()=>{},save:async()=>{}},
+        prompter:{use_brain:false,profile:{tool_narration:'none'},promptTools:history=>{
+            requests.push(structuredClone(history));
+            if(requests.length===1) return Promise.resolve(['', [{id:'wait',name:'stay',arguments:{type:1}}]]);
+            if(requests.length===2) return Promise.resolve(['I am building now.',[]]);
+            return Promise.resolve(['Continuing the work.',[]]);
+        }},routeResponse:(source,text)=>Promise.resolve(replies.push({source,text}))};
+    const system=new AgentSystem(agent);
+    const work=system.handleMessage('Player','build',()=>false,5);
+    await started;
+    await system.handleMessage('Player','How is it going?',()=>false,5);
+    assert.equal(replies.length,0);
+    finishTool();
+    await work;
+    assert.ok(requests[1].some(turn=>String(turn.content).includes('How is it going?')));
+    assert.ok(replies.some(reply=>reply.text==='I am building now.'));
 });
 
 test('generated augments require explicit code permission and registries are bot-scoped', async () => {

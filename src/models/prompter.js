@@ -5,11 +5,12 @@ import { SkillLibrary } from "../agent/library/skill_library.js";
 import { stringifyTurns } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
 import settings from '../agent/settings.js';
+import { visionSettings } from '../agent/vision/vision_settings.js';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { selectAPI, createModel } from './_model_map.js';
-import { sendToolRequest, supportsNativeTools } from './_tool_request.js';
+import { sendToolRequest, supportsNativeTools, compactBuildingInspections } from './_tool_request.js';
 import { getToolDefinitions } from '../agent/commands/tool_registry.js';
 import { responseFormatSchema } from './_response_format.js';
 import { narrationInstructions, narrationConfig } from '../agent/narration.js';
@@ -328,8 +329,14 @@ export class Prompter {
         if (!key) throw new Error(`Unknown request source: ${source}`);
         const examples = this.use_tools ? {createExampleMessage: () => Promise.resolve('Use the native function interface, not inline !commands.')} : this.convo_examples;
         let prompt = await this.replaceStrings(this.profile[key] || '', messages, examples);
-        if (source === 'brain') prompt += '\nExact Task tool names available for grants (omit tools to grant the normal set): ' +
-            getToolDefinitions(this.agent).map(t => t.function.name).join(', ');
+        if (source === 'brain') {
+            const taskTools = getToolDefinitions(this.agent);
+            prompt += '\nExact Task tool names available for grants (omit tools to grant the normal set): ' + taskTools.map(t => t.function.name).join(', ');
+            if (taskTools.some(t => ['observePosition','observeFrom','observePlayer'].includes(t.function.name))) {
+                const visualNames = new Set(['observePosition','observeFrom','observePlayer']);
+                prompt += '\nAvailable Task vision tool descriptions: ' + JSON.stringify(taskTools.filter(t => visualNames.has(t.function.name)).map(t => ({name:t.function.name,description:t.function.description})));
+            }
+        }
         if (source === 'brain' && this.model_selection.enabled) prompt += '\nTask model choices: ' + JSON.stringify(
             (this.model_selection.models || []).filter(m => m.enabled !== false).map(m => ({id:m.id,notes:m.notes,scores:m.scores})));
         return await this.requestTools(messages, prompt, tools, response_format,
@@ -368,7 +375,7 @@ export class Prompter {
         let text, calls;
         try {
             [text, calls] = await this.usage.run(role, () => Promise.race([
-                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal,role}),
+                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal,role, maxContextImages:visionSettings(this.profile, settings).maxContextImages, maxContextBuildingInspections:this.profile.max_context_building_inspections ?? settings.max_context_building_inspections ?? 2}),
                 new Promise((_, reject) => {
                     abort = () => reject(signal.reason);
                     signal.addEventListener('abort', abort, {once:true});
@@ -379,7 +386,7 @@ export class Prompter {
             signal.removeEventListener('abort', abort);
             this.pendingControllers.delete(controller);
         }
-        await this._saveLog(prompt, messages, JSON.stringify({ text, calls }), 'tools');
+        await this._saveLog(prompt, compactBuildingInspections(structuredClone(messages), 0), JSON.stringify({ text, calls }), 'tools');
         return [text.includes('</think>') ? text.split('</think>').pop() : text, calls];
     }
 

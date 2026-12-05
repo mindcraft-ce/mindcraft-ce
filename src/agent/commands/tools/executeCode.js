@@ -7,7 +7,7 @@ class ExecuteCodeTool extends BaseTool {
     constructor() {
         super(
             "executeCode",
-            "Write and execute custom code to accomplish a specific task using all available skills and augments. Use this for complex operations not covered by existing tools.",
+            "Write and execute custom code using available skills and augments. Useful for complex operations and bounded repetitive construction, such as placing many blocks for a floor or wall even when individual placement tools exist. Specify bounds, block states, openings and protected areas; inspect the resulting structure.",
             [
                 new CommandProperty("task", "A detailed description of what the code should accomplish.", "string", true),
                 new CommandProperty("context", "Additional context about the current situation (optional).", "string", false)

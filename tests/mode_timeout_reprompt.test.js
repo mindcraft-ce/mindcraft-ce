@@ -80,3 +80,16 @@ test('a mode action that times out still re-prompts about the action it interrup
     assert.equal(s.messages.length, 1);
     assert.match(s.messages[0], /'action:goToCoordinates' was interrupted by unstuck/);
 });
+
+test('unstuck does not replace a walking test with cheat-mode recovery', async t => {
+    await loadGameData();
+    const s = setup(t);
+    const pending=s.agent.actions.runAction('action:walkToCoordinates',()=>new Promise(()=>{}));
+    await tick();
+    s.advance(30000);
+    await s.bot.modes.update();
+    assert.equal(s.agent.actions.currentActionLabel,'action:walkToCoordinates');
+    assert.equal(s.messages.length,0);
+    await s.agent.actions.stop();
+    await pending;
+});

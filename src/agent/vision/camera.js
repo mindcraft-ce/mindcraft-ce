@@ -9,17 +9,47 @@ import { Vec3 } from 'vec3';
 import { EventEmitter } from 'events';
 
 import worker_threads from 'worker_threads';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 global.Worker = worker_threads.Worker;
+// Prismarine Viewer's entity renderer expects the same global as its headless entry point.
+global.THREE = THREE;
+
+const screenshotName = /^screenshot_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:_[0-9a-f-]{36})?\.jpg$/i;
+
+export async function pruneScreenshots(directory, maxContextImages, currentFilename) {
+    // A legacy vision request still needs to read its just-captured image when
+    // no native images are retained in context.
+    const limit = Math.max(1, Math.min(8, Number.isInteger(maxContextImages) ? maxContextImages : 4));
+    const entries = await fs.readdir(directory, {withFileTypes:true});
+    const names = entries.filter(entry => entry.isFile() && screenshotName.test(entry.name))
+        .map(entry => entry.name).sort().reverse();
+    const current = `${currentFilename}.jpg`;
+    const keep = new Set(names.filter(name => name !== current).slice(0, limit - 1));
+    keep.add(current);
+    for (const name of names) {
+        if (keep.has(name)) continue;
+        try { await fs.unlink(path.join(directory, name)); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+}
+
+export async function cleanupScreenshots(directory, maxContextImages, currentFilename, nativeVision) {
+    if (nativeVision) await pruneScreenshots(directory, maxContextImages, currentFilename);
+}
 
 
 export class Camera extends EventEmitter {
-    constructor (bot, fp) {
+    constructor (bot, fp, options = {}) {
         super();
         this.bot = bot;
         this.fp = fp;
         this.viewDistance = 12;
-        this.width = 800;
-        this.height = 512;
+        this.width = Math.max(128, Math.min(1600, options.width ?? 800));
+        this.height = Math.max(128, Math.min(1024, options.height ?? 512));
+        this.quality = Math.max(1, Math.min(100, options.quality ?? 85));
+        this.maxContextImages = options.maxContextImages;
+        this.nativeVision = options.nativeVision === true;
         this.canvas = createCanvas(this.width, this.height);
         this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas });
         this.viewer = new Viewer(this.renderer);
@@ -48,30 +78,50 @@ export class Camera extends EventEmitter {
     async capture() {
         await this.ready;
 
-        const center = new Vec3(this.bot.entity.position.x, this.bot.entity.position.y+this.bot.entity.height, this.bot.entity.position.z);
-        this.viewer.camera.position.set(center.x, center.y, center.z);
+        let center = new Vec3(this.bot.entity.position.x, this.bot.entity.position.y+this.bot.entity.height, this.bot.entity.position.z);
         await this.worldView.updatePosition(center);
-        this.viewer.setFirstPersonCamera(this.bot.entity.position, this.bot.entity.yaw, this.bot.entity.pitch);
+        await this._waitForRender(20000);
+        const position = this.bot.entity.position.clone();
+        center = new Vec3(position.x, position.y + this.bot.entity.height, position.z);
+        const yaw = this.bot.entity.yaw, pitch = this.bot.entity.pitch;
+        this.viewer.setFirstPersonCamera(position, yaw, pitch);
         this.viewer.update();
+        this.viewer.camera.position.set(center.x, center.y, center.z);
         this.renderer.render(this.viewer.scene, this.viewer.camera);
+        this.lastPose = {actualPosition:{x:position.x,y:position.y,z:position.z},
+            cameraPosition:{x:center.x,y:center.y,z:center.z},yaw,pitch,timestamp:Date.now()};
 
         const imageStream = this.canvas.createJPEGStream({
             bufsize: 4096,
-            quality: 100,
+            quality: this.quality,
             progressive: false
         });
 
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const filename = `screenshot_${timestamp}`;
+        const filename = `screenshot_${timestamp}_${randomUUID()}`;
 
         const buf = await getBufferFromStream(imageStream);
         await this._ensureScreenshotDirectory();
         await fs.writeFile(`${this.fp}/${filename}.jpg`, buf);
+        try { await cleanupScreenshots(this.fp, this.maxContextImages, filename, this.nativeVision); }
+        catch (error) { console.warn('Screenshot cleanup failed:', error.message); }
         console.log('saved', filename);
         return filename;
     }
 
     async _ensureScreenshotDirectory() {
         await fs.mkdir(this.fp, { recursive: true });
+    }
+
+    async _waitForRender(timeoutMs) {
+        const world = this.viewer.world;
+        if (!world.sectionsOutstanding.size) return;
+        await new Promise((resolve, reject) => {
+            const cleanup = () => { clearTimeout(timer); world.renderUpdateEmitter.removeListener('update', onUpdate); };
+            const onUpdate = () => { if (!world.sectionsOutstanding.size) { cleanup(); resolve(); } };
+            const timer = setTimeout(() => { cleanup(); reject(new Error('World rendering timed out before all chunks were ready.')); }, timeoutMs);
+            world.renderUpdateEmitter.on('update', onUpdate);
+            onUpdate();
+        });
     }
 }
