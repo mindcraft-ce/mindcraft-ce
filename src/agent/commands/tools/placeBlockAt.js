@@ -35,7 +35,7 @@ class PlaceBlockAtTool extends BaseTool {
             if (typeof value !== 'string' || !state || !allowed.includes(value)) throw new Error(`Invalid state ${key}=${value} for ${type}.`);
         }
         const desired = Object.fromEntries(Object.entries(properties));
-        const matches = snapshot => snapshot.loaded && skills.placementMatches(snapshot.name, type) && Object.entries(desired).every(([key,value]) => String(snapshot.properties[key]) === value);
+        const matches = snapshot => snapshot.loaded && snapshot.name === type && Object.entries(desired).every(([key,value]) => String(snapshot.properties[key]) === value);
         const before = blockSnapshot(bot, pos);
         if (!before.loaded) return toolResult('failed', `Chunk not loaded at ${pos}.`, 'unloaded');
         if (matches(before)) return toolResult('ok', `Already matches: ${JSON.stringify(before)}`);

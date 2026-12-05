@@ -73,6 +73,15 @@ test('placement validates requested state, sends it, and verifies the server sta
     assert.equal(sent.length,1);
 });
 
+test('placeBlockAt requires the exact requested block name before and after placement', async () => {
+    const f=fixture({acknowledge:false});
+    f.setBlock({name:'grass_block',getProperties:()=>({})});
+    const result=await executeTool(f.agent,'placeBlockAt',{type:'dirt',x:1,y:64,z:2});
+    assert.deepEqual(f.sent,['/setblock 1 64 2 dirt']);
+    assert.equal(result.status,'failed');
+    assert.equal(result.code,'state_mismatch');
+});
+
 test('unconfirmed placement is reported as a failure and unsupported normal mode states do not change the world', async () => {
     const a=fixture({acknowledge:false});
     const args={type:'oak_stairs',x:1,y:64,z:2,properties:{facing:'north'}};
@@ -144,6 +153,21 @@ test('the private placement method rejects a late call from a cancelled owner',a
     while (!release) await new Promise(resolve=>setImmediate(resolve));
     await agent.actions.stop();await pending;release();await new Promise(resolve=>setImmediate(resolve));
     assert.equal(placements,0);assert.equal(attempted?.code,'interrupted');
+});
+
+test('look rejects a late call from a cancelled owner',async()=>{
+    const bot=new EventEmitter();let release,attempted,looks=0;
+    bot.look=()=>{looks++;return Promise.resolve();};
+    const agent={bot,clearBotLogs(){},requestInterrupt(){}};guardBotActions(bot);agent.actions=new ActionManager(agent);
+    const pending=agent.actions.runAction('stale-look',async()=>{
+        await new Promise(resolve=>{release=resolve;});
+        try {await bot.look(1,0,false);} catch (error) {attempted=error;}
+    });
+    while (!release) await new Promise(resolve=>setImmediate(resolve));
+    await agent.actions.stop();await pending;
+    await agent.actions.runAction('new-look',()=>bot.look(2,0,true));
+    release();await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(looks,1);assert.equal(attempted?.code,'interrupted');
 });
 
 

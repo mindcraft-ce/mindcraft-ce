@@ -180,6 +180,20 @@ test('observeFrom forbids destructive pathfinding and restores previous movement
     assert.equal(f.bot.pathfinder.movements,f.previous);assert.equal(f.stops,1);
 });
 
+test('observeFrom enforces closeness before and after capture',async()=>{
+    setSettings({allow_vision:true});
+    const far=observation(bot=>{bot.entity.position=new Vec3(1,64,0);return Promise.resolve();});
+    const before=await executeTool(far.agent,'observeFrom',{x:0,y:64,z:0,closeness:0.5});
+    assert.equal(before.status,'failed');assert.equal(far.captures,0);
+    const moved=observation(()=>Promise.resolve());
+    moved.agent.vision_interpreter.camera.capture=()=>{
+        moved.agent.vision_interpreter.camera.lastPose={actualPosition:{x:1,y:64,z:0}};
+        return Promise.resolve('image');
+    };
+    const after=await executeTool(moved.agent,'observeFrom',{x:0,y:64,z:0,closeness:0.5});
+    assert.equal(after.status,'failed');assert.match(after.text,/moved away/);
+});
+
 test('observeFrom does not capture after navigation fails, interrupts or times out',async()=>{
     setSettings({allow_vision:true});
     const failed=observation(()=>Promise.reject(new Error('no path')));

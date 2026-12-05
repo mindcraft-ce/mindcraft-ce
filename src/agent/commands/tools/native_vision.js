@@ -84,10 +84,10 @@ class ObserveFrom extends BaseTool {
             assertActionOwner(bot);
             if (bot.interrupt_code) throw new Error('Movement interrupted before observation.');
             const p = bot.entity.position;
-            if (Math.hypot(p.x-x,p.y-y,p.z-z) > closeness + 1) throw new Error(`Could not reach destination; actual position is ${p.x}, ${p.y}, ${p.z}.`);
+            if (Math.hypot(p.x-x,p.y-y,p.z-z) > closeness) throw new Error(`Could not reach destination; actual position is ${p.x}, ${p.y}, ${p.z}.`);
             const result = await capture(agent,targetX,targetY,targetZ,yaw,pitch,{x,y,z});
             const actual = result.metadata.actualPosition;
-            if (Math.hypot(actual.x-x,actual.y-y,actual.z-z) > closeness + 1)
+            if (Math.hypot(actual.x-x,actual.y-y,actual.z-z) > closeness)
                 throw new Error('Bot moved away from the requested viewpoint before the screenshot was rendered.');
             return result;
         }, {timeout:(timeoutMs + 30000)/60000});
