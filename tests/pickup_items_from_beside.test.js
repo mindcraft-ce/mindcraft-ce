@@ -140,6 +140,23 @@ test('an item lying on a block lower than a full one is picked up from beside it
     assert.equal(bot.entity.position.y, 64, `the bot stayed at its own height: ${JSON.stringify(walks)}`);
 });
 
+test('an item on top of a wall two blocks high is picked up from the foot of the wall', async () => {
+    // The pickup box reaches half a block over the bot's head, and the item lies two blocks over its feet.
+    const { bot, walks, item } = fakeBot({ itemAt: { x: 1.5, y: 66, z: 0.5 } });
+    assert.ok(withinPickup(bot.entity.position, item.position), 'within reach where the bot stands');
+    await pickupNearbyItems(bot, true);
+    assert.ok(!bot.entities[item.id], 'the item was picked up');
+    assert.ok(walks.every(walk => !walk.changedWorld), `nothing was dug or placed: ${JSON.stringify(walks.map(w => w.changedWorld))}`);
+    assert.equal(bot.entity.position.y, 64, 'the bot stayed at the foot');
+
+    // One lying half a block higher still, on a slab up there, is out of reach from the foot.
+    const higher = fakeBot({ itemAt: { x: 1.5, y: 66.5, z: 0.5 } });
+    assert.ok(!withinPickup(higher.bot.entity.position, higher.item.position));
+    await pickupNearbyItems(higher.bot, false);
+    assert.ok(higher.bot.entities[higher.item.id], 'left where it is, with no digging or placing allowed');
+    assert.ok(higher.walks.every(walk => !walk.goal.isEnd(new Vec3(0, 64, 0))), 'the foot of the wall is no place to pick it up from');
+});
+
 test('an item lying beside water is fetched from the bank; one in the water, from the water', async () => {
     // The item lies on farmland at 2, 63, 0, and the cell east of it is water, a block lower than the bank.
     // Both the bank and the water are next to the item and within reach of it.

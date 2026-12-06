@@ -485,9 +485,12 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
 // each side and half a block taller and deeper. So any cell in the 3 by 3 columns round the item will do, at
 // the item's own height or one block below it: one below covers an item at rest on the lip of the hole its ore
 // left. One block above it will not do, since the box reaches only half a block under the feet, so an item in
-// a pit beside the bot still means stepping down into the pit.
+// a pit beside the bot still means stepping down into the pit. Two blocks below it will do for an item lying on
+// a full block: the box reaches half a block over the bot's head, so an item on top of a wall two blocks high
+// is picked up from the wall's foot.
 //
 // GoalFollow keeps track of the item if it slides, and plans again once it has moved more than a block.
+const OVER_HEAD = 2.2;   // how far over the bot's feet an item may lie and be picked up: a little under the box's top
 class GoalPickUp extends pf.goals.GoalFollow {
     constructor(item, previousApproach, inLiquid = () => false) {
         super(item, 1);
@@ -504,7 +507,8 @@ class GoalPickUp extends pf.goals.GoalFollow {
         // feet of a bot standing beside it, and still within reach: the pickup box goes half a block below the
         // feet.
         const atTheFeet = below === -1 && node.y - this.entity.position.y <= 0.5;
-        if (below !== 0 && below !== 1 && !atTheFeet) return false;
+        const overHead = below === 2 && this.entity.position.y - node.y <= OVER_HEAD;
+        if (below !== 0 && below !== 1 && !atTheFeet && !overHead) return false;
         // Standing in water ends the walk only for an item that is in water itself: one lying beside the water
         // is fetched from the bank.
         return !this.inLiquid(node) || this.inLiquid(this.entity.position.floored());
