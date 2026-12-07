@@ -9,8 +9,8 @@ import { setSettings } from '../src/agent/settings.js';
 // Providers that cache a repeated start of a request by themselves (OpenAI, DeepSeek, Gemini, local servers
 // that keep their KV cache) can reuse only what comes before the first part that changes. In the legacy
 // !command prompt the command docs are the largest part and change least, so they and the fixed
-// instructions come first, and the goal, the memory summary, the live stats, the inventory and the examples
-// (picked per message) come after them.
+// instructions come first, and the goal, the memory summary and the examples (picked per message) come after
+// them. The live stats and inventory are not in the system prompt at all: they follow the conversation.
 
 const root = process.cwd();
 const temporary = mkdtempSync(path.join(tmpdir(), 'mindcraft-prompt-order-'));
@@ -24,7 +24,7 @@ function conversing(profile = {}) {
         .profile.conversing;
 }
 
-const changing = ['$SELF_PROMPT', '$MEMORY', '$STATS', '$INVENTORY', '$EXAMPLES'];
+const changing = ['$SELF_PROMPT', '$MEMORY', '$EXAMPLES'];
 
 for (const [name, profile] of [['the plain prompt', {}], ['the XML prompt', {prompt_format: 'xml'}]]) {
     test(`${name} puts the fixed instructions and the command docs before every part that changes`, () => {
