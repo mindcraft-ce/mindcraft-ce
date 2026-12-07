@@ -37,6 +37,7 @@ export const UNSTUCK_MOVE_AWAY = 3;       // blocks, as the unstuck mode moves
 export const UNSTUCK_MOVE_TIMEOUT_MS = 15000; // the unstuck mode's action timeout (0.25 min)
 export const UNSTUCK_HANDOVER_WAIT_MS = 1500;  // after handing back, let the unstuck mode take over (it ticks every 300 ms)
 const UNSTUCK_MODE = 'unstuck';
+// The default hand-back limits. The topography_handback setting changes them per trip (see handbackLimits).
 export const HANDBACK = {
     damageDrop: 2,                        // health points lost since the last check
     lowHealth: 8,
@@ -76,6 +77,31 @@ function requestSignal(timeoutMs, signal) {
 
 function cfg(agent, key, fallback) {
     return agent?.prompter?.profile?.[key] ?? settings[key] ?? fallback;
+}
+
+// Limits that are not a hand-back of their own: setting them off keeps the default.
+const ALWAYS_ON = new Set(['recentVisitMs', 'watchIntervalMs']);
+
+/**
+ * One trip's hand-back limits: HANDBACK with the `topography_handback` setting (profile first, then
+ * settings) laid over it. A number replaces the default; null or false turns off the hand-back that limit
+ * decides (for the night, any of its three; for a reroute, either of its two). Unknown keys and other
+ * values are ignored.
+ */
+export function handbackLimits(agent) {
+    const limits = { ...HANDBACK };
+    const given = cfg(agent, 'topography_handback', null);
+    if (!given || typeof given !== 'object') return limits;
+    for (const key of Object.keys(HANDBACK)) {
+        if (!Object.hasOwn(given, key)) continue;
+        const value = given[key];
+        if (value === null || value === false) {
+            if (!ALWAYS_ON.has(key)) limits[key] = null;
+        } else if (Number.isFinite(value)) {
+            limits[key] = value;
+        }
+    }
+    return limits;
 }
 
 export function routingEnabled(agent) {
@@ -186,6 +212,7 @@ class Trip {
         this.closeness = closeness;
         this.label = label;
         this.deps = deps;
+        this.limits = handbackLimits(agent); // HANDBACK with this bot's overrides, fixed for the trip
         this.start = { x: this.bot.entity.position.x, z: this.bot.entity.position.z };
         this.startedAt = deps.now();
         this.legs = 0;
@@ -282,21 +309,23 @@ function recordBridge(trip, b) {
 }
 
 // ---- hand-back checks (cheap, synchronous unless noted) ----
+// A limit set to null is a hand-back turned off.
 function vitalsReason(trip) {
     const bot = trip.bot;
+    const limits = trip.limits;
     const health = bot.health;
     if (Number.isFinite(health)) {
-        if (Number.isFinite(trip.lastHealth) && trip.lastHealth - health >= HANDBACK.damageDrop) {
+        if (limits.damageDrop !== null && Number.isFinite(trip.lastHealth) && trip.lastHealth - health >= limits.damageDrop) {
             trip.lastHealth = health;
             return `you took damage (health ${round(health)}/20)`;
         }
         trip.lastHealth = Math.max(health, trip.lastHealth ?? health);
-        if (health <= HANDBACK.lowHealth && !trip.announced.has('low_health')) {
+        if (limits.lowHealth !== null && health <= limits.lowHealth && !trip.announced.has('low_health')) {
             trip.announced.add('low_health'); // once per trip, so a bot that cannot heal is not stuck in a loop
             return `your health is low (${round(health)}/20)`;
         }
     }
-    if (Number.isFinite(bot.food) && bot.food <= HANDBACK.lowFood && !trip.announced.has('low_food')) {
+    if (limits.lowFood !== null && Number.isFinite(bot.food) && bot.food <= limits.lowFood && !trip.announced.has('low_food')) {
         trip.announced.add('low_food');
         return `you are hungry (food ${round(bot.food)}/20)`;
     }
@@ -305,13 +334,14 @@ function vitalsReason(trip) {
 
 function playerReason(trip) {
     if (trip.chatted) { const who = trip.chatted; trip.chatted = null; return `${who} spoke to you`; }
+    if (trip.limits.playerNear === null) return null;
     const bot = trip.bot;
     const pos = bot.entity.position;
     for (const [name, p] of Object.entries(bot.players ?? {})) {
         if (name === bot.username || name === trip.agent.name) continue;
         const e = p?.entity;
         if (!e?.position || trip.announced.has(`player:${name}`)) continue;
-        if (hdist(pos.x, pos.z, e.position.x, e.position.z) <= HANDBACK.playerNear) {
+        if (hdist(pos.x, pos.z, e.position.x, e.position.z) <= trip.limits.playerNear) {
             trip.announced.add(`player:${name}`);
             return `${name} is nearby`;
         }
@@ -320,10 +350,11 @@ function playerReason(trip) {
 }
 
 function nightReason(trip, remaining) {
-    if (trip.announced.has('night')) return null;
+    const { nightStart, nightEnd, nightLongTrip } = trip.limits;
+    if (trip.announced.has('night') || nightStart === null || nightEnd === null || nightLongTrip === null) return null;
     const t = trip.bot.time?.timeOfDay;
-    const night = Number.isFinite(t) ? (t >= HANDBACK.nightStart && t < HANDBACK.nightEnd) : trip.bot.time?.isDay === false;
-    if (night && remaining >= HANDBACK.nightLongTrip) {
+    const night = Number.isFinite(t) ? (t >= nightStart && t < nightEnd) : trip.bot.time?.isDay === false;
+    if (night && remaining >= nightLongTrip) {
         trip.announced.add('night');
         return `night has fallen with about ${round(remaining)} blocks still to go`;
     }
@@ -332,10 +363,13 @@ function nightReason(trip, remaining) {
 
 async function placeReason(trip, pos) {
     const deps = trip.deps;
-    let places;
-    try { places = deps.nearbyPlaces(trip.agent, pos, HANDBACK.placeRadius) ?? []; } catch { places = []; }
+    const limits = trip.limits;
+    let places = [];
+    if (limits.placeRadius !== null) {
+        try { places = deps.nearbyPlaces(trip.agent, pos, limits.placeRadius) ?? []; } catch { places = []; }
+    }
     const now = deps.now();
-    const recent = p => p.lastVisitTs && now - p.lastVisitTs < HANDBACK.recentVisitMs;
+    const recent = p => p.lastVisitTs && now - p.lastVisitTs < limits.recentVisitMs;
     for (const p of places) {
         const key = `place:${p.name}`;
         if (trip.announced.has(key) || SILENT_PLACE.test(p.name)) continue;
@@ -344,7 +378,7 @@ async function placeReason(trip, pos) {
         return `you are entering ${p.name}, ${p.visited ? 'a known place you have not visited recently' : 'a place you have only heard of'}`;
     }
     let inside = null;
-    if (now - trip.lastSettlementCheck >= HANDBACK.settlementCheckMs) {
+    if (limits.settlementCheckMs !== null && now - trip.lastSettlementCheck >= limits.settlementCheckMs) {
         trip.lastSettlementCheck = now;
         try { inside = await deps.settlementInside(trip.agent, pos); } catch { inside = null; }
     }
@@ -576,9 +610,11 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
 
             // substantial reroute: the new plan is much longer than what was left of the old one
             // (never while following a shore: the detour is the point)
-            if (!plan.shore && trip.lastPlanComplete && trip.lastPlanDistance !== null && Number.isFinite(plan.distance)) {
+            const { rerouteExtra, rerouteFactor } = trip.limits;
+            if (!plan.shore && rerouteExtra !== null && rerouteFactor !== null
+                && trip.lastPlanComplete && trip.lastPlanDistance !== null && Number.isFinite(plan.distance)) {
                 const expected = Math.max(0, trip.lastPlanDistance - trip.lastLegLength);
-                if (plan.distance > expected + HANDBACK.rerouteExtra && plan.distance > expected * HANDBACK.rerouteFactor) {
+                if (plan.distance > expected + rerouteExtra && plan.distance > expected * rerouteFactor) {
                     trip.lastPlanDistance = plan.distance;
                     return handBack(trip, 'partial', 'rerouted', `newly seen terrain forced a substantially longer route (now about ${plan.distance} blocks, expected about ${round(expected)})`);
                 }
@@ -804,7 +840,7 @@ function startWatcher(trip) {
         if (stop) {
             try { bot.pathfinder?.stop?.(); } catch { /* ignore */ }
         }
-    }, trip.deps.watchIntervalMs ?? HANDBACK.watchIntervalMs);
+    }, trip.deps.watchIntervalMs ?? trip.limits.watchIntervalMs);
     timer.unref?.();
     return () => clearInterval(timer);
 }
