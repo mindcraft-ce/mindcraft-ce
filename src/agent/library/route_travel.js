@@ -14,6 +14,7 @@ import settings from '../settings.js';
 import { getServiceUrl, getDimension, isOverworld, serviceHeaders } from '../topography/service.js';
 import { actionContext, onActionCleanup } from '../action_context.js';
 import { toolResult } from '../tool_result.js';
+import { isChunkLoaded } from './world.js';
 
 // ---- tunables ----
 export const NEAR_DISTANCE = 96;          // blocks: with a y and a loaded target chunk, plain pathing is used below this
@@ -90,8 +91,7 @@ const round = n => Math.round(n);
 export function isFarTarget(bot, x, z) {
     const pos = bot?.entity?.position;
     if (!pos) return false;
-    const loaded = bot.world?.getColumn?.(Math.floor(x) >> 4, Math.floor(z) >> 4);
-    if (loaded !== undefined) return !loaded;
+    if (bot.world) return !isChunkLoaded(bot, x, z);
     return hdist(pos.x, pos.z, x, z) > FAR_FALLBACK_DISTANCE;
 }
 
@@ -108,11 +108,11 @@ export function shouldRoute(agent, target) {
     if (!pos || !Number.isFinite(target?.x) || !Number.isFinite(target?.z)) return no('no position or coords');
     if (hdist(pos.x, pos.z, target.x, target.z) < WAYPOINT_REACHED) return no('already there');
     if (target.y === null || target.y === undefined || !Number.isFinite(target.y)) return true;
-    const loaded = agent.bot?.world?.getColumn?.(Math.floor(target.x) >> 4, Math.floor(target.z) >> 4);
+    const loaded = isChunkLoaded(agent.bot, target.x, target.z);
     const dist = hdist(pos.x, pos.z, target.x, target.z);
     // a loaded target is plain-pathed only when it is near; a loaded but distant one still routes
-    const far = isFarTarget(agent.bot, target.x, target.z) || (Boolean(loaded) && dist >= NEAR_DISTANCE);
-    if (debug) console.log(`[route] shouldRoute=${far} target chunk (${Math.floor(target.x) >> 4},${Math.floor(target.z) >> 4}) loaded=${loaded === undefined ? 'undefined' : Boolean(loaded)} dist=${round(dist)}`);
+    const far = isFarTarget(agent.bot, target.x, target.z) || (loaded && dist >= NEAR_DISTANCE);
+    if (debug) console.log(`[route] shouldRoute=${far} target chunk (${Math.floor(target.x) >> 4},${Math.floor(target.z) >> 4}) loaded=${loaded} dist=${round(dist)}`);
     return far;
 }
 

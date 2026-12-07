@@ -330,6 +330,20 @@ export function getPosition(bot) {
 }
 
 
+export function isChunkLoaded(bot, x, z) {
+    /**
+     * Whether the bot has the chunk column holding block coordinates (x, z) loaded.
+     * @param {Bot} bot - The bot to ask.
+     * @param {number} x - The block x coordinate.
+     * @param {number} z - The block z coordinate.
+     * @returns {boolean} - True when that column is loaded.
+     * @example
+     * let loaded = world.isChunkLoaded(bot, 100, -250);
+     **/
+    return Boolean(bot.world?.getColumn?.(Math.floor(x) >> 4, Math.floor(z) >> 4));
+}
+
+
 export function getNearbyEntityTypes(bot) {
     /**
      * Get a list of all nearby mob types.
