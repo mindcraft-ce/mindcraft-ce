@@ -11,9 +11,14 @@
  *
  * Within a batch the last event per chunk wins, so a chunk that loaded and then unloaded before the
  * flush is sent as unloaded (and still counts as seen); repeat loads are never suppressed.
+ *
+ * Which chunks are loaded comes from a chunk source (see `Feed` in feed.js), the columns the server
+ * has sent the bot unless another is given. Rescans ask its `columns(bot)`; with `chunkEvents` the
+ * reporter also follows its `'added'` / `'dropped'` signals.
  */
 import settings from '../settings.js';
 import { getServiceUrl, normalizeDimension, terrainAgentName, serviceHeaders } from './service.js';
+import { LoadedColumns } from './loaded_columns.js';
 
 const MAX_PER_POST = 2000;
 const BACKOFF_MS = 15000;
@@ -25,8 +30,9 @@ function cfg(agent, key, fallback) {
 }
 
 export class SeenReporter {
-    constructor(agent, { intervalMs = 2000, fetchImpl = null, resyncMs = 30000 } = {}) {
+    constructor(agent, { intervalMs = 2000, fetchImpl = null, resyncMs = 30000, source = null } = {}) {
         this.agent = agent;
+        this.source = source ?? new LoadedColumns();
         this.intervalMs = intervalMs;
         this.fetchImpl = fetchImpl;
         this.resyncMs = resyncMs;
@@ -95,35 +101,35 @@ export class SeenReporter {
         this.timer.unref?.();
     }
 
-    /** Replace what we think is loaded with the bot's actual columns (after respawn / dimension change). */
+    /** Replace what we think is loaded with the source's columns (after respawn / dimension change). */
     async _rescan(bot) {
-        const columns = await Promise.resolve(bot.world?.getColumns?.());
+        const columns = await Promise.resolve(this.source.columns(bot));
         if (!Array.isArray(columns)) return;
         const dimension = this.dimension();
         if (!dimension) return;
         for (const dim of this.loaded.keys()) this.loaded.set(dim, new Set());
         const set = new Set();
-        for (const c of columns) if (Number.isFinite(Number(c?.chunkX)) && Number.isFinite(Number(c?.chunkZ))) set.add(`${Number(c.chunkX)},${Number(c.chunkZ)}`);
+        for (const [cx, cz] of columns) if (Number.isFinite(cx) && Number.isFinite(cz)) set.add(`${cx},${cz}`);
         this.loaded.set(dimension, set);
         this.resyncAll = true;
         this._schedule();
     }
 
-    attach(bot, { chunkEvents = true } = {}) {
+    attach(bot, { chunkEvents = true, source = this.source } = {}) {
         this.stop();
         this.bot = bot;
+        this.source = source;
         // a reconnect gives a new bot: whatever the old one had loaded is gone
         for (const dim of this.loaded.keys()) this.loaded.set(dim, new Set());
         this.pending.clear();
         this.resyncAll = true;
         if (chunkEvents) {
-            bot.on('chunkColumnLoad', (point) => {
+            source.watch(bot, (event, cx, cz) => {
                 if (this.bot !== bot) return; // stale bot after a reconnect
-                try { this.addChunk(Math.floor(point.x / 16), Math.floor(point.z / 16)); } catch { /* never throw */ }
-            });
-            bot.on('chunkColumnUnload', (point) => {
-                if (this.bot !== bot) return;
-                try { this.removeChunk(Math.floor(point.x / 16), Math.floor(point.z / 16)); } catch { /* never throw */ }
+                try {
+                    if (event === 'added') this.addChunk(cx, cz);
+                    else if (event === 'dropped') this.removeChunk(cx, cz);
+                } catch { /* never throw */ }
             });
         }
         // death / respawn / dimension change: the loaded set may have been rebuilt without unload events
@@ -157,12 +163,12 @@ export class SeenReporter {
         }
         // chunks already loaded before we attached
         Promise.resolve().then(async () => {
-            const columns = await Promise.resolve(bot.world?.getColumns?.());
-            for (const c of columns ?? []) this.addChunk(Number(c.chunkX), Number(c.chunkZ));
+            const columns = await Promise.resolve(source.columns(bot));
+            for (const [cx, cz] of columns ?? []) this.addChunk(cx, cz);
         }).catch(() => {});
     }
 
-    /** Re-read the bot's real columns, then resync. Fixes chunks missed by attach-time events. */
+    /** Re-read the source's columns, then resync. Fixes chunks missed by attach-time events. */
     async _heartbeat() {
         const bot = this.bot;
         if (!bot) return;
