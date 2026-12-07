@@ -26,7 +26,7 @@ export class TaskAgent {
             this.model=this.agent.prompter.selectTaskModel?.(directive.model||this.agent.prompter.model_selection?.default_task_model)
                 ||this.agent.prompter.task_model||this.agent.prompter.chat_model;
             const template=this.agent.prompter.profile.task_agent||'';
-            const header=template?await this.agent.prompter.replaceStrings(template,[]):'';
+            const header=template?await this.agent.prompter.renderSystemPrompt(template,[]):'';
             const prompt=`${header}\n${systemPrompt}\nUse native tools. Call taskDone when the assigned objective is verified complete, or taskBlocked with a specific blocker.\nObjective: ${description}`;
             return await this.runLoop([{role:'user',content:description}],prompt,false);
         } finally {

@@ -19,6 +19,13 @@ import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// The blocks that change on every turn: the bot's stats, the land around it, and its inventory. They are
+// kept out of every system prompt and sent after the conversation, as its latest message (withState). The
+// system prompt and the conversation before them then stay the same from one request to the next, and a
+// provider that reuses the unchanged start of a request from its cache can reuse all of it.
+const STATE_BLOCKS = ['$STATS', '$TOPOGRAPHY', '$INVENTORY'];
+const STATE_HEADING = 'CURRENT STATE (fresh, takes precedence over older observations):';
+
 export class Prompter {
     constructor(agent, profile) {
         this.agent = agent;
@@ -312,6 +319,26 @@ export class Prompter {
         return prompt;
     }
 
+    // Fills a template as a system prompt. The default templates leave out the per-turn blocks; a profile's
+    // own template may still name them, and they are dropped from it here, since withState sends them.
+    async renderSystemPrompt(template, messages, examples = null) {
+        let prompt = template || '';
+        for (const block of STATE_BLOCKS) prompt = prompt.replaceAll(block, '');
+        return await this.replaceStrings(prompt, messages, examples);
+    }
+
+    // Returns the messages with the bot's current state added after them, as the latest message. `blocks`
+    // picks which of the per-turn blocks to send. Before the bot is in the world there is no state to send.
+    async withState(messages, blocks = STATE_BLOCKS) {
+        if (!this.agent.bot?.entity?.position || !this.agent.bot?.inventory) return messages;
+        const parts = [];
+        for (const block of blocks) {
+            const text = (await this.replaceStrings(block, [])).trim();
+            if (text) parts.push(text);
+        }
+        return [...(messages || []), {role: 'user', content: [STATE_HEADING, ...parts].join('\n')}];
+    }
+
     async checkCooldown() {
         let elapsed = Date.now() - this.last_prompt_time;
         if (elapsed < this.cooldown && this.cooldown > 0) {
@@ -327,7 +354,7 @@ export class Prompter {
         const key = templates[source];
         if (!key) throw new Error(`Unknown request source: ${source}`);
         const examples = this.use_tools ? {createExampleMessage: () => Promise.resolve('Use the native function interface, not inline !commands.')} : this.convo_examples;
-        let prompt = await this.replaceStrings(this.profile[key] || '', messages, examples);
+        let prompt = await this.renderSystemPrompt(this.profile[key], messages, examples);
         if (source === 'brain') prompt += '\nExact Task tool names available for grants (omit tools to grant the normal set): ' +
             getToolDefinitions(this.agent).map(t => t.function.name).join(', ');
         if (source === 'brain' && this.model_selection.enabled) prompt += '\nTask model choices: ' + JSON.stringify(
@@ -352,11 +379,9 @@ export class Prompter {
     async requestTools(messages, prompt, tools = [], response_format = null, model = this.chat_model, role = 'task') {
         const epoch = this.cancelEpoch, roleEpoch = this.roleEpochs.get(role) || 0;
         await this.checkCooldown();
-        let requestMessages = messages;
-        if (this.agent.bot?.entity?.position && this.agent.bot?.inventory) {
-            const state = await this.replaceStrings('CURRENT STATE (fresh, takes precedence over older observations):\n$STATS\n$INVENTORY', []);
-            requestMessages = [...messages, {role:'user',content:state}];
-        }
+        // The RP voice only rewords chat, so it gets no map of the land.
+        const requestMessages = await this.withState(messages,
+            role === 'rp' ? STATE_BLOCKS.filter(block => block !== '$TOPOGRAPHY') : STATE_BLOCKS);
         if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0)) throw new Error('Request cancelled');
         const seconds = this.profile.request_timeout_seconds ?? settings.request_timeout_seconds ?? 120;
         if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('request_timeout_seconds must be positive');
@@ -407,18 +432,18 @@ export class Prompter {
                 return '';
             }
 
-            let prompt = this.profile.conversing;
-            prompt = await this.replaceStrings(prompt, messages, this.convo_examples);
+            const prompt = await this.renderSystemPrompt(this.profile.conversing, messages, this.convo_examples);
+            const request = await this.withState(messages);
             let generation;
 
             try {
-                generation = await this.usage.run('conversation', () => this.chat_model.sendRequest(messages, prompt));
+                generation = await this.usage.run('conversation', () => this.chat_model.sendRequest(request, prompt));
                 if (typeof generation !== 'string') {
                     console.error('Error: Generated response is not a string', generation);
                     throw new Error('Generated response is not a string');
                 }
                 console.log("Generated response:", generation);
-                await this._saveLog(prompt, messages, generation, 'conversation');
+                await this._saveLog(prompt, request, generation, 'conversation');
 
             } catch (error) {
                 console.error('Error during message generation or file writing:', error);
@@ -454,13 +479,14 @@ export class Prompter {
         }
         this.awaiting_coding = true;
         await this.checkCooldown();
-        let prompt = this.profile.coding;
-        prompt = await this.replaceStrings(prompt, messages, this.coding_examples);
-
-        let resp;
-        try { resp = await this.usage.run('coding', () => this.code_model.sendRequest(messages, prompt)); }
+        let prompt, request, resp;
+        try {
+            prompt = await this.renderSystemPrompt(this.profile.coding, messages, this.coding_examples);
+            request = await this.withState(messages);
+            resp = await this.usage.run('coding', () => this.code_model.sendRequest(request, prompt));
+        }
         finally { this.awaiting_coding = false; }
-        await this._saveLog(prompt, messages, resp, 'coding');
+        await this._saveLog(prompt, request, resp, 'coding');
         return resp;
     }
 
