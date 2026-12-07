@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import Vec3 from 'vec3';
 import { routedTravel, routeOrNull, shouldRoute, fetchRoute, HANDBACK, WAYPOINT_REACHED, MAX_CONSECUTIVE_FAILS } from '../src/agent/library/route_travel.js';
 import settings from '../src/agent/settings.js';
 
@@ -8,9 +9,15 @@ import settings from '../src/agent/settings.js';
 settings.cartography_enabled = true;
 
 function makeBot({ x = 0, z = 0, loaded = false, health = 20, food = 20, time = 1000, players = {} } = {}) {
+    // each player's entity is also in bot.entities, as on a real bot
+    const entities = {};
+    for (const [name, p] of Object.entries(players)) {
+        const { x: px, y: py, z: pz } = p.entity.position;
+        entities[name] = { type: 'player', username: name, position: new Vec3(px, py, pz) };
+    }
     const bot = new EventEmitter();
     Object.assign(bot, {
-        username: 'Bot', health, food, time: { timeOfDay: time, isDay: time < 12542 }, players, output: '', interrupt_code: false,
+        username: 'Bot', health, food, time: { timeOfDay: time, isDay: time < 12542 }, players, entities, output: '', interrupt_code: false,
         entity: { position: { x, y: 64, z } }, game: { dimension: 'minecraft:overworld' },
         world: { getColumn: () => (loaded ? {} : null) },
     });

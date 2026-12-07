@@ -14,7 +14,7 @@ import settings from '../settings.js';
 import { getServiceUrl, getDimension, isOverworld, serviceHeaders } from '../topography/service.js';
 import { actionContext, onActionCleanup } from '../action_context.js';
 import { toolResult } from '../tool_result.js';
-import { isChunkLoaded } from './world.js';
+import { getNearbyPlayers, isChunkLoaded } from './world.js';
 
 // ---- tunables ----
 export const NEAR_DISTANCE = 96;          // blocks: with a y and a loaded target chunk, plain pathing is used below this
@@ -307,10 +307,10 @@ function playerReason(trip) {
     if (trip.chatted) { const who = trip.chatted; trip.chatted = null; return `${who} spoke to you`; }
     const bot = trip.bot;
     const pos = bot.entity.position;
-    for (const [name, p] of Object.entries(bot.players ?? {})) {
-        if (name === bot.username || name === trip.agent.name) continue;
-        const e = p?.entity;
-        if (!e?.position || trip.announced.has(`player:${name}`)) continue;
+    // every player the bot can see, nearest first; the hand-back measures horizontal distance only
+    for (const e of getNearbyPlayers(bot, Infinity)) {
+        const name = e.username;
+        if (name === trip.agent.name || trip.announced.has(`player:${name}`)) continue;
         if (hdist(pos.x, pos.z, e.position.x, e.position.z) <= HANDBACK.playerNear) {
             trip.announced.add(`player:${name}`);
             return `${name} is nearby`;
