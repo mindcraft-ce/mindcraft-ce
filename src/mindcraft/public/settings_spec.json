@@ -369,6 +369,11 @@
         "default": true,
         "description": "Route far !goToCoordinates and !goToRememberedPlace targets over the map. Only applies when cartography_enabled is on."
     },
+    "topography_handback": {
+        "type": "object",
+        "default": {},
+        "description": "Overrides for the limits at which a routed trip hands back to the model, keyed as HANDBACK in route_travel.js (for example lowHealth, lowFood, playerNear, nightLongTrip). A number replaces the default; null or false turns that check off. Unknown keys are ignored."
+    },
     "topography_max_chars": {
         "type": "number",
         "default": 1200,
