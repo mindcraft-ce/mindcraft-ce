@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // world.getNearestFreeSpace finds a spot to put a block down: air with firm ground under it. The air the
 // bot itself stands in is not free. A crafting table or a furnace put there would go where the bot is.
 import test from 'node:test';
