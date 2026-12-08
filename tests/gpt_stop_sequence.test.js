@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // On an OpenAI-compatible endpoint, the stop sequence is left out only for the OpenAI models that refuse
 // one (the o-series reasoning models and GPT-5), whatever provider prefix the endpoint puts on the name.
 import test from 'node:test';
