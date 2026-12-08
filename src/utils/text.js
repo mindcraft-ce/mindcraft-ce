@@ -85,19 +85,22 @@ export function strictFormat(turns) {
     return messages;
 }
 
+// What takes the place of a '/' that would start a piece of chat: a slash that looks the same and runs nothing.
+const PLAIN_SLASH = '∕';
+
 /**
  * mineflayer sends a chat message that doesn't start with '/' in pieces: one per line, and each line cut
- * every `limit` characters. Any piece that starts with '/' reaches the server as a command. This puts a
- * space in front of each '/' that would start a piece, so what the bot says never runs a command partway
- * through. A message that starts with '/' is sent whole, as the command it is, and is left alone.
+ * every `limit` characters. A piece that starts with '/' reaches the server as a command, and so does one
+ * that starts with spaces and then '/' on Java servers before 1.19, which trim a chat message before they
+ * look at it. This swaps each such '/' for one that looks the same, so what the bot says never runs a
+ * command partway through. A swap adds no characters, so the cuts stay where they are. A message that
+ * starts with '/' is sent whole, as the command it is, and is left alone.
  */
 export function keepChatPiecesPlain(message, limit = 256) {
     if (message.startsWith('/') || !(limit > 0)) return message;
     return message.split('\n').map(line => {
-        // Each added space moves the cuts after it along by one, so the next cut is checked on the new line.
-        for (let i = 0; i < line.length; i += limit) {
-            if (line[i] === '/') line = line.slice(0, i) + ' ' + line.slice(i);
-        }
-        return line;
+        let kept = '';
+        for (let i = 0; i < line.length; i += limit) kept += line.substring(i, i + limit).replace(/^(\s*)\//, `$1${PLAIN_SLASH}`);
+        return kept;
     }).join('\n');
 }
