@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // placeBlock puts a block down by clicking a side of a block next to the spot. Clicking a chest, a crafting
 // table, a door or a bed uses it instead: the chest opens and nothing is placed. A player sneaks to build
 // against such a block, and so does the bot, for that click only, leaving the sneak as it found it. A plain
