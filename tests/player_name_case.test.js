@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Player names are unique on a server whatever their case, and a model often writes one in another case
 // than the game's ("steve" for "Steve"). A player is found by the name as written first, and else by the
 // same name in any case.
