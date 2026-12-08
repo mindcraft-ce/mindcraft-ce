@@ -2175,8 +2175,12 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         unregister();
         if (!actionContext(bot)?.signal.aborted) restore();
     }
-    log(bot, `Picked up ${pickedUp} item entities.`);
-    return true;
+    if (pickedUp > 0 && !bot.interrupt_code) {
+        log(bot, `Picked up ${pickedUp} item entities.`);
+        return true;
+    }
+    log(bot, bot.interrupt_code ? 'Item collection was interrupted.' : 'No items were picked up.');
+    return false;
 }
 
 
