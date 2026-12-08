@@ -84,3 +84,20 @@ export function strictFormat(turns) {
     }
     return messages;
 }
+
+/**
+ * mineflayer sends a chat message that doesn't start with '/' in pieces: one per line, and each line cut
+ * every `limit` characters. Any piece that starts with '/' reaches the server as a command. This puts a
+ * space in front of each '/' that would start a piece, so what the bot says never runs a command partway
+ * through. A message that starts with '/' is sent whole, as the command it is, and is left alone.
+ */
+export function keepChatPiecesPlain(message, limit = 256) {
+    if (message.startsWith('/') || !(limit > 0)) return message;
+    return message.split('\n').map(line => {
+        // Each added space moves the cuts after it along by one, so the next cut is checked on the new line.
+        for (let i = 0; i < line.length; i += limit) {
+            if (line[i] === '/') line = line.slice(0, i) + ' ' + line.slice(i);
+        }
+        return line;
+    }).join('\n');
+}
