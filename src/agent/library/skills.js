@@ -1788,9 +1788,20 @@ export async function goToBed(bot) {
     await bot.sleep(bed);
     log(bot, `You are in bed.`);
     bot.modes.pause('unstuck');
-    while (bot.isSleeping) {
-        await new Promise(resolve => setTimeout(resolve, 500));
-    }
+    // The night can last until morning on a server where not enough players sleep. When the action is
+    // stopped, the bot gets out of bed at once, so the next action doesn't start with it lying down.
+    const getUp = () => { if (bot.isSleeping) bot.wake().catch(err => console.warn('Getting out of bed:', err.message)); };
+    const unregister = onActionCleanup(bot, getUp);
+    try {
+        while (bot.isSleeping && !bot.interrupt_code) {
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        if (bot.interrupt_code) {
+            getUp();
+            log(bot, `You got out of bed: the sleep was stopped.`);
+            return false;
+        }
+    } finally { unregister(); }
     log(bot, `You have woken up.`);
     return true;
 }
