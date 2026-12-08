@@ -76,6 +76,9 @@ export class ActionManager {
                     if (owner.signal.aborted) abort();
                 }),
             ]);
+            // A resumable action that failed is not resumed: idle would run it again at once, and again after
+            // that, failing each time.
+            if (resume && value === false && this.resumeVersion === resumeVersion) this.cancelResume();
             const output = this.getBotOutputSummary();
             const result = value?.status ? value : toolResult(value === false ? 'failed' : 'ok', output);
             return this._finish(owner, result, output);
