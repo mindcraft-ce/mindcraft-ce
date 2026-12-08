@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // A thinking model's answer is what it leaves outside its reasoning. An empty answer is asked for again,
 // and only the last try falls back to the reasoning, which can hold half-formed commands.
 import test from 'node:test';
