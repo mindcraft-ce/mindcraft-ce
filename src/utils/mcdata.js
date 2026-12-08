@@ -239,6 +239,27 @@ export function mustCollectManually(blockName) {
     return full_names.includes(blockName.toLowerCase()) || partial_names.some(partial => blockName.toLowerCase().includes(partial));
 }
 
+// Blocks that do something when a player clicks them with a block in hand: open a screen, toggle, turn,
+// take an item, or let the player lie down. A block placed against one of these needs a sneak, or the click
+// uses the block instead and nothing is placed. Named exactly, or by the endings a whole family shares.
+const ACTS_WHEN_CLICKED = new Set(['chest', 'trapped_chest', 'ender_chest', 'barrel', 'shulker_box',
+    'crafting_table', 'smithing_table', 'cartography_table', 'loom', 'stonecutter', 'grindstone',
+    'furnace', 'blast_furnace', 'smoker', 'enchanting_table', 'brewing_stand', 'beacon', 'anvil', 'chipped_anvil',
+    'damaged_anvil', 'hopper', 'dispenser', 'dropper', 'crafter', 'lectern', 'chiseled_bookshelf', 'decorated_pot',
+    'lever', 'repeater', 'comparator', 'daylight_detector', 'note_block', 'jukebox', 'bell', 'cake', 'composter',
+    'respawn_anchor', 'redstone_wire', 'dragon_egg', 'command_block', 'chain_command_block',
+    'repeating_command_block', 'structure_block', 'jigsaw']);
+// Doors and trapdoors open by hand but the iron ones; a block ending in one of these is one of a family.
+const ACTS_WHEN_CLICKED_ENDINGS = ['_shulker_box', '_bed', '_door', '_trapdoor', '_fence_gate', '_button',
+    '_sign', '_hanging_sign', '_shelf', '_candle_cake'];
+const NOT_BY_HAND = new Set(['iron_door', 'iron_trapdoor']);
+
+/** Does a click on this block use it, rather than build off it? */
+export function actsWhenClicked(blockName) {
+    if (!blockName || NOT_BY_HAND.has(blockName)) return false;
+    return ACTS_WHEN_CLICKED.has(blockName) || ACTS_WHEN_CLICKED_ENDINGS.some(ending => blockName.endsWith(ending));
+}
+
 export function getItemId(itemName) {
     let item = mcdata.itemsByName[itemName];
     if (item) {
