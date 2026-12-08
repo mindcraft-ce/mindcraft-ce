@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // The edition seam: the few things read below mineflayer's `bot`, asked for by name.
 //
 // mineflayer hands out the same `bot` whichever game it is talking to, but a few things are shaped by the

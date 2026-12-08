@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // The edition seam's answers for Java Edition (see index.js).
 //
 // Java's game data numbers the states of all blocks in one run from 0, and each block type owns the

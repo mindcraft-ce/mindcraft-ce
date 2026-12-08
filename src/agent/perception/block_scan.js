@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // A fast scan of the chunk data the client holds, for perception.js.
 //
 // mineflayer's own block search builds a full Block object for every cell it looks at. On real terrain

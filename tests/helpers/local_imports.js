@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Which files of this repository a source file imports, for the tests that keep modules apart.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';

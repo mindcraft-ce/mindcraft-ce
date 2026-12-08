@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // The edition seam (src/agent/edition/): how block states are numbered, how a chunk section lists its
 // blocks and which sound packets a server sends, asked for by name. Sight and the block search stand on
 // these answers, so a wrong one shows up as a bot that sees through walls or finds nothing at all.

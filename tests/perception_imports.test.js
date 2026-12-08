@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Keeps perception a module that stands by itself: it may import its own files and the edition seam, and
 // nothing else of this repository. What the bot remembers, and the rules to see under, are handed to it.
 import test from 'node:test';

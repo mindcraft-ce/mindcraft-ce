@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // The rules of sight: what a bot may take as seen and heard.
 //
 // Perception (perception.js) reads the raw world and hands on only what these rules let through. Whoever

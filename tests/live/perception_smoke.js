@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Live smoke test for perception against a real server (no model calls, free to run).
 //   node tests/live/perception_smoke.js [--port=55918]
 // Needs a Minecraft Java 1.21.11 server jar: set MC_TEST_SERVER_JAR, and MC_TEST_JAVA when Java isn't

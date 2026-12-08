@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // The rules of sight: the strict values, the changes they take, and the ones they refuse.
 import test from 'node:test';
 import assert from 'node:assert/strict';

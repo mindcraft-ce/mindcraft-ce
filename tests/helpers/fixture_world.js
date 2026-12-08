@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // A tiny in-memory block world for perception's unit tests.
 //
 // The rules of sight are about geometry ("is there a clear line from the eye to this face?"),

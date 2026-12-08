@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Sight: could a survival player standing here see that block, point, or mob?
 //
 // This is the geometry under perception. Mineflayer receives every block in every loaded chunk,
