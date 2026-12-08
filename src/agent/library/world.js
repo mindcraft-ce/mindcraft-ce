@@ -197,6 +197,25 @@ export function getNearestEntityWhere(bot, predicate, maxDistance=16) {
 }
 
 
+export function getPlayerEntity(bot, username) {
+    /**
+     * Get a player's entity by name, if that player is near enough for the bot to know where they are.
+     * @param {Bot} bot - The bot to look for the player with.
+     * @param {string} username - The player's name.
+     * @returns {Entity|null} - The player's entity, or null if they are not nearby or not online.
+     * @example
+     * let player = world.getPlayerEntity(bot, 'Steve');
+     **/
+    // Names are unique on a server whatever their case, and a model often writes one in another case than the
+    // game's. The name as written is looked for first, and then the same name in any case.
+    const players = Object.values(bot.players ?? {}).filter(player => player.entity);
+    const lower = String(username).toLowerCase();
+    const player = players.find(player => player.username === username)
+        ?? players.find(player => player.username?.toLowerCase() === lower);
+    return player?.entity ?? null;
+}
+
+
 export function getNearbyPlayers(bot, maxDistance) {
     if (maxDistance == null) maxDistance = 16;
     let players = [];

@@ -1114,7 +1114,7 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         log(bot, `You cannot give items to yourself.`);
         return false;
     }
-    let player = bot.players[username]?.entity;
+    let player = world.getPlayerEntity(bot, username);
     if (!player) {
         log(bot, `Could not find ${username}.`);
         return false;
@@ -1134,7 +1134,7 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
     // Recheck once after moving: a 3D GoalFollow can stop short of the horizontal toss distance
     // when the player is above the bot.
     for (let attempt = 0; attempt < 2; attempt++) {
-        const current = bot.players[username]?.entity ?? player;
+        const current = world.getPlayerEntity(bot, username) ?? player;
         const horizontal = Math.hypot(bot.entity.position.x - current.position.x,
             bot.entity.position.z - current.position.z);
         const elevated = current.position.y > bot.entity.position.y + 1.2;
@@ -1144,7 +1144,7 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         else if (plan.action === 'approach') await goToPlayer(bot, username, plan.distance);
         else await moveAwayFromEntity(bot, current, plan.distance);
     }
-    player = bot.players[username]?.entity ?? player;
+    player = world.getPlayerEntity(bot, username) ?? player;
 
     // Aim at the player's eyes rather than their feet, so the arc still reaches them when they
     // stand on a block or a pillar.
@@ -1513,7 +1513,7 @@ export async function goToPlayer(bot, username, distance=3) {
 
     bot.modes.pause('self_defense');
     bot.modes.pause('cowardice');
-    let player = bot.players[username]?.entity
+    let player = world.getPlayerEntity(bot, username)
     if (!player) {
         log(bot, `Could not find ${username}.`);
         return false;
@@ -1538,7 +1538,7 @@ export async function followPlayer(bot, username, distance=4) {
      * @example
      * await skills.followPlayer(bot, "player");
      **/
-    let player = bot.players[username]?.entity
+    let player = world.getPlayerEntity(bot, username)
     if (!player)
         return false;
 
