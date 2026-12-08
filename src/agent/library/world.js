@@ -1,5 +1,7 @@
 import pf from 'mineflayer-pathfinder';
 import * as mc from '../../utils/mcdata.js';
+// Block and entity searches go through a swappable provider (raw by default); see world_queries.js.
+import { worldQueries } from './world_queries.js';
 
 
 export function getNearestFreeSpace(bot, size=1, distance=8) {
@@ -12,7 +14,7 @@ export function getNearestFreeSpace(bot, size=1, distance=8) {
      * @example
      * let position = world.getNearestFreeSpace(bot, 1, 8);
      **/
-    let empty_pos = bot.findBlocks({
+    let empty_pos = worldQueries().findBlocks(bot, {
         matching: (block) => {
             return block && block.name == 'air';
         },
@@ -30,8 +32,8 @@ export function getNearestFreeSpace(bot, size=1, distance=8) {
         let empty = true;
         for (let x = 0; x < size; x++) {
             for (let z = 0; z < size; z++) {
-                let top = bot.blockAt(empty_pos[i].offset(x, 0, z));
-                let bottom = bot.blockAt(empty_pos[i].offset(x, -1, z));
+                let top = worldQueries().blockAt(bot, empty_pos[i].offset(x, 0, z));
+                let bottom = worldQueries().blockAt(bot, empty_pos[i].offset(x, -1, z));
                 if (!top || top.name !== 'air' || !bottom || bottom.drops.length == 0 || !bottom.diggable
                     || bodyTakes(empty_pos[i].offset(x, 0, z))) {
                     empty = false;
@@ -60,7 +62,7 @@ export function getBlockAtPosition(bot, x=0, y=0, z=0) {
      * let blockBelow = world.getBlockAtPosition(bot, 0, -1, 0);
      * let blockAbove = world.getBlockAtPosition(bot, 0, 2, 0); since minecraft position is at the feet
      **/
-    let block = bot.blockAt(bot.entity.position.offset(x, y, z));
+    let block = worldQueries().blockAt(bot, bot.entity.position.offset(x, y, z));
     if (!block) block = {name: 'unknown'};
        
     return block;
@@ -108,7 +110,7 @@ export function getFirstBlockAboveHead(bot, ignore_types=null, distance=32) {
     let block_above = {name: 'air'};
     let height = 0
     for (let i = 0; i < distance; i++) {
-        const block = bot.blockAt(bot.entity.position.offset(0, i+2, 0));
+        const block = worldQueries().blockAt(bot, bot.entity.position.offset(0, i+2, 0));
         if (!block) return 'unknown (incomplete scan)';
         // Ignore and continue
         if (ignore_blocks.includes(block.name)) continue;
@@ -171,8 +173,10 @@ export function getNearestBlocksWhere(bot, predicate, distance=8, count=10000) {
      * @example
      * let waterBlocks = world.getNearestBlocksWhere(bot, block => block.name === 'water', 16, 10);
      **/
-    let positions = bot.findBlocks({matching: predicate, maxDistance: distance, count: count});
-    let blocks = positions.map(position => bot.blockAt(position));
+    let positions = worldQueries().findBlocks(bot, {matching: predicate, maxDistance: distance, count: count});
+    // A position can come back without a readable block (it changed, or its chunk unloaded); drop it
+    // rather than hand callers a null.
+    let blocks = positions.map(position => worldQueries().blockAt(bot, position)).filter(Boolean);
     return blocks;
 }
 
@@ -197,7 +201,7 @@ export function getNearestBlock(bot, block_type, distance=16) {
 
 export function getNearbyEntities(bot, maxDistance=16) {
     let entities = [];
-    for (const entity of Object.values(bot.entities)) {
+    for (const entity of worldQueries().entities(bot)) {
         const distance = entity.position.distanceTo(bot.entity.position);
         if (distance > maxDistance) continue;
         entities.push({ entity: entity, distance: distance });
@@ -211,7 +215,7 @@ export function getNearbyEntities(bot, maxDistance=16) {
 }
 
 export function getNearestEntityWhere(bot, predicate, maxDistance=16) {
-    return bot.nearestEntity(entity => predicate(entity) && bot.entity.position.distanceTo(entity.position) < maxDistance);
+    return worldQueries().nearestEntity(bot, entity => predicate(entity) && bot.entity.position.distanceTo(entity.position) < maxDistance);
 }
 
 
@@ -234,14 +238,19 @@ export function getPlayerEntity(bot, username) {
      * @example
      * let player = world.getPlayerEntity(bot, 'Steve');
      **/
-    return getPlayerEntry(bot, username, { visibleOnly: true })?.entity ?? null;
+    // Asked of the entities the bot knows about, so a provider that answers from sight decides who is near.
+    // The name as written is looked for first, and then the same name in any case.
+    const players = worldQueries().entities(bot).filter(entity => entity.type === 'player');
+    const lower = String(username).toLowerCase();
+    return players.find(entity => entity.username === username)
+        ?? players.find(entity => entity.username?.toLowerCase() === lower) ?? null;
 }
 
 
 export function getNearbyPlayers(bot, maxDistance) {
     if (maxDistance == null) maxDistance = 16;
     let players = [];
-    for (const entity of Object.values(bot.entities)) {
+    for (const entity of worldQueries().entities(bot)) {
         const distance = entity.position.distanceTo(bot.entity.position);
         if (distance > maxDistance) continue;
         if (entity.type == 'player' && entity.username != bot.username) {
@@ -485,7 +494,7 @@ export function shouldPlaceTorch(bot) {
     // One search for a torch on the ground or on a wall.
     let nearest_torch = getNearestBlock(bot, ['torch', 'wall_torch'], 6);
     if (!nearest_torch) {
-        const block = bot.blockAt(pos);
+        const block = worldQueries().blockAt(bot, pos);
         let has_torch = bot.inventory.findInventoryItem('torch');
         return has_torch && block?.name === 'air';
     }
