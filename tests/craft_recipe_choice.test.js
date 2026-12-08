@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // An item can have several recipes, and the bot may hold enough for some of them more times than others.
 // craftRecipe is asked to craft a recipe a number of times, so it picks the recipe it can make that many
 // times: the first that reaches the number asked, or else the one that comes closest.
