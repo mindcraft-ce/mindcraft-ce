@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // goToPlayer, goToNearestBlock and goToNearestEntity report whether the bot got there. A walk that found
 // no way says so, rather than "You have reached" or a success, and a stop during the walk still stops them.
 import test from 'node:test';
