@@ -111,13 +111,22 @@ export async function craftRecipe(bot, itemName, num=1) {
         await goToNearestBlock(bot, 'crafting_table', 4, craftingTableRange);
     }
 
-    const recipe = recipes[0];
     console.log('crafting...');
-    //Check that the agent has sufficient items to use the recipe `num` times.
+    // An item can have several recipes, and the bot may hold enough for some of them more times than others.
+    // Use the first recipe that can be made `num` times, or else the one that can be made the most times.
     const inventory = world.getInventoryCounts(bot); //Items in the agents inventory
-    const requiredIngredients = mc.ingredientsFromPrismarineRecipe(recipe); //Items required to use the recipe once.
-    const craftLimit = mc.calculateLimitingResource(inventory, requiredIngredients);
-    
+    let recipe = null;
+    let craftLimit = null;
+    for (const candidate of recipes) {
+        const requiredIngredients = mc.ingredientsFromPrismarineRecipe(candidate); //Items required to use the recipe once.
+        const limit = mc.calculateLimitingResource(inventory, requiredIngredients);
+        if (!craftLimit || limit.num > craftLimit.num) {
+            recipe = candidate;
+            craftLimit = limit;
+        }
+        if (craftLimit.num >= num) break;
+    }
+
     await bot.craft(recipe, Math.min(craftLimit.num, num), craftingTable);
     if(craftLimit.num<num) log(bot, `Not enough ${craftLimit.limitingResource} to craft ${num}, crafted ${craftLimit.num}. You now have ${world.getInventoryCounts(bot)[itemName]} ${itemName}.`);
     else log(bot, `Successfully crafted ${itemName}, you now have ${world.getInventoryCounts(bot)[itemName]} ${itemName}.`);
