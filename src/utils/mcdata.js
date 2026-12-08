@@ -239,8 +239,14 @@ export function mustCollectManually(blockName) {
     return full_names.includes(blockName.toLowerCase()) || partial_names.some(partial => blockName.toLowerCase().includes(partial));
 }
 
+// The game's own names carry a `minecraft:` namespace, which models often write. The data is keyed by the
+// bare name, so the namespace is dropped before a lookup.
+function bareName(name) {
+    return typeof name === 'string' && name.startsWith('minecraft:') ? name.slice('minecraft:'.length) : name;
+}
+
 export function getItemId(itemName) {
-    let item = mcdata.itemsByName[itemName];
+    let item = mcdata.itemsByName[bareName(itemName)];
     if (item) {
         return item.id;
     }
@@ -256,7 +262,7 @@ export function getItemName(itemId) {
 }
 
 export function getBlockId(blockName) {
-    let block = mcdata.blocksByName[blockName];
+    let block = mcdata.blocksByName[bareName(blockName)];
     if (block) {
         return block.id;
     }
