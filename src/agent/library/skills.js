@@ -1771,13 +1771,17 @@ export async function goToBed(bot) {
      * @example
      * await skills.goToBed(bot);
      **/
+    // The game marks a bed taken on its head half only, so the foot of a taken bed looks free. The search
+    // finds the bed halves not marked taken, and the bot sleeps in the nearest head among them: a foot
+    // found without its head belongs to a bed someone is in.
     const beds = bot.findBlocks({
         matching: (block) => {
-            return block.name.endsWith('_bed'); // not includes('bed'), which also matches bedrock
+            if (!block.name.endsWith('_bed')) return false; // not includes('bed'), which also matches bedrock
+            return (block.getProperties?.() ?? {}).occupied !== true;
         },
         maxDistance: 32,
-        count: 1
-    });
+        count: 32
+    }).filter(position => (bot.blockAt(position)?.getProperties?.() ?? {}).part !== 'foot');
     if (beds.length === 0) {
         log(bot, `Could not find a bed to sleep in.`);
         return false;
