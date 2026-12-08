@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // goToBed sleeps in the nearest bed nobody is in. Java Edition marks a bed taken on its head half only, so
 // the bed is picked by its head: the foot of a taken bed says nothing of the sleeper.
 import test from 'node:test';
