@@ -498,6 +498,10 @@ export class Agent {
             }
         });
         this.bot.on('death', () => {
+            // The hit that killed the bot is no danger to it once it has respawned: self_preservation
+            // reads these to tell that the bot is dying.
+            this.bot.lastDamageTime = 0;
+            this.bot.lastDamageTaken = 0;
             this.agentSystem?.cancelTask();
             this.actions.cancelResume();
             this.actions.stop().catch(error => console.error('Error stopping after death:', error));
