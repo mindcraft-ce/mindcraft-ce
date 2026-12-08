@@ -14,6 +14,7 @@ export class AgentProcess {
     start(load_memory=false, init_message=null, count_id=0) {
         this.count_id = count_id;
         this.running = true;
+        this.stopping = false;
 
         let args = [init_agent_path, this.name];
         args.push('-n', this.name);
@@ -43,7 +44,7 @@ export class AgentProcess {
                 process.exit(code);
             }
 
-            if (code !== 0 && signal !== 'SIGINT') {
+            if (this.restartsAfter(code, signal)) {
                 // agent must run for at least 10 seconds before restarting
                 if (Date.now() - last_restart < 10000) {
                     console.error(`Agent process exited too quickly and will not be restarted.`);
@@ -62,8 +63,17 @@ export class AgentProcess {
         this.process = agentProcess;
     }
 
+    // Whether an agent whose process exited is started again: after a crash or a kill, but not after a
+    // clean exit, an interrupt, or a stop that was asked for, however the process ended.
+    restartsAfter(code, signal) {
+        return code !== 0 && signal !== 'SIGINT' && !this.stopping;
+    }
+
     stop() {
         if (!this.running) return;
+        // A stop asked for is not undone: the process is neither restarted nor taken for hung (the
+        // MindServer's watchdog) while it shuts down.
+        this.stopping = true;
         this.process.kill('SIGINT');
     }
 
