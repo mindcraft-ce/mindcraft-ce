@@ -2139,6 +2139,7 @@ export async function pickupNearbyItems(bot, allowDig=false) {
     let pickedUp = 0;
     const targeted = new Set();
     const collectedByBot = new Set();
+    const counted = new Set();
     const onCollect = (collector, collected) => {
         if (collector?.username === bot.username && targeted.has(collected?.id)) {
             collectedByBot.add(collected.id);
@@ -2174,7 +2175,10 @@ export async function pickupNearbyItems(bot, allowDig=false) {
                 }
                 // Entity disappearance alone is not proof of pickup: it may have despawned
                 // or another player may have collected it. Count only this bot's collect event.
-                if (collectedByBot.has(nearest.id)) pickedUp++;
+                if (collectedByBot.has(nearest.id) && !counted.has(nearest.id)) {
+                    counted.add(nearest.id);
+                    pickedUp++;
+                }
             } catch (error) {
                 if (bot.interrupt_code) break;
             }
