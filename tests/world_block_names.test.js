@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Block and item names as a model writes them. A name with the game's `minecraft:` namespace is the same
 // block or item as the bare name. A search for several blocks finds the ones the game knows and skips a
 // name it doesn't; a search where no name is known says which names those were, rather than finding nothing.
