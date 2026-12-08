@@ -108,7 +108,10 @@ export async function craftRecipe(bot, itemName, num=1) {
     }
     
     if (craftingTable && bot.entity.position.distanceTo(craftingTable.position) > 4) {
-        await goToNearestBlock(bot, 'crafting_table', 4, craftingTableRange);
+        if (!await goToNearestBlock(bot, 'crafting_table', 4, craftingTableRange)) {
+            log(bot, `Could not get to the crafting table to craft ${itemName}.`);
+            return false;
+        }
     }
 
     const recipe = recipes[0];
@@ -195,7 +198,10 @@ export async function smeltItem(bot, itemName, num=1) {
         return false;
     }
     if (bot.entity.position.distanceTo(furnaceBlock.position) > 4) {
-        await goToNearestBlock(bot, 'furnace', 4, furnaceRange);
+        if (!await goToNearestBlock(bot, 'furnace', 4, furnaceRange)) {
+            log(bot, `Could not get to the furnace to smelt ${itemName}.`);
+            return false;
+        }
     }
     bot.modes.pause('unstuck');
     await bot.lookAt(furnaceBlock.position);
@@ -1465,8 +1471,7 @@ export async function goToNearestBlock(bot, blockType,  min_distance=2, range=64
         return false;
     }
     log(bot, `Found ${blockType} at ${block.position}. Navigating...`);
-    await goToPosition(bot, block.position.x, block.position.y, block.position.z, min_distance);
-    return true;
+    return await goToPosition(bot, block.position.x, block.position.y, block.position.z, min_distance);
 }
 
 export async function goToNearestEntity(bot, entityType, min_distance=2, range=64) {
@@ -1486,8 +1491,7 @@ export async function goToNearestEntity(bot, entityType, min_distance=2, range=6
     }
     let distance = bot.entity.position.distanceTo(entity.position);
     log(bot, `Found ${entityType} ${distance} blocks away.`);
-    await goToPosition(bot, entity.position.x, entity.position.y, entity.position.z, min_distance);
-    return true;
+    return await goToPosition(bot, entity.position.x, entity.position.y, entity.position.z, min_distance);
 }
 
 export async function goToPlayer(bot, username, distance=3) {
@@ -1522,9 +1526,22 @@ export async function goToPlayer(bot, username, distance=3) {
     distance = Math.max(distance, 0.5);
     const goal = new pf.goals.GoalFollow(player, distance);
 
-    await goToGoal(bot, goal, true);
-
+    // Only a walk that got there is reported as reaching the player. A walk that found no way says so; a
+    // stop during the walk still stops the skill.
+    let reached;
+    try {
+        reached = await goToGoal(bot, goal, true);
+    } catch (err) {
+        assertActionOwner(bot);
+        log(bot, `Could not reach ${username}: ${err.message}`);
+        return false;
+    }
+    if (!reached) {
+        log(bot, `Could not reach ${username}.`);
+        return false;
+    }
     log(bot, `You have reached ${username}.`);
+    return true;
 }
 
 
