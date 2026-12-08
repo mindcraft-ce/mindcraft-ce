@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // After crafting, craftRecipe puts on any armor the bot now has. It waits for that to finish before it
 // reports, so the next action doesn't start while the bot is still dressing. Putting the armor on is extra:
 // when it fails, the craft still succeeded, and craftRecipe says so.
