@@ -1306,12 +1306,10 @@ export async function goToGoal(bot, goal) {
 }
 
 let _doorInterval = null;
-function startDoorInterval(bot) {
-    /**
-     * Start helper interval that opens nearby doors if the bot is stuck.
-     * @param {MinecraftBot} bot, reference to the minecraft bot.
-     * @returns {number} the interval id.
-     **/
+export function startDoorInterval(bot) {
+    // Start helper interval that opens nearby doors if the bot is stuck. Returns the interval id.
+    // It is exported for tests only. Its comment is not a doc comment, so it stays out of the skill docs
+    // the model reads: a walk starts and stops it.
     if (_doorInterval) {
         clearInterval(_doorInterval);
     }
@@ -1359,6 +1357,8 @@ function startDoorInterval(bot) {
                      block.name.includes('fence_gate') ||
                      block.name.includes('trapdoor'))) 
                 {
+                    // An open door isn't in the way, and clicking it would shut it on the bot.
+                    if (block.getProperties?.()?.open === true) continue;
                     bot.activateBlock(block).catch(error => console.warn('Door interaction:', error.message));
                     break;
                 }
