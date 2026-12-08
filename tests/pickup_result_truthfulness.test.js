@@ -49,7 +49,7 @@ test('pickupNearbyItems returns true after a dropped item entity disappears', as
     const bot = fakeBot();
     const item = { id: 7, name: 'item', position: new Vec3(1, 64, 0) };
     bot.entities[item.id] = item;
-    bot.nearestEntity = predicate => predicate(item) ? item : null;
+    bot.nearestEntity = predicate => bot.entities[item.id] && predicate(item) ? item : null;
     bot.pathfinder.goto = async () => { delete bot.entities[item.id]; };
 
     assert.equal(await pickupNearbyItems(bot), true);
