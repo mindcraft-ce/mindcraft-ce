@@ -611,8 +611,8 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         const approaches = new Map();
         while (Date.now() < deadline && !bot.interrupt_code) {
             assertActionOwner(bot);
-            const nearest = bot.nearestEntity(entity => entity.name === 'item' &&
-                bot.entity.position.distanceTo(entity.position) < 8 && (attempts.get(entity.id) || 0) < 2);
+            const nearest = world.getNearestEntityWhere(bot, entity => entity.name === 'item' &&
+                (attempts.get(entity.id) || 0) < 2, 8);
             if (!nearest) break;
             const tries = attempts.get(nearest.id) || 0;
             attempts.set(nearest.id, tries + 1);
@@ -1220,7 +1220,8 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
      **/
     const timeoutMs = options.collectTimeoutMs ?? GIVE_COLLECT_TIMEOUT_MS;
     const pollMs = options.pollMs ?? GIVE_POLL_MS;
-    if (bot.username === username) {
+    // Names in any case, as a player is found by them.
+    if (String(bot.username).toLowerCase() === String(username).toLowerCase()) {
         log(bot, `You cannot give items to yourself.`);
         return false;
     }
@@ -1954,11 +1955,12 @@ export async function goToBed(bot) {
         const { part, occupied } = block.getProperties?.() ?? {};
         return part !== 'foot' && occupied !== true;
     };
-    const [loc] = bot.findBlocks({ matching: freeBed, maxDistance: 32, count: 1 });
-    if (!loc) {
+    const [found] = world.getNearestBlocksWhere(bot, freeBed, 32, 1);
+    if (!found) {
         log(bot, `Could not find a bed to sleep in.`);
         return false;
     }
+    const loc = found.position;
     if (!await goToPosition(bot, loc.x, loc.y, loc.z)) {
         log(bot, `Could not reach the bed.`);
         return false;
@@ -2089,7 +2091,7 @@ export async function activateNearestBlock(bot, type) {
  */
 async function findAndGoToVillager(bot, id) {
     id = id+"";
-    const entity = bot.entities[id];
+    const entity = world.getNearbyEntities(bot, Infinity).find(entity => entity.id + "" === id);
     
     if (!entity) {
         log(bot, `Cannot find villager with id ${id}`);

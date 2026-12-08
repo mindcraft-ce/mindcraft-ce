@@ -99,7 +99,7 @@ test('non-Qwen providers never receive native image attachments', async () => {
 test('vision tool validation, camera errors and captured pose use the action manager', async () => {
     setSettings({building_tools:true,allow_vision:true});
     let lookedAt;
-    const bot={entity:{position:{x:1,y:64,z:2},height:1.6,yaw:0,pitch:0},players:{},look:async()=>{},lookAt:pos=>{lookedAt=pos;return Promise.resolve();}};
+    const bot={entity:{position:{x:1,y:64,z:2},height:1.6,yaw:0,pitch:0},players:{},entities:{},look:async()=>{},lookAt:pos=>{lookedAt=pos;return Promise.resolve();}};
     const agent={bot,prompter:{profile:{native_vision:true}},vision_interpreter:{fp:'shots',camera:{width:800,height:512,capture:()=>Promise.resolve('test')}},actions:{runAction:async (_label,fn)=>await fn()}};
     assert.ok(getToolDefinitions(agent).some(t=>t.function.name==='observePosition'));
     await assert.rejects(executeTool(agent,'observePosition',{targetX:1}),/all three/);
