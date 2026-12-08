@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // followPlayer needs the player in view. A player who isn't online can't be followed, and the bot says so.
 // One who is online but out of view may come closer, so the bot waits a while for them before it says
 // they are too far away. Either way the follow fails, and a failed follow is not started again on its own:
