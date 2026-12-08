@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Which mobs self_defense and cowardice treat as enemies. The game data's "mob" and "hostile" types
 // include mobs that never attack a player who leaves them alone: golems, the allay, fish, tadpoles, and
 // the neutral mobs that fight back only when provoked.
