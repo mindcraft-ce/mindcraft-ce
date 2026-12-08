@@ -91,3 +91,39 @@ test('a legacy stop ends the command chain and suppresses an already pending tur
     assert.equal(stops, 1);
     assert.ok(!replies.includes('Starting the earlier task.'));
 });
+
+function disconnectingAgent(t, spawned) {
+    const agent = new Agent();
+    const events = [];
+    Object.assign(agent, {
+        name: 'Andy',
+        spawned,
+        bot: { chat() {} },
+        history: {
+            add: async (role, msg) => { events.push(['add', role, msg]); },
+            save: async () => { events.push('save'); }
+        }
+    });
+    t.mock.method(console, 'error', () => {});
+    t.mock.method(process, 'exit', code => { events.push(['exit', code]); });
+    return { agent, events };
+}
+
+test('a kick after spawning saves the history before the process exits', t => {
+    const { agent, events } = disconnectingAgent(t, true);
+
+    agent.onDisconnect('Kicked', 'You logged in from another location');
+    agent.onDisconnect('Disconnected', 'socketClosed');
+
+    assert.deepEqual(events.filter(e => e === 'save'), ['save']);
+    assert.ok(events.indexOf('save') < events.findIndex(e => e[0] === 'exit'));
+    assert.deepEqual(events.at(-1), ['exit', 1]);
+});
+
+test('a failed login exits without writing over the saved history', t => {
+    const { agent, events } = disconnectingAgent(t, false);
+
+    agent.onDisconnect('Kicked', 'You are not white-listed on this server!');
+
+    assert.deepEqual(events, [['exit', 1]]);
+});
