@@ -94,3 +94,19 @@ test('cancellation during cooldown prevents a late provider request from startin
     prompter.cancelPending('task');release();
     await assert.rejects(pending,/cancelled/);assert.equal(calls,0);
 });
+test('a reply to a player survives a newer prompt, and a reply to a bot does not',async()=>{
+    const prompter=create({use_function_calling:false});
+    prompter.replaceStrings=prompt=>Promise.resolve(prompt);
+    const later=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    const answering=(first,second)=>{let calls=0;return {sendRequest:async()=>{calls++;if(calls===1){await later(30);return first;}return second;}};};
+    prompter.chat_model=answering('Reply to the player','Newer reply');
+    const toPlayer=prompter.promptConvo([{role:'user',content:'hello'}],true);
+    await later(5);
+    const newer=prompter.promptConvo([{role:'user',content:'hello'}]);
+    assert.equal(await toPlayer,'Reply to the player');assert.equal(await newer,'Newer reply');
+    prompter.chat_model=answering('Reply to the bot','Newer reply');
+    const toBot=prompter.promptConvo([{role:'user',content:'hello'}]);
+    await later(5);
+    const newerStill=prompter.promptConvo([{role:'user',content:'hello'}]);
+    assert.equal(await toBot,'');assert.equal(await newerStill,'Newer reply');
+});
