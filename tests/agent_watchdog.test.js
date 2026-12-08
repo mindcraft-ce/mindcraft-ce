@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // An agent whose event loop is blocked loses its MindServer connection but never exits, so nothing
 // restarts it. The MindServer's watchdog kills such a process once it has stayed away too long, and the
 // agent's restart policy starts it again. Anything else that ends the wait (a reconnect, an exit, a
