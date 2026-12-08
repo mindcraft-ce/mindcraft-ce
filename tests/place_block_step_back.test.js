@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // A bot standing where it is asked to put a block steps back from the spot first. When it finds no way to
 // step back, placeBlock says so and places nothing, like any other placement that can't be made. A stop
 // that comes during the step back still stops the skill.
