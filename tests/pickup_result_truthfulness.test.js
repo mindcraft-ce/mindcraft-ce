@@ -22,6 +22,7 @@ before(() => {
 
 function fakeBot() {
     const bot = Object.assign(new EventEmitter(), {
+        username: 'PickupResultTest',
         registry, version: VERSION, game: { minY: -64 },
         entity: { position: new Vec3(0, 64, 0), effects: {} },
         output: '', interrupt_code: false,
