@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // While the bot walks, a helper watches for it standing still, and then opens a door, gate or trapdoor
 // beside it that may be in its way. A door that is already open is not in the way: the helper leaves it
 // open rather than shut it on the bot.
