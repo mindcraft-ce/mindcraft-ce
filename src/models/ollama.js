@@ -1,5 +1,21 @@
 import { strictFormat } from '../utils/text.js';
 
+// A thinking model's reasoning, kept apart from its answer.
+const REASONING = /<think>([\s\S]*?)<\/think>/g;
+
+// An answer that comes back empty is asked for once more before the reasoning stands in for it: a model
+// that put its whole answer in its reasoning usually doesn't do it twice, and reasoning can hold commands
+// the model was only thinking about.
+const EMPTY_ANSWER_RETRIES = 1;
+
+// The reasoning of a reply, for when it is all there is: its <think> blocks, or else the reasoning Ollama
+// sends apart from the reply (`message.thinking`).
+function reasoningOf(content, thinking) {
+    const blocks = [...content.matchAll(REASONING)].map(match => match[1].trim()).filter(Boolean);
+    if (blocks.length > 0) return blocks.join('\n');
+    return typeof thinking === 'string' ? thinking.trim() : '';
+}
+
 export class Ollama {
     static prefix = 'ollama';
     constructor(model_name, url, params) {
@@ -20,11 +36,13 @@ export class Ollama {
         const maxAttempts = 5;
         let attempt = 0;
         let finalRes = null;
+        let emptyAnswers = 0;
 
         while (attempt < maxAttempts) {
             attempt++;
             console.log(`Awaiting ${this.constructor.prefix} response... (model: ${model}, attempt: ${attempt})`);
             let res;
+            let thinking = '';
             try {
                 let apiResponse = await this.send(this.chat_endpoint, {
                     model: model,
@@ -36,6 +54,7 @@ export class Ollama {
                     throw new Error('Ollama returned no chat message.');
                 }
                 res = apiResponse.message.content;
+                thinking = apiResponse.message.thinking;
             } catch (err) {
                 if (err.message.toLowerCase().includes('context length') && turns.length > 1) {
                     console.log('Context length exceeded, trying again with shorter context.');
@@ -62,8 +81,17 @@ export class Ollama {
             if (hasCloseTag && !hasOpenTag) {
                 res = '<think>' + res;
             }
+            const reply = res;
             if (hasOpenTag && hasCloseTag) {
-                res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+                res = res.replace(REASONING, '').trim();
+            }
+            if (res.trim() === '') {
+                if (emptyAnswers < EMPTY_ANSWER_RETRIES && attempt < maxAttempts) {
+                    emptyAnswers++;
+                    console.warn('Empty answer outside the reasoning. Re-generating...');
+                    continue;
+                }
+                res = reasoningOf(reply, thinking) || res;
             }
             finalRes = res;
             break;
