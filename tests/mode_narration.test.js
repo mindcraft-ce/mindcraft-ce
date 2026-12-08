@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // What modes say in game chat while a reflex keeps firing: every line goes in the behavior log, but chat
 // gets few enough of them that the server doesn't kick the bot for spam.
 import test from 'node:test';
