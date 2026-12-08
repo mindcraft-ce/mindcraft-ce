@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // goToBed lies down and waits for morning. On a server where the night only passes when enough players
 // sleep, that can last until the morning comes on its own. A stop gets the bot out of bed at once, so the
 // next action doesn't start with the bot still lying down, and the sleep reports that it was cut short.
