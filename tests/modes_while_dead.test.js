@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Modes answer the world the bot is in. A dead bot is in none: no mode starts an action until it has
 // respawned.
 import test from 'node:test';
