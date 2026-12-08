@@ -45,13 +45,27 @@ test('pickupNearbyItems returns false when no dropped items are collected', asyn
     assert.match(bot.output, /No items were picked up/);
 });
 
-test('pickupNearbyItems returns true after a dropped item entity disappears', async () => {
+test('pickupNearbyItems returns true only after this bot collects the targeted entity', async () => {
     const bot = fakeBot();
     const item = { id: 7, name: 'item', position: new Vec3(1, 64, 0) };
     bot.entities[item.id] = item;
     bot.nearestEntity = predicate => bot.entities[item.id] && predicate(item) ? item : null;
-    bot.pathfinder.goto = async () => { delete bot.entities[item.id]; };
+    bot.pathfinder.goto = async () => {
+        bot.emit('playerCollect', { username: bot.username }, item);
+        delete bot.entities[item.id];
+    };
 
     assert.equal(await pickupNearbyItems(bot), true);
     assert.match(bot.output, /Picked up 1 item entities/);
+});
+
+test('pickupNearbyItems does not mistake a despawned entity for a pickup', async () => {
+    const bot = fakeBot();
+    const item = { id: 8, name: 'item', position: new Vec3(1, 64, 0) };
+    bot.entities[item.id] = item;
+    bot.nearestEntity = predicate => bot.entities[item.id] && predicate(item) ? item : null;
+    bot.pathfinder.goto = async () => { delete bot.entities[item.id]; };
+
+    assert.equal(await pickupNearbyItems(bot), false);
+    assert.match(bot.output, /No items were picked up/);
 });
