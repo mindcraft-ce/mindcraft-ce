@@ -59,7 +59,8 @@ The service URL is resolved per agent: the profile's `cartography_service_url`, 
 bot its own URL in its profile to point bots at different services (different worlds, or a remote service);
 a profile `cartography_token` is sent as the bearer token for that service (a profile with its own URL
 never sends the global token). `topography_perception`,
-`topography_feed` (`bot` or `off`), `topography_routing` and `topography_debug` can also be set per profile.
+`topography_feed` (`bot` or `off`), `topography_routing`, `topography_handback` and `topography_debug` can also be
+set per profile.
 
 **Routing.** With `topography_routing` on (the default once Cartography is enabled), `!goToCoordinates` and
 `!goToRememberedPlace` ask the service for a route (`GET /route`) when the target is far (its chunk is not
@@ -68,7 +69,10 @@ re-planning at each one. The route only uses ground the bot has seen, goes aroun
 follows a shoreline when water blocks the way (at most 150 blocks without progress per side, 600 per trip).
 The trip hands back to the model, with a short report, when something needs a decision: damage, low health
 or food, a player nearby or speaking, a known place or settlement, nightfall on a long trip, a much longer
-reroute, the edge of the explored map, or a route that cannot be walked. Near targets, other dimensions, and
+reroute, the edge of the explored map, or a route that cannot be walked. `topography_handback` changes those
+limits: its keys are those of `HANDBACK` in `src/agent/library/route_travel.js`, a number replaces the
+default, and `null` or `false` turns that check off (for example `{ "lowHealth": 4, "playerNear": null }`).
+Near targets, other dimensions, and
 a service that cannot be reached use plain pathfinding as before. While a routed trip runs it does the
 `unstuck` mode's job itself (same 20 s threshold, same 3-block move away) and re-plans from there instead of
 being cancelled: at most twice per trip, and a bot stuck again within 10 blocks of an earlier spot is handed

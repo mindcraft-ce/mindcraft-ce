@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { routedTravel, routeOrNull, shouldRoute, fetchRoute, HANDBACK, WAYPOINT_REACHED, MAX_CONSECUTIVE_FAILS } from '../src/agent/library/route_travel.js';
+import { routedTravel, routeOrNull, shouldRoute, fetchRoute, handbackLimits, HANDBACK, WAYPOINT_REACHED, MAX_CONSECUTIVE_FAILS } from '../src/agent/library/route_travel.js';
 import settings from '../src/agent/settings.js';
 
 // Topography is off by default; these tests exercise it switched on.
@@ -258,6 +258,52 @@ test('hand back: a substantial reroute', async () => {
     const fetchRoute = async (...a) => { const p = await base(...a); return ++n === 2 ? { ...p, distance: 600 } : p; };
     const { result } = await handBackScenario({}, null, fetchRoute);
     assertHandBack(result, 'rerouted', /substantially longer route \(now about 600 blocks/);
+});
+
+test('topography_handback: a profile override moves a threshold', async () => {
+    const profile = { topography_handback: { lowHealth: 4 } };
+    let r = await handBackScenario({ profile, health: HANDBACK.lowHealth });
+    assert.equal(r.result.status, 'ok'); // the default threshold no longer stops the trip
+    r = await handBackScenario({ profile, health: 4 });
+    assertHandBack(r.result, 'handback', /health is low/);
+});
+
+test('topography_handback: a check set to null or false never hands back for that reason', async () => {
+    const players = { Alex: { entity: { position: { x: 40, y: 64, z: 5 } } } };
+    let r = await handBackScenario({ players, profile: { topography_handback: { playerNear: null } } });
+    assert.equal(r.result.status, 'ok');
+    r = await handBackScenario({ food: 1, profile: { topography_handback: { lowFood: false } } });
+    assert.equal(r.result.status, 'ok');
+    r = await handBackScenario({ time: 14000, profile: { topography_handback: { nightLongTrip: null } } });
+    assert.equal(r.result.status, 'ok');
+    r = await handBackScenario({ profile: { topography_handback: { placeRadius: null, settlementCheckMs: null } } }, () => ({
+        nearbyPlaces: () => [{ name: 'Oak Hollow', x: 40, z: 0, visited: true, lastVisitTs: 1 }],
+        settlementInside: async () => ({ id: 's1', kind: 'settlement', center: { x: 40, z: 0 } }),
+    }));
+    assert.equal(r.result.status, 'ok');
+    let n = 0;
+    const base = stepRoute();
+    const longer = async (...a) => { const p = await base(...a); return ++n === 2 ? { ...p, distance: 600 } : p; };
+    r = await handBackScenario({ profile: { topography_handback: { rerouteFactor: null } } }, null, longer);
+    assert.equal(r.result.status, 'ok');
+    // only the switched-off check is affected: damage still hands back
+    r = await handBackScenario({ profile: { topography_handback: { lowHealth: null } } }, () => ({
+        goTo: async (bot, x, y, z) => { bot.entity.position.x = x; bot.entity.position.z = z; bot.health = 5; return true; },
+    }));
+    assertHandBack(r.result, 'handback', /you took damage/);
+});
+
+test('topography_handback: no setting keeps the defaults; settings.js applies when the profile has none', () => {
+    assert.deepEqual(handbackLimits(makeAgent()), HANDBACK);
+    // unknown keys, values that are not numbers, and limits that are not a check of their own are ignored
+    const odd = makeAgent({ profile: { topography_handback: { nope: 1, lowFood: '3', watchIntervalMs: null, recentVisitMs: false } } });
+    assert.deepEqual(handbackLimits(odd), HANDBACK);
+    const saved = settings.topography_handback;
+    settings.topography_handback = { playerNear: 4 };
+    try {
+        assert.equal(handbackLimits(makeAgent()).playerNear, 4);
+        assert.equal(handbackLimits(makeAgent({ profile: { topography_handback: { playerNear: 8 } } })).playerNear, 8);
+    } finally { settings.topography_handback = saved; }
 });
 
 test('a partial first plan followed by a much longer complete plan does not hand back as rerouted', async () => {

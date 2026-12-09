@@ -155,6 +155,7 @@ const settings = {
     "topography_debug": false,
     "topography_far_line": true,
     "topography_routing": true, // route far go-to targets over the map (needs cartography_enabled)
+    "topography_handback": {}, // change when a routed trip hands back, e.g. { "lowHealth": 4, "playerNear": null }; null or false turns a check off
     "topography_max_chars": 1200,
     "topography_render_chunks": 16,
     "topography_perception_materials": false,
