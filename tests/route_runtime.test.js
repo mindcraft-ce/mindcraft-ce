@@ -66,11 +66,13 @@ function setup(t, script = []) {
     initModes(agent);
     bot.modes.loadJson(Object.fromEntries(Object.keys(bot.modes.getJson()).map(name => [name, name === 'unstuck'])));
     bot.modes.unPauseAll();
+    // the action manager's stuck flag, recording each set and clear
     const events = [];
-    for (const name of ['pause', 'unpause']) {
-        const original = bot.modes[name].bind(bot.modes);
-        bot.modes[name] = mode => { if (mode === 'unstuck') events.push(name); return original(mode); };
-    }
+    let handlesStuck = null;
+    Object.defineProperty(agent.actions, 'handlesStuck', {
+        get: () => handlesStuck,
+        set: value => { events.push(value ? 'claim' : 'release'); handlesStuck = value; },
+    });
     const goCalls = [];
     const moves = [];
     const fetchRoute = stepRoute();
@@ -92,21 +94,22 @@ function setup(t, script = []) {
     // the agent's update loop: modes tick while the trip runs
     const ticker = setInterval(() => { bot.modes.update().catch(() => {}); }, 5);
     t.after(() => { clearInterval(ticker); restore(); bot.modes.unPauseAll(); });
+    const advanceClock = ms => { clock += ms; };
     t.mock.method(console, 'log', () => {});
     t.mock.method(console, 'warn', () => {});
     t.mock.method(console, 'error', () => {});
-    return { agent, bot, messages, labels, events, goCalls, moves, fetchRoute };
+    return { agent, bot, messages, labels, events, goCalls, moves, fetchRoute, advanceClock };
 }
 
 const goTo = getCommand('!goToCoordinates');
 
-test('!goToCoordinates through runAsAction: one action, routed, unstuck paused during and unpaused after', async t => {
+test('!goToCoordinates through runAsAction: one action, routed, the stuck flag set during and cleared after', async t => {
     const s = setup(t);
     const text = await goTo.perform(s.agent, 200, 70, 0, 2);
     assert.match(text, /You have reached \(200, 70, 0\)/);
     assert.deepEqual(s.labels, ['action:goToCoordinates']);
     assert.ok(s.fetchRoute.calls.length >= 1);
-    assert.deepEqual(s.events, ['pause', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'release']);
 });
 
 test('the structured native-tool path returns the trip as a tool result', async t => {
@@ -126,7 +129,7 @@ test('stuck during a trip: recovered inside the same action, the unstuck mode ne
     assert.deepEqual(s.labels, ['action:goToCoordinates']);
     assert.equal(s.moves.length, 1);
     assert.deepEqual(s.messages, []);
-    assert.deepEqual(s.events, ['pause', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'release']);
 });
 
 test('past the cap the stock unstuck mode takes over: it cancels the trip and re-prompts the model', async t => {
@@ -137,29 +140,29 @@ test('past the cap the stock unstuck mode takes over: it cancels the trip and re
     await until(() => s.messages.length > 0);   // the mode's own action ends (its move-away fails on the fake bot)
     assert.deepEqual(s.labels, ['action:goToCoordinates', 'mode:unstuck']);
     assert.ok(s.messages.some(m => m.includes("Your previous action 'action:goToCoordinates' was interrupted by unstuck")));
-    assert.equal(s.events[0], 'pause');
-    assert.ok(s.events.includes('unpause'));
+    assert.equal(s.events[0], 'claim');
+    assert.ok(s.events.includes('release'));
     const fetches = s.fetchRoute.calls.length, gos = s.goCalls.length;
     await wait(300);
     assert.equal(s.fetchRoute.calls.length, fetches, 'the cancelled trip makes no further route requests');
     assert.equal(s.goCalls.length, gos);
 });
 
-test('!stop cancels a routed trip: no recovery, no further requests, unstuck unpaused', async t => {
+test('!stop cancels a routed trip: no recovery, no further requests, the stuck flag cleared', async t => {
     const s = setup(t, ['hang']);
     const pending = goTo.perform.structured(s.agent, 200, 70, 0, 2);
     await until(() => s.goCalls.length === 1);   // the first leg is walking
     await s.agent.actions.stop();
     const result = await pending;
     assert.equal(result.status, 'cancelled');
-    assert.deepEqual(s.events, ['pause', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'release']);
     await wait(200);
     assert.equal(s.fetchRoute.calls.length, 1);
     assert.equal(s.goCalls.length, 1);
     assert.equal(s.moves.length, 0);
 });
 
-test('another mode (self_defense) cancels a routed trip as any action: no recovery, unstuck unpaused', async t => {
+test('another mode (self_defense) cancels a routed trip as any action: no recovery, the stuck flag cleared', async t => {
     const s = setup(t, ['hang']);
     const pending = goTo.perform.structured(s.agent, 200, 70, 0, 2);
     await until(() => s.goCalls.length === 1);   // the first leg is walking
@@ -168,16 +171,33 @@ test('another mode (self_defense) cancels a routed trip as any action: no recove
     assert.equal(result.status, 'cancelled');
     assert.equal((await defend).status, 'ok');
     assert.deepEqual(s.labels, ['action:goToCoordinates', 'mode:self_defense']);
-    assert.deepEqual(s.events, ['pause', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'release']);
     await wait(200);
     assert.equal(s.fetchRoute.calls.length, 1);
     assert.equal(s.moves.length, 0);
 });
 
-test('a trip that crashes unpauses unstuck and the command falls back to plain pathfinding', async t => {
+test('a trip that crashes clears the stuck flag and the command falls back to plain pathfinding', async t => {
     const s = setup(t);
     t.after(setRouteDeps({ fetchRoute: async () => { throw new Error('service down'); } }));
-    // plain pathfinding on the fake bot fails (no real pathfinder); only the unpause matters here
+    // plain pathfinding on the fake bot fails (no real pathfinder); only the flag matters here
     await goTo.perform.structured(s.agent, 200, 70, 0, 2);
-    assert.deepEqual(s.events, ['pause', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'release']);
+});
+
+test('the unstuck mode stands aside while the running action handles stuck, and acts once the flag clears', async t => {
+    const s = setup(t);
+    const clock = setInterval(() => s.advanceClock(25000), 2);   // the bot stands still while time runs on
+    t.after(() => clearInterval(clock));
+    const pending = s.agent.actions.runAction('action:standStill', async () => {
+        s.agent.actions.handlesStuck = 'standStill';
+        await new Promise(() => {});
+    });
+    await until(() => s.agent.actions.handlesStuck === 'standStill');
+    await wait(200);   // many mode ticks, all well past the mode's stuck time
+    assert.deepEqual(s.labels, ['action:standStill']);
+    s.agent.actions.handlesStuck = null;
+    assert.equal((await pending).status, 'cancelled');
+    await until(() => s.labels.length > 1);
+    assert.deepEqual(s.labels, ['action:standStill', 'mode:unstuck']);
 });

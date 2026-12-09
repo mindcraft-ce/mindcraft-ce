@@ -1,6 +1,7 @@
-// Stuck recovery inside a routed trip: the trip pauses Mindcraft's `unstuck` mode, watches the same
-// ProgressTracker with the same 20 s threshold, moves away and re-plans (at most twice per trip), and
-// hands stuck handling back to the mode at its caps. Fake bot, fake clock, no action runtime.
+// Stuck recovery inside a routed trip: the trip sets `agent.actions.handlesStuck` so Mindcraft's `unstuck`
+// mode stands aside, watches the same ProgressTracker with the same 20 s threshold, moves away and
+// re-plans (at most twice per trip), and hands stuck handling back to the mode at its caps by clearing the
+// flag. Fake bot, fake clock, no action runtime.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -39,19 +40,21 @@ function setup({ script = [], modeOn = true, moveAway = null, profile = {}, prog
     });
     let stopLeg = null;
     bot.pathfinder = { stop: () => stopLeg?.() };
-    bot.modes = {
-        paused: false,
-        isOn: name => name === 'unstuck' && modeOn,
-        pause(name) { if (name === 'unstuck') { this.paused = true; events.push('pause'); } },
-        unpause(name) { if (name === 'unstuck') { this.paused = false; events.push('unpause'); } },
-    };
+    bot.modes = { isOn: name => name === 'unstuck' && modeOn };
     const tracker = new ProgressTracker(() => clock);
+    // the action manager's stuck flag, recording each set and clear
+    let handlesStuck = null;
+    const actions = {
+        progress: tracker,
+        get handlesStuck() { return handlesStuck; },
+        set handlesStuck(value) { events.push(value ? 'claim' : 'release'); handlesStuck = value; },
+    };
     const agent = { name: 'Bot', bot, prompter: { profile: { cartography_enabled: true, topography_routing: true, ...profile } },
-        actions: progress ? { progress: tracker } : undefined };
+        actions: progress ? actions : undefined };
     const goCalls = [];
     const goTo = async (b, x, y, z) => {
         const kind = script[goCalls.length] ?? 'walk';
-        goCalls.push({ x, z, kind, paused: bot.modes.paused });
+        goCalls.push({ x, z, kind, claimed: Boolean(agent.actions?.handlesStuck) });
         if (kind === 'throw') throw new Error('pathfinder exploded');
         if (kind === 'stuck') {
             return await new Promise(resolve => {
@@ -73,7 +76,7 @@ function setup({ script = [], modeOn = true, moveAway = null, profile = {}, prog
             return true;
         }),
     };
-    return { agent, bot, deps, events, goCalls, moves, tracker };
+    return { agent, bot, deps, events, goCalls, moves, tracker, actions };
 }
 
 const run = (s, target = { x: 200, y: 70, z: 0 }) => routedTravel(s.agent, target, { closeness: 2, deps: s.deps });
@@ -90,11 +93,11 @@ test('stuck mid-leg: moves away, re-plans from the new spot in the same trip, an
     assert.equal(result.status, 'ok');
     assert.match(result.text, /resumed after getting stuck/);
     assert.equal(s.moves.length, 1);
-    assert.deepEqual(s.events, ['pause', 'moveAway', 'unpause']);
-    assert.equal(s.bot.modes.paused, false);
+    assert.deepEqual(s.events, ['claim', 'moveAway', 'release']);
+    assert.equal(s.actions.handlesStuck, null);
     const replan = s.deps.fetchRoute.calls.find(c => c.from.x === 40 + UNSTUCK_MOVE_AWAY);
     assert.ok(replan, 're-planned from where the bot moved to');
-    assert.ok(s.goCalls.every(c => c.paused), 'the mode stays paused while the trip walks');
+    assert.ok(s.goCalls.every(c => c.claimed), 'the flag stays set while the trip walks');
     assert.ok(lines.some(l => l.includes(`[route] unstuck: resume 1/${MAX_UNSTUCK_RESUMES}`)));
     assert.ok(lines.some(l => l.includes('[route] unstuck: resuming the trip to (200,0)')), 'the line the probe counts');
 });
@@ -104,12 +107,12 @@ test(`after ${MAX_UNSTUCK_RESUMES} recoveries the next stuck hands back to the u
     const s = setup({ script: ['stuck', 'walk', 'stuck', 'walk', 'stuck'] });
     const result = await run(s, { x: 400, y: 70, z: 0 });
     assert.equal(s.moves.length, MAX_UNSTUCK_RESUMES);
-    assert.deepEqual(s.events, ['pause', 'moveAway', 'moveAway', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'moveAway', 'moveAway', 'release']);
     assert.ok(lines.some(l => l.includes('[route] unstuck: hand back (resume cap)')));
     // no mode in this fake to take over, so the trip simply carries on unwatched
     assert.equal(result.status, 'ok');
     assert.match(result.text, /resumed after getting stuck \(2 times\)/);
-    assert.ok(s.goCalls.at(-1).paused === false);
+    assert.ok(s.goCalls.at(-1).claimed === false);
 });
 
 test(`stuck again within ${UNSTUCK_REPEAT_RADIUS} blocks of an earlier stuck spot hands back`, async t => {
@@ -117,11 +120,11 @@ test(`stuck again within ${UNSTUCK_REPEAT_RADIUS} blocks of an earlier stuck spo
     const s = setup({ script: ['stuck', 'stuck'] });
     await run(s);
     assert.equal(s.moves.length, 1);
-    assert.deepEqual(s.events, ['pause', 'moveAway', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'moveAway', 'release']);
     assert.ok(lines.some(l => l.includes('[route] unstuck: hand back (stuck again at the same spot)')));
 });
 
-test('with the unstuck mode off nothing is paused and the trip does no recovery (stock)', async () => {
+test('with the unstuck mode off the flag is never set and the trip does no recovery (stock)', async () => {
     const s = setup({ script: ['stuck', 'stuck'], modeOn: false });
     s.deps.legTimeoutMs = 30;
     const result = await run(s);
@@ -130,13 +133,13 @@ test('with the unstuck mode off nothing is paused and the trip does no recovery 
     assert.equal(s.moves.length, 0);
 });
 
-test('without a progress tracker nothing is paused', async () => {
+test('without a progress tracker the flag is never set', async () => {
     const s = setup({ progress: false });
     assert.equal((await run(s)).status, 'ok');
     assert.deepEqual(s.events, []);
 });
 
-test('routing off or a near loaded target: plain pathfinding, the mode is never paused', async () => {
+test('routing off or a near loaded target: plain pathfinding, the flag is never set', async () => {
     const off = setup({ profile: { topography_routing: false } });
     assert.equal(await run(off), null);
     const near = setup();
@@ -150,26 +153,26 @@ test('a move-away that never finishes is bounded and the trip goes on', async t 
     const s = setup({ script: ['stuck'], moveAway: () => new Promise(() => {}) });
     const result = await run(s);
     assert.equal(result.status, 'ok');
-    assert.deepEqual(s.events, ['pause', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'release']);
 });
 
-test('a crash during the trip unpauses the mode (and falls back to plain pathfinding)', async t => {
+test('a crash during the trip clears the flag (and falls back to plain pathfinding)', async t => {
     t.mock.method(console, 'warn', () => {});
     const s = setup({ script: ['walk', 'throw'] });
     const result = await routeOrNull(s.agent, { x: 200, y: 70, z: 0 }, { closeness: 2, deps: s.deps });
     assert.equal(result, null);
-    assert.deepEqual(s.events, ['pause', 'unpause']);
-    assert.equal(s.bot.modes.paused, false);
+    assert.deepEqual(s.events, ['claim', 'release']);
+    assert.equal(s.actions.handlesStuck, null);
 });
 
-test('an interruption during recovery stops the trip: no further requests, mode unpaused', async t => {
+test('an interruption during recovery stops the trip: no further requests, flag cleared', async t => {
     logs(t);
     const s = setup({ script: ['stuck'], moveAway: async b => { b.interrupt_code = true; } });
     const result = await run(s);
     assert.equal(result.status, 'cancelled');
     assert.equal(s.deps.fetchRoute.calls.length, 1);
     assert.equal(s.goCalls.length, 1);
-    assert.deepEqual(s.events, ['pause', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'release']);
 });
 
 test('a failing stuck check hands stuck handling back to the mode at once', async t => {
@@ -183,5 +186,5 @@ test('a failing stuck check hands stuck handling back to the mode at once', asyn
     };
     const result = await run(s);
     assert.equal(result.status, 'ok');
-    assert.deepEqual(s.events, ['pause', 'unpause']);
+    assert.deepEqual(s.events, ['claim', 'release']);
 });

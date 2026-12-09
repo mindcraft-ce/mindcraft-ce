@@ -204,8 +204,8 @@ export function setRouteDeps(overrides = {}) {
 class Trip {
     constructor(agent, target, closeness, label, deps) {
         this.agent = agent;
-        // stuck recovery (see below): recoveries so far, where the bot was stuck, whether this trip paused
-        // the unstuck mode, whether it handed stuck handling back to the mode, and a pending stuck spot
+        // stuck recovery (see below): recoveries so far, where the bot was stuck, whether this trip holds
+        // the stuck flag, whether it handed stuck handling back to the mode, and a pending stuck spot
         this.unstuck = { count: 0, spots: [], owned: false, handedBack: false, stuckAt: null };
         this.bot = agent.bot;
         this.target = target;
@@ -458,23 +458,26 @@ function logTrip(trip, text) {
 /*
  * Mindcraft's `unstuck` mode (modes.js) fires when the action's ProgressTracker has seen no new block
  * cell for 20 s, moves the bot 3 blocks away as a separate action, and so cancels a routed trip. During a
- * routed trip the trip pauses the mode and does the same itself: it watches the same tracker with the
- * same threshold, moves away the same distance, and re-plans from there, in the same action. At most
- * MAX_UNSTUCK_RESUMES recoveries per trip; stuck again within UNSTUCK_REPEAT_RADIUS of an earlier stuck
- * spot, or past the cap, the trip unpauses the mode, which then fires as in stock Mindcraft (cancels the
- * trip and re-prompts the model). Other interruptions (`!stop`, other modes, death) are untouched.
+ * routed trip the trip sets `agent.actions.handlesStuck`, the signal that the running action handles its
+ * own stuck recovery, so the mode stands aside; the trip does the same itself: it watches the same tracker
+ * with the same threshold, moves away the same distance, and re-plans from there, in the same action. At
+ * most MAX_UNSTUCK_RESUMES recoveries per trip; stuck again within UNSTUCK_REPEAT_RADIUS of an earlier
+ * stuck spot, or past the cap, the trip clears the flag, and the mode then fires as in stock Mindcraft
+ * (cancels the trip and re-prompts the model). Other interruptions (`!stop`, other modes, death) are
+ * untouched.
  *
- * Pausing: only when the mode is on, and only by the trip that paused it. The pause is released by an
- * action cleanup (runs when the runtime aborts the action), in the trip's `finally` (end, hand-back,
- * error), and by the mode controller's unPauseAll on idle.
+ * The flag is set only when the mode is on, and holds the trip that set it, so only that trip clears it.
+ * It is cleared by an action cleanup (runs when the runtime aborts the action) and in the trip's
+ * `finally` (end, hand-back, error).
  */
-const unstuckOwners = new WeakMap();   // modes object -> the trip that paused `unstuck`
+function stuckModeOn(bot) {
+    try { return Boolean(bot.modes?.isOn?.(UNSTUCK_MODE)); } catch { return false; }   // no such mode: off
+}
 
-function pauseUnstuck(trip) {
-    const modes = trip.bot.modes;
-    if (!modes?.pause || !modes.isOn?.(UNSTUCK_MODE) || !trip.agent.actions?.progress) return;
-    modes.pause(UNSTUCK_MODE);
-    unstuckOwners.set(modes, trip);
+function claimUnstuck(trip) {
+    const actions = trip.agent.actions;
+    if (!actions?.progress || !stuckModeOn(trip.bot)) return;
+    actions.handlesStuck = trip;
     trip.unstuck.owned = true;
     trip.releaseCleanup = onActionCleanup(trip.bot, () => releaseUnstuck(trip));
 }
@@ -482,13 +485,11 @@ function pauseUnstuck(trip) {
 function releaseUnstuck(trip) {
     if (!trip.unstuck.owned) return;
     trip.unstuck.owned = false;
-    const modes = trip.bot.modes;
-    if (unstuckOwners.get(modes) !== trip) return;   // a newer trip owns the pause now
-    unstuckOwners.delete(modes);
-    try { modes.unpause(UNSTUCK_MODE); } catch (error) { console.warn('[route] unpause unstuck:', error?.message || error); }
+    const actions = trip.agent.actions;
+    if (actions.handlesStuck === trip) actions.handlesStuck = null;   // a newer trip may hold it now
 }
 
-/** Called by the leg watcher: observe like the paused mode would, and flag the trip when stuck. */
+/** Called by the leg watcher: observe like the mode would, and flag the trip when stuck. */
 function checkStuck(trip) {
     const u = trip.unstuck;
     if (!u.owned || u.stuckAt) return false;
@@ -568,7 +569,7 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
     const detachChat = () => { bot.removeListener?.('chat', onChat); bot.removeListener?.('whisper', onChat); };
 
     try {
-        pauseUnstuck(trip);
+        claimUnstuck(trip);
         for (let leg = 0; leg < MAX_LEGS; leg++) {
             if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
             const pos = bot.entity.position;
@@ -817,8 +818,8 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
 }
 
 /**
- * While a leg runs, notice damage/low vitals quickly, and a stuck bot (in place of the paused unstuck
- * mode), and stop the pathfinder so control comes back promptly.
+ * While a leg runs, notice damage/low vitals quickly, and a stuck bot (in place of the unstuck mode,
+ * which stands aside), and stop the pathfinder so control comes back promptly.
  */
 function startWatcher(trip) {
     const bot = trip.bot;
