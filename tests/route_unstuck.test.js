@@ -34,7 +34,7 @@ function setup({ script = [], modeOn = true, moveAway = null, profile = {}, prog
     const events = [];
     const bot = new EventEmitter();
     Object.assign(bot, {
-        username: 'Bot', health: 20, food: 20, time: { timeOfDay: 1000, isDay: true }, players: {}, output: '', interrupt_code: false,
+        username: 'Bot', health: 20, food: 20, time: { timeOfDay: 1000, isDay: true }, players: {}, entities: {}, output: '', interrupt_code: false,
         entity: { position: { x: 0, y: 64, z: 0 } }, game: { dimension: 'minecraft:overworld' },
         world: { getColumn: () => null },
     });
