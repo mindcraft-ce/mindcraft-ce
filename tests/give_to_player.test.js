@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import Vec3 from 'vec3';
 import { giveToPlayer, giveStandingPlan } from '../src/agent/library/skills.js';
 
-function makeBot({ playerPos = new Vec3(2.5, 64, 0), stacks = [{ name: 'dirt', count: 3 }] } = {}) {
+function makeBot({ playerPos = new Vec3(3, 64, 0), stacks = [{ name: 'dirt', count: 3 }] } = {}) {
     const bot = new EventEmitter();
     bot.username = 'andy';
     bot.output = '';
@@ -116,9 +116,9 @@ test('too close in means stepping back to toss range, not backing off to five bl
         assert.equal(plan.action, 'backoff');
         assert.ok(plan.distance >= 2 && plan.distance <= 3.5, `${plan.distance} is within toss range`);
     }
-    assert.deepEqual(giveStandingPlan(1.5), { action: 'toss', distance: 1.5 });
+    assert.deepEqual(giveStandingPlan(2.6), { action: 'toss', distance: 2.6 });
     assert.deepEqual(giveStandingPlan(3.5), { action: 'toss', distance: 3.5 });
-    assert.deepEqual(giveStandingPlan(8), { action: 'approach', distance: 2.5 });
+    assert.deepEqual(giveStandingPlan(8), { action: 'approach', distance: 3.2 });
     // A player two blocks up needs the full 2.5 blocks of horizontal room, otherwise the stack
     // passes over the pillar and lands behind it.
     for (const distance of [1.58, 1.8, 2.1]) {
@@ -127,4 +127,22 @@ test('too close in means stepping back to toss range, not backing off to five bl
         assert.equal(plan.distance, 2.5);
     }
     assert.deepEqual(giveStandingPlan(2.5, { elevated: true }), { action: 'toss', distance: 2.5 });
+});
+
+test('the bot tosses only from where every level toss lands within reach of a player who stays still', () => {
+    // A stack tossed level lands 2.3 to 4 blocks off, and is picked up from about 1.4 blocks.
+    const lands = [2.3, 4];
+    const reach = 1.4;
+    for (let distance = 0; distance <= 8; distance += 0.05) {
+        if (giveStandingPlan(distance).action !== 'toss') continue;
+        for (const landing of lands) {
+            assert.ok(Math.abs(landing - distance) <= reach + 1e-9,
+                `from ${distance.toFixed(2)} blocks, a toss that lands ${landing} blocks off is out of the player's reach`);
+        }
+    }
+    // Nearer than that, a toss with a high lift sails past the player.
+    for (const distance of [1.5, 1.65, 2, 2.5]) {
+        assert.equal(giveStandingPlan(distance).action, 'backoff', `${distance} blocks off`);
+    }
+    assert.deepEqual(giveStandingPlan(1.65), { action: 'backoff', distance: 2.9 });
 });

@@ -1057,24 +1057,24 @@ export async function consume(bot, itemName="") {
 }
 
 
-// A tossed stack carries a couple of blocks before it lands. Standing 2-3.5 blocks from the player
-// drops it at their feet; the old code backed away until the player was 5 blocks off, so the stack
-// landed short of a player who stayed still.
-const GIVE_STAND_MIN = 1.5;
-const GIVE_STAND_TARGET = 2.5;
-const GIVE_STAND_MAX = 3.5;
-const GIVE_BACKOFF_TARGET = 2;
+// A stack tossed level lands 2.3 to 4 blocks off: the game gives each throw a lift of its own. A
+// player who stays still picks it up from about 1.4 blocks, so from 2.6 to 3.6 blocks off every
+// throw lands in their reach, and out of the bot's own.
+//
+// The pathfinder's goals count in whole blocks. An approach stops in the first cell within
+// `approach` of the player, which can be a block nearer; the bot then backs off to the first cell
+// more than `backoff` away, set a little under three so a cell exactly three blocks off counts.
+const GIVE_STAND_LEVEL = { min: 2.6, max: 3.6, approach: 3.2, backoff: 2.9 };
+// A player up on a block or a pillar needs the stack to drop onto what they stand on: from right
+// below them it sails over the top, and from 2.5 blocks off it comes down on it.
+const GIVE_STAND_ELEVATED = { min: 2.2, max: 3.5, approach: 2.5, backoff: 2.5 };
 const GIVE_COLLECT_TIMEOUT_MS = 10000;
 const GIVE_POLL_MS = 100;
 
-// A player on a pillar needs more room: thrown from right below them the stack sails over the top.
-// Backing off to the normal 2.5-block toss distance drops it onto the pillar instead.
-const GIVE_ELEVATED_MIN = 2.2;
-
 export function giveStandingPlan(distance, { elevated = false } = {}) {
-    const min = elevated ? GIVE_ELEVATED_MIN : GIVE_STAND_MIN;
-    if (distance < min) return { action: 'backoff', distance: elevated ? GIVE_STAND_TARGET : GIVE_BACKOFF_TARGET };
-    if (distance > GIVE_STAND_MAX) return { action: 'approach', distance: GIVE_STAND_TARGET };
+    const stand = elevated ? GIVE_STAND_ELEVATED : GIVE_STAND_LEVEL;
+    if (distance < stand.min) return { action: 'backoff', distance: stand.backoff };
+    if (distance > stand.max) return { action: 'approach', distance: stand.approach };
     return { action: 'toss', distance };
 }
 
