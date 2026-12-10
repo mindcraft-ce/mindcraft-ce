@@ -151,6 +151,26 @@ test('block changes are debounced (2 s quiet, 10 s max) and re-forwarded at most
     assert.equal(feed.queue.size, 1);
 });
 
+test('a block change soon after its chunk was sent is held and sent once the 5 s are up', () => {
+    const clock = { now: 0 };
+    const { feed } = makeFeed({ column: makeColumn(), clock });
+    feed._pump = () => {};
+    // The chunk went out at 10 s; a block in it changes at 11 s.
+    feed.lastSent.set('minecraft:overworld|0,0', 10000);
+    clock.now = 11000;
+    feed.bot.emit('blockUpdate', { stateId: 1 }, { stateId: 2, position: { x: 3, y: 65, z: 4 } });
+    // Quiet for 2 s, but still inside the 5 s since the last send: the change waits.
+    clock.now = 13500;
+    feed._tick();
+    assert.equal(feed.queue.size, 0, 'not re-sent within 5 s');
+    assert.equal(feed.dirty.size, 1, 'the change is still pending');
+    // Once 5 s have passed since the send, the change goes out.
+    clock.now = 15000;
+    feed._tick();
+    assert.equal(feed.queue.size, 1, 'sent after the 5 s');
+    assert.equal(feed.dirty.size, 0);
+});
+
 test('queue cap drops the oldest entry and sets resync', () => {
     const { feed } = makeFeed({ column: makeColumn() });
     feed._pump = () => {};

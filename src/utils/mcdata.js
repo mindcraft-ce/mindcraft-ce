@@ -224,9 +224,14 @@ export function isHuntable(mob) {
     return animals.includes(mob.name.toLowerCase()) && !mob.metadata[16]; // metadata 16 is not baby
 }
 
+// Mobs the game data types as "mob" or "hostile" that never attack a player who leaves them alone: the
+// golems, the allay, fish and tadpoles, and the neutral mobs that fight back only when provoked.
+const NOT_HOSTILE = new Set(['iron_golem', 'snow_golem', 'copper_golem', 'allay',
+    'cod', 'salmon', 'pufferfish', 'tropical_fish', 'tadpole', 'enderman', 'zombified_piglin']);
+
 export function isHostile(mob) {
     if (!mob || !mob.name) return false;
-    return  (mob.type === 'mob' || mob.type === 'hostile') && mob.name !== 'iron_golem' && mob.name !== 'snow_golem';
+    return (mob.type === 'mob' || mob.type === 'hostile') && !NOT_HOSTILE.has(mob.name);
 }
 
 // blocks that don't work with collectBlock, need to be manually collected

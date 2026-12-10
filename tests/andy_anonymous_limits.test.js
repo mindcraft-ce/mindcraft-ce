@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import {
     ANDY_KEYS_URL,
@@ -31,6 +35,18 @@ test('andyAPIKey ignores the optional placeholder and honours a real key', t => 
     process.env.ANDY_API_KEY = 'andy_test_key';
     assert.equal(andyAPIKey(), 'andy_test_key');
     assert.equal(hasAndyAPIKey(), true);
+});
+
+test('a key in the environment wins over the placeholder copied from keys.example.json', () => {
+    // keys.json is read once, from the folder the bot runs in, so the check runs in a folder of its own.
+    const dir = mkdtempSync(path.join(tmpdir(), 'andy-keys-'));
+    writeFileSync(path.join(dir, 'keys.json'), JSON.stringify({ ANDY_API_KEY: 'optional' }));
+    const andy = new URL('../src/models/andy.js', import.meta.url).href;
+    const script = `const { andyAPIKey } = await import(${JSON.stringify(andy)}); console.log(JSON.stringify(andyAPIKey()));`;
+    const keyIn = env => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script],
+        { cwd: dir, env: { ...process.env, ...env }, encoding: 'utf8' }).trim().split('\n').at(-1));
+    assert.equal(keyIn({ ANDY_API_KEY: 'andy_test_key' }), 'andy_test_key');
+    assert.equal(keyIn({ ANDY_API_KEY: '' }), null);
 });
 
 test('usesAndyAPI detects the main and role model fields', () => {
