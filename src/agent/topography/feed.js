@@ -1,15 +1,15 @@
 /**
  * Bot-fed chunk forwarding: `POST /chunk_raw` plus the seen ledger in one module.
  *
- * Owns `chunkColumnLoad` / `chunkColumnUnload` / `blockUpdate`. Nothing in an
- * event handler awaits the network: loads are queued, block changes are debounced
- * into the same queue, and a small pump serialises at most 4 chunks per turn
- * from `bot.world.getColumn` (a chunk that is no longer loaded is skipped).
+ * Chunks come from a source (see the `source` option of `Feed`). The default one,
+ * `LoadedColumns`, is the columns the server has sent the bot: it reads
+ * `bot.world.getColumn` and listens to `chunkColumnLoad` / `chunkColumnUnload` /
+ * `blockUpdate`. Nothing in a source's signal awaits the network: added columns are
+ * queued, changes are debounced into the same queue, and a small pump serialises at
+ * most 4 chunks per turn (a chunk the source no longer has is skipped).
  *
- * Contract (cartography-service docs/CONTRACT.md, `POST /chunk_raw`): names, not state ids; single-value
- * sections have no `data`; indirect containers are `packed` with their own bit
- * width; direct containers are converted to a local name palette and sent as
- * `u16`. Sections that are entirely air are omitted. Biomes ride along.
+ * Contract (cartography-service docs/CONTRACT.md, `POST /chunk_raw`): see
+ * loaded_columns.js for how the default source encodes a column.
  *
  * Dimensions: every queued chunk carries the dimension the bot was in when it was
  * queued, and each request carries that dimension (one dimension per request). An
@@ -27,6 +27,7 @@ import { promisify } from 'node:util';
 import settings from '../settings.js';
 import { getServiceUrl, serviceHeaders, getDimension } from './service.js';
 import { SeenReporter } from './seen.js';
+import { LoadedColumns } from './loaded_columns.js';
 
 const gzip = promisify(zlib.gzip);
 
@@ -41,8 +42,6 @@ const TIMEOUT_MS = 5000;
 const GZIP_OVER = 8192;
 const WARN_EVERY_MS = 60000;
 
-const AIR = new Set(['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air']);
-
 function cfg(agent, key, fallback) {
     return agent?.prompter?.profile?.[key] ?? settings[key] ?? fallback;
 }
@@ -53,18 +52,34 @@ function entryKey(dimension, cx, cz) {
 }
 
 export class Feed {
-    constructor(agent, { fetchImpl = null, now = () => Date.now(), seen = null } = {}) {
+    /**
+     * @param {object} agent
+     * @param {object} [options]
+     * @param {object} [options.source] - where the chunks come from; `LoadedColumns` (the columns
+     *   the server has sent the bot) when not given. The seen ledger asks the same source which
+     *   columns there are. A source has three methods, each given the bot it serves:
+     *   - `serialize(bot, cx, cz)`: the column as one entry of `POST /chunk_raw`'s `chunks`
+     *     (`{ cx, cz, min_y, height, sections, biomes? }`), or null to send nothing for it.
+     *   - `columns(bot)`: the columns it holds in the bot's current dimension, as `[cx, cz]`
+     *     pairs, or null when it can't tell.
+     *   - `watch(bot, signal)`: called once per attach; from then on the source calls
+     *     `signal(event, cx, cz)` with `'added'` when it starts holding a column (queued at once),
+     *     `'changed'` when a column it holds changed (queued after a quiet spell) and
+     *     `'dropped'` when it no longer holds one. Signals for a bot the feed has since left
+     *     are ignored. Return a function that unsubscribes from the source.
+     */
+    constructor(agent, { fetchImpl = null, now = () => Date.now(), seen = null, source = null } = {}) {
         this.agent = agent;
         this.fetchImpl = fetchImpl;
         this.now = now;
-        this.seen = seen ?? new SeenReporter(agent);
+        this.source = source ?? new LoadedColumns();
+        this.seen = seen ?? new SeenReporter(agent, { source: this.source });
         this.bot = null;
+        this.detach = null;
         this.queue = new Map();     // "dimension|cx,cz" -> {cx, cz, dimension, attempts}
         this.dirty = new Map();     // "dimension|cx,cz" -> {cx, cz, dimension, first, last}
         this.lastSent = new Map();  // "dimension|cx,cz" -> timestamp
-        this.loadedIn = new Map();  // "cx,cz" -> dimension of the loaded column
-        this.names = new Map();     // state id -> name
-        this.biomeNames = new Map();
+        this.loadedIn = new Map();  // "cx,cz" -> dimension the source's column was added in
         this.inflight = 0;
         this.resync = false;
         this.timer = null;
@@ -95,56 +110,34 @@ export class Feed {
         if (!this.seen)
             throw new Error('Feed needs a SeenReporter');
         const feedOn = this.enabled();
-        // One module owns the chunk events; the reporter still owns the heartbeat,
-        // respawn rescan and the POST /seen batches. With the feed off, the
-        // reporter attaches exactly as it does on its own.
-        this.seen.attach(bot, { chunkEvents: !feedOn });
+        // One module watches the source; the reporter still owns the heartbeat,
+        // respawn rescan and the POST /seen batches, and asks the same source
+        // for its rescans. With the feed off, the reporter watches the source
+        // itself, exactly as it does on its own.
+        this.seen.attach(bot, { chunkEvents: !feedOn, source: this.source });
         if (!feedOn) return;
-        bot.on('chunkColumnLoad', (point) => {
-            if (this.bot !== bot) return;
-            try {
-                const dimension = this.currentDimension();
-                if (!dimension) return; // nothing to label it with; the next resync picks it up
-                const cx = Math.floor(point.x / 16);
-                const cz = Math.floor(point.z / 16);
-                this.loadedIn.set(`${cx},${cz}`, dimension);
-                this.seen.addChunk(cx, cz, dimension);
-                this._enqueue(cx, cz, dimension);
-            } catch { /* never throw from an event */ }
-        });
-        bot.on('chunkColumnUnload', (point) => {
-            if (this.bot !== bot) return;
-            try {
-                const cx = Math.floor(point.x / 16);
-                const cz = Math.floor(point.z / 16);
-                const coord = `${cx},${cz}`;
-                // The column has left the bot's world, whichever dimension it was queued in.
-                this._dropCoord(coord);
-                const dimension = this.loadedIn.get(coord) ?? this.currentDimension();
-                this.loadedIn.delete(coord);
-                if (dimension) this.seen.removeChunk(cx, cz, dimension);
-            } catch { /* never throw from an event */ }
-        });
-        bot.on('blockUpdate', (oldBlock, newBlock) => {
-            if (this.bot !== bot) return;
-            try {
-                if (!newBlock?.position) return;
-                if (oldBlock?.stateId === newBlock.stateId) return; // door toggles / fluid levels
-                const cx = Math.floor(newBlock.position.x / 16);
-                const cz = Math.floor(newBlock.position.z / 16);
-                this._markDirty(cx, cz, this.currentDimension());
-            } catch { /* never throw from an event */ }
-        });
-        bot.on('respawn', () => {
-            if (this.bot !== bot) return;
+        let unwatch;
+        const onRespawn = () => {
+            if (this.detach !== detach) return;
             try { this._dropStale(); } catch { /* never throw from an event */ }
             this.resync = true;
             this._resyncSoon();
+        };
+        const onEnd = () => {
+            if (this.detach === detach) this.stop();
+        };
+        const detach = () => {
+            bot.removeListener('respawn', onRespawn);
+            bot.removeListener('end', onEnd);
+            unwatch?.();
+        };
+        this.detach = detach;
+        unwatch = this.source.watch(bot, (event, cx, cz) => {
+            if (this.detach !== detach) return;
+            try { this._onSignal(event, cx, cz); } catch { /* never throw from an event */ }
         });
-        bot.on('end', () => {
-            if (this.bot !== bot) return;
-            this.stop();
-        });
+        bot.on('respawn', onRespawn);
+        bot.on('end', onEnd);
         this.timer = setInterval(() => {
             try { this._tick(); } catch { /* never throw */ }
         }, TICK_MS);
@@ -154,11 +147,36 @@ export class Feed {
     }
 
     stop() {
+        const detach = this.detach;
+        this.detach = null;
+        this.bot = null;
+        detach?.();
+        this.seen?.stop?.();
         if (this.timer) { clearInterval(this.timer); this.timer = null; }
         if (this.resyncTimer) { clearTimeout(this.resyncTimer); this.resyncTimer = null; }
         this.queue.clear();
         this.dirty.clear();
         this.loadedIn.clear();
+    }
+
+    /** One signal from the source: a column it holds was added, changed or dropped. */
+    _onSignal(event, cx, cz) {
+        if (event === 'added') {
+            const dimension = this.currentDimension();
+            if (!dimension) return; // nothing to label it with; the next resync picks it up
+            this.loadedIn.set(`${cx},${cz}`, dimension);
+            this.seen.addChunk(cx, cz, dimension);
+            this._enqueue(cx, cz, dimension);
+        } else if (event === 'changed') {
+            this._markDirty(cx, cz, this.currentDimension());
+        } else if (event === 'dropped') {
+            const coord = `${cx},${cz}`;
+            // The column has left the source, whichever dimension it was queued in.
+            this._dropCoord(coord);
+            const dimension = this.loadedIn.get(coord) ?? this.currentDimension();
+            this.loadedIn.delete(coord);
+            if (dimension) this.seen.removeChunk(cx, cz, dimension);
+        }
     }
 
     /** Forget queued and debounced work for one chunk position, in every dimension. */
@@ -200,10 +218,8 @@ export class Feed {
         this.resync = true;
         this._dropStale();
         const dimension = this.currentDimension();
-        const columns = dimension ? this.bot?.world?.getColumns?.() ?? [] : [];
-        for (const column of columns) {
-            // mineflayer returns chunk coordinates as strings ("-12"), so coerce before the finite check.
-            const cx = Number(column?.chunkX), cz = Number(column?.chunkZ);
+        const columns = dimension ? this.source.columns(this.bot) ?? [] : [];
+        for (const [cx, cz] of columns) {
             if (Number.isFinite(cx) && Number.isFinite(cz)) {
                 this.loadedIn.set(`${cx},${cz}`, dimension);
                 this.queue.set(entryKey(dimension, cx, cz), { cx, cz, dimension, attempts: 0 });
@@ -263,7 +279,8 @@ export class Feed {
     }
 
     async _sendBatch() {
-        if (this.inflight >= MAX_INFLIGHT || this.queue.size === 0) return;
+        if (!this.bot || this.inflight >= MAX_INFLIGHT || this.queue.size === 0) return;
+        const attachment = this.detach;
         // Count the whole batch, including serialisation and gzip, so a burst of chunk loads cannot
         // start more concurrent batches than MAX_INFLIGHT while earlier ones are still compressing.
         this.inflight++;
@@ -303,6 +320,7 @@ export class Feed {
                 raw = await gzip(raw);
                 headers['Content-Encoding'] = 'gzip';
             }
+            if (this.detach !== attachment) return;
             try {
                 const doFetch = this.fetchImpl ?? globalThis.fetch;
                 const response = await doFetch(`${getServiceUrl(this.agent)}/chunk_raw`, {
@@ -311,6 +329,7 @@ export class Feed {
                     body: raw,
                     signal: AbortSignal.timeout(TIMEOUT_MS),
                 });
+                if (this.detach !== attachment) return;
                 if (!response.ok)
                     throw new Error(`HTTP ${response.status}`);
                 this.sent += batch.length;
@@ -328,7 +347,7 @@ export class Feed {
                     this.seen?._heartbeat?.().catch?.(() => {});
                 }
             } catch (error) {
-                this._onFailure(batch, error);
+                if (this.detach === attachment) this._onFailure(batch, error);
             }
         } finally {
             this.inflight--;
@@ -356,114 +375,8 @@ export class Feed {
         if (retry) this._pump();
     }
 
-    // ---- serialisation (no network, bounded work per chunk) ----
-    _blockName(id) {
-        if (this.names.has(id)) return this.names.get(id);
-        const entry = this.bot?.registry?.blocksByStateId?.[id];
-        const raw = entry?.name;
-        const name = raw ? (String(raw).includes(':') ? String(raw) : `minecraft:${raw}`) : `unknown:${id}`;
-        this.names.set(id, name);
-        if (this.names.size > 50000) this.names.clear();
-        return name;
-    }
-
-    _biomeName(id) {
-        if (this.biomeNames.has(id)) return this.biomeNames.get(id);
-        const entry = this.bot?.registry?.biomes?.[id];
-        const raw = entry?.name;
-        const name = raw ? (String(raw).includes(':') ? String(raw) : `minecraft:${raw}`) : `unknown:${id}`;
-        this.biomeNames.set(id, name);
-        return name;
-    }
-
-    _containerNames(container) {
-        if (container?.value !== undefined)
-            return [this._blockName(container.value)];
-        if (Array.isArray(container?.palette))
-            return container.palette.map(id => this._blockName(id));
-        return null; // direct: unknown until read
-    }
-
-    _encodeContainer(container, entries, namer, what) {
-        if (!container)
-            return null;
-        // Single value
-        if (container.value !== undefined) {
-            const name = namer(container.value);
-            if (what === 'blocks' && AIR.has(name))
-                return null;
-            return { palette: [name] };
-        }
-        // Indirect: its own bit width, palette names + packed data
-        if (Array.isArray(container.palette) && container.data) {
-            const names = container.palette.map(id => namer(id));
-            if (names.every(name => AIR.has(name)) && what === 'blocks')
-                return null;
-            const bits = container.data.bitsPerValue;
-            if (!Number.isFinite(bits) || bits <= 0)
-                return { palette: names };
-            const data = Buffer.from(container.data.data.buffer, container.data.data.byteOffset, container.data.data.byteLength);
-            return {
-                palette: names,
-                enc: 'packed',
-                bits,
-                data: data.toString('base64'),
-            };
-        }
-        // Direct: read entries, build a local name palette, send u16 indices
-        if (container.data && typeof container.get === 'function') {
-            const names = [];
-            const indexByName = new Map();
-            const indices = new Array(entries);
-            let allAir = true;
-            for (let i = 0; i < entries; i++) {
-                const name = namer(container.get(i));
-                let index = indexByName.get(name);
-                if (index === undefined) {
-                    index = names.length;
-                    names.push(name);
-                    indexByName.set(name, index);
-                }
-                indices[i] = index;
-                if (!AIR.has(name)) allAir = false;
-            }
-            if (allAir && what === 'blocks') return null;
-            const raw = Buffer.alloc(entries * 2);
-            for (let i = 0; i < entries; i++) raw.writeUInt16LE(indices[i], i * 2);
-            return { palette: names, enc: 'u16', data: raw.toString('base64') };
-        }
-        return null;
-    }
-
-    /** Serialise one loaded column per the service contract (`POST /chunk_raw`); null when not loaded. */
+    /** One column as `POST /chunk_raw` takes it, from the source; null to skip it. */
     serialize(cx, cz) {
-        const column = this.bot?.world?.getColumn?.(cx, cz);
-        if (!column || !Number.isFinite(column.minY) || !Number.isFinite(column.worldHeight))
-            return null;
-        const firstY = column.minY >> 4;
-        const sections = [];
-        const sectionCount = Math.min(column.sections?.length ?? 0, 64);
-        for (let i = 0; i < sectionCount; i++) {
-            const container = column.sections[i]?.data;
-            const encoded = this._encodeContainer(container, 4096, id => this._blockName(id), 'blocks');
-            if (!encoded) continue;
-            sections.push({ y: firstY + i, ...encoded });
-        }
-        const biomes = [];
-        const biomeCount = Math.min(column.biomes?.length ?? 0, 64);
-        for (let i = 0; i < biomeCount; i++) {
-            const container = column.biomes[i]?.data;
-            const encoded = this._encodeContainer(container, 64, id => this._biomeName(id), 'biomes');
-            if (!encoded) continue;
-            biomes.push({ y: firstY + i, ...encoded });
-        }
-        const chunk = {
-            cx, cz,
-            min_y: column.minY,
-            height: column.worldHeight,
-            sections,
-        };
-        if (biomes.length > 0) chunk.biomes = biomes;
-        return chunk;
+        return this.source.serialize(this.bot, cx, cz);
     }
 }

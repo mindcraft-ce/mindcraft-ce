@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import zlib from 'node:zlib';
 import { Feed } from '../src/agent/topography/feed.js';
 import { SeenReporter } from '../src/agent/topography/seen.js';
+import { LoadedColumns } from '../src/agent/topography/loaded_columns.js';
 import settings from '../src/agent/settings.js';
 
 // Topography is off by default; these tests exercise it switched on.
@@ -55,7 +56,8 @@ function makeFeed({ profile = {}, column = null, fetchImpl = null, clock = { now
     const bot = makeBot({ column });
     agent.bot = bot;
     feed.attach(bot);
-    feed.stop(); // tests drive the queue explicitly
+    clearInterval(feed.timer);
+    clearTimeout(feed.resyncTimer); // tests drive the queue explicitly
     return { feed, bot, agent, calls, clock, doFetch };
 }
 
@@ -420,4 +422,136 @@ test('chunk batches never exceed the inflight limit while compressing', async ()
         await settle(10);
     }
     assert.equal(feed.queue.size, 0);
+});
+
+
+// ---- chunk sources: where the feed's columns come from ----
+
+/** A source that holds the columns it is given and tells the feed when they change. */
+function makeFakeSource() {
+    const held = new Map(); // "cx,cz" -> version
+    const source = {
+        signal: null,
+        serialize: (bot, cx, cz) => held.has(`${cx},${cz}`)
+            ? { cx, cz, min_y: 0, height: 16, sections: [{ y: 0, palette: [`test:v${held.get(`${cx},${cz}`)}`] }] }
+            : null,
+        columns: () => [...held.keys()].map(key => key.split(',').map(Number)),
+        watch: (bot, signal) => { source.signal = signal; },
+        set(cx, cz, version) {
+            const event = held.has(`${cx},${cz}`) ? 'changed' : 'added';
+            held.set(`${cx},${cz}`, version);
+            source.signal?.(event, cx, cz);
+        },
+        drop(cx, cz) {
+            held.delete(`${cx},${cz}`);
+            source.signal?.('dropped', cx, cz);
+        },
+    };
+    return source;
+}
+
+function makeSourcedFeed(source, { clock = { now: 0 } } = {}) {
+    const calls = [];
+    const doFetch = (url, init) => { calls.push({ url, init }); return Promise.resolve({ ok: true }); };
+    const agent = { name: 'Topo', prompter: { profile: {} } };
+    const seen = new SeenReporter(agent, { intervalMs: 600000, resyncMs: 0, fetchImpl: doFetch });
+    const feed = new Feed(agent, { fetchImpl: doFetch, now: () => clock.now, seen, source });
+    // The bot's own world holds a different column, which must never be read.
+    const bot = makeBot({ column: makeColumn() });
+    agent.bot = bot;
+    feed.attach(bot);
+    clearInterval(feed.timer);
+    clearTimeout(feed.resyncTimer); // tests drive the queue explicitly
+    return { feed, bot, calls, clock };
+}
+
+test('without a source the feed and the seen ledger share the default, the loaded columns', () => {
+    const agent = { name: 'Topo', prompter: { profile: {} } };
+    const feed = new Feed(agent);
+    assert.ok(feed.source instanceof LoadedColumns);
+    assert.equal(feed.seen.source, feed.source);
+    const bot = makeBot();
+    bot.world.getColumns = () => [{ chunkX: '2', chunkZ: '-1' }, { chunkX: 'x', chunkZ: 0 }];
+    assert.deepEqual(feed.source.columns(bot), [[2, -1]]);
+    assert.equal(feed.source.columns({ world: {} }), null);
+});
+
+test("a custom source's columns are what get sent, not the bot's loaded chunks", async () => {
+    const source = makeFakeSource();
+    const { feed, bot, calls } = makeSourcedFeed(source);
+    assert.equal(feed.seen.source, source);
+    // The server's chunk events are not the source's, so they queue nothing.
+    bot.emit('chunkColumnLoad', { x: 0, z: 0 });
+    bot.emit('blockUpdate', { stateId: 1 }, { stateId: 2, position: { x: 3, y: 65, z: 4 } });
+    assert.equal(feed.queue.size, 0);
+    assert.equal(feed.dirty.size, 0);
+    source.set(2, 3, 1);
+    assert.equal(feed.seen.pending.get('minecraft:overworld')?.get('2,3')?.op, 'load');
+    await drain(feed);
+    const bodies = rawBodies(calls);
+    assert.equal(bodies.length, 1);
+    assert.deepEqual(bodies[0].chunks, [{ cx: 2, cz: 3, min_y: 0, height: 16, sections: [{ y: 0, palette: ['test:v1'] }] }]);
+    // A resync and the seen ledger's rescan both list the source's columns.
+    feed._pump = () => {};
+    source.set(5, 5, 1);
+    feed.queue.clear();
+    feed.lastSent.clear();
+    feed._resync();
+    assert.deepEqual([...feed.queue.keys()].sort(), ['minecraft:overworld|2,3', 'minecraft:overworld|5,5']);
+    await feed.seen._rescan(bot);
+    assert.deepEqual(feed.seen.loadedKeys().sort(), ['2,3', '5,5']);
+});
+
+test("a custom source's change signals queue a resend; a drop forgets the column", async () => {
+    const clock = { now: 0 };
+    const source = makeFakeSource();
+    const { feed, calls } = makeSourcedFeed(source, { clock });
+    source.set(1, 1, 1);
+    await drain(feed);
+    clock.now = 1000;
+    source.set(1, 1, 2);
+    assert.equal(feed.queue.size, 0, 'a change waits for a quiet spell');
+    assert.equal(feed.dirty.size, 1);
+    clock.now = 6000;
+    feed._tick();
+    await drain(feed);
+    const bodies = rawBodies(calls);
+    assert.equal(bodies.length, 2);
+    assert.deepEqual(bodies[1].chunks[0].sections[0].palette, ['test:v2']);
+    // A dropped column leaves the queue and the seen ledger.
+    feed._pump = () => {};
+    source.set(4, 4, 1);
+    assert.equal(feed.queue.size, 1);
+    source.drop(4, 4);
+    assert.equal(feed.queue.size, 0);
+    assert.equal(feed.seen.pending.get('minecraft:overworld')?.get('4,4')?.op, 'unload');
+});
+
+test('stopping and reattaching a feed unsubscribes its source and ignores stale callbacks', () => {
+    const callbacks = new Set();
+    const source = {
+        columns: () => [],
+        serialize: () => null,
+        watch(_bot, signal) {
+            callbacks.add(signal);
+            return () => callbacks.delete(signal);
+        },
+    };
+    const { feed, bot } = makeSourcedFeed(source);
+    const [stale] = callbacks;
+    assert.equal(callbacks.size, 1);
+    feed.stop();
+    assert.equal(callbacks.size, 0);
+    stale('added', 1, 2);
+    assert.equal(feed.queue.size, 0);
+    feed.attach(bot);
+    assert.equal(callbacks.size, 1);
+    stale('added', 1, 2);
+    assert.equal(feed.queue.size, 0);
+    const [current] = callbacks;
+    current('added', 1, 2);
+    assert.equal(feed.queue.size, 1);
+    feed.stop();
+    assert.equal(bot.listenerCount('respawn'), 0);
+    assert.equal(bot.listenerCount('end'), 0);
 });
