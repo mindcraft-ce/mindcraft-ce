@@ -19,13 +19,21 @@ export function getNearestFreeSpace(bot, size=1, distance=8) {
         maxDistance: distance,
         count: 1000
     });
+    // The air the bot's own body is in isn't free: a block put there would go where the bot stands.
+    const feet = bot.entity.position;
+    const halfWidth = (bot.entity.width ?? 0.6) / 2;
+    const height = bot.entity.height ?? 1.8;
+    const bodyTakes = cell => cell.x + 1 > feet.x - halfWidth && cell.x < feet.x + halfWidth
+        && cell.z + 1 > feet.z - halfWidth && cell.z < feet.z + halfWidth
+        && cell.y + 1 > feet.y && cell.y < feet.y + height;
     for (let i = 0; i < empty_pos.length; i++) {
         let empty = true;
         for (let x = 0; x < size; x++) {
             for (let z = 0; z < size; z++) {
                 let top = bot.blockAt(empty_pos[i].offset(x, 0, z));
                 let bottom = bot.blockAt(empty_pos[i].offset(x, -1, z));
-                if (!top || top.name !== 'air' || !bottom || bottom.drops.length == 0 || !bottom.diggable) {
+                if (!top || top.name !== 'air' || !bottom || bottom.drops.length == 0 || !bottom.diggable
+                    || bodyTakes(empty_pos[i].offset(x, 0, z))) {
                     empty = false;
                     break;
                 }
