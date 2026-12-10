@@ -39,7 +39,7 @@ Optional support for [Cartography for Mindcraft-CE](https://github.com/milkucha/
 local map service (Python, standard library only). The bot forwards the chunks it loads; the service builds a
 terrain map from them. With it, the bot gets a short terrain summary in its prompt (`$TOPOGRAPHY`) and map
 commands (`!topography`, `!overview`, `!flatAreas`, `!shoreline`, `!landforms`, `!area_composition`,
-`!bridgeSpan`, `!recall`), which native tool calling exposes as tools. It needs no server mod or world save,
+`!bridgeSpan`, `!mapRecall`), which native tool calling exposes as tools. It needs no server mod or world save,
 and the bot only knows what it has seen. Only the Overworld is mapped: chunks from other dimensions are sent
 with their own dimension and ignored by the service, and the map commands answer that terrain data is
 Overworld-only.

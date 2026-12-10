@@ -27,7 +27,7 @@ test('a player online but out of view is waited for, then reported as too far aw
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
     const bot = loneBot(['Steve']);
     let result;
-    const following = skills.followPlayer(bot, 'Steve').then(value => { result = value; });
+    const following = skills.followPlayer(bot, 'steve').then(value => { result = value; });
     for (let waited = 0; waited < 14000 && result === undefined; waited += 500) {
         await new Promise(resolve => setImmediate(resolve));
         t.mock.timers.tick(500);
@@ -40,7 +40,7 @@ test('a player online but out of view is waited for, then reported as too far aw
     }
     await following;
     assert.equal(result, false);
-    assert.match(bot.output, /Steve is too far away to see/);
+    assert.match(bot.output, /steve is too far away to see/);
 });
 
 function manager() {

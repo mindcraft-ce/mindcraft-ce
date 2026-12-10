@@ -35,7 +35,12 @@ test('a native agent records its death without starting a new action loop', asyn
     agent.startEvents();
     t.mock.restoreAll();
 
+    agent.bot.lastDamageTime = Date.now();
+    agent.bot.lastDamageTaken = 20;
     agent.bot.emit('death');
+    // The hit that killed the bot is no danger to it once it has respawned.
+    assert.equal(agent.bot.lastDamageTime, 0);
+    assert.equal(agent.bot.lastDamageTaken, 0);
     const [listener] = agent.bot.listeners('messagestr');
     await listener('Andy was killed', 'system', { translate: 'death.attack.generic' });
 

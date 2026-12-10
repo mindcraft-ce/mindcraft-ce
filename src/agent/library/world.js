@@ -19,13 +19,21 @@ export function getNearestFreeSpace(bot, size=1, distance=8) {
         maxDistance: distance,
         count: 1000
     });
+    // The air the bot's own body is in isn't free: a block put there would go where the bot stands.
+    const feet = bot.entity.position;
+    const halfWidth = (bot.entity.width ?? 0.6) / 2;
+    const height = bot.entity.height ?? 1.8;
+    const bodyTakes = cell => cell.x + 1 > feet.x - halfWidth && cell.x < feet.x + halfWidth
+        && cell.z + 1 > feet.z - halfWidth && cell.z < feet.z + halfWidth
+        && cell.y + 1 > feet.y && cell.y < feet.y + height;
     for (let i = 0; i < empty_pos.length; i++) {
         let empty = true;
         for (let x = 0; x < size; x++) {
             for (let z = 0; z < size; z++) {
                 let top = bot.blockAt(empty_pos[i].offset(x, 0, z));
                 let bottom = bot.blockAt(empty_pos[i].offset(x, -1, z));
-                if (!top || top.name !== 'air' || !bottom || bottom.drops.length == 0 || !bottom.diggable) {
+                if (!top || top.name !== 'air' || !bottom || bottom.drops.length == 0 || !bottom.diggable
+                    || bodyTakes(empty_pos[i].offset(x, 0, z))) {
                     empty = false;
                     break;
                 }
@@ -194,6 +202,29 @@ export function getNearbyEntities(bot, maxDistance=16) {
 
 export function getNearestEntityWhere(bot, predicate, maxDistance=16) {
     return bot.nearestEntity(entity => predicate(entity) && bot.entity.position.distanceTo(entity.position) < maxDistance);
+}
+
+
+/** Look up a player's server-list entry, preferring an exact name match. */
+export function getPlayerEntry(bot, username, { visibleOnly = false } = {}) {
+    const players = Object.entries(bot.players ?? {}).filter(([, player]) => !visibleOnly || player.entity);
+    const lower = String(username).toLowerCase();
+    const nameOf = ([key, player]) => player.username ?? key;
+    const match = players.find(entry => nameOf(entry) === username)
+        ?? players.find(entry => nameOf(entry).toLowerCase() === lower);
+    return match?.[1] ?? null;
+}
+
+export function getPlayerEntity(bot, username) {
+    /**
+     * Get a player's entity by name, if that player is near enough for the bot to know where they are.
+     * @param {Bot} bot - The bot to look for the player with.
+     * @param {string} username - The player's name.
+     * @returns {Entity|null} - The player's entity, or null if they are not nearby or not online.
+     * @example
+     * let player = world.getPlayerEntity(bot, 'Steve');
+     **/
+    return getPlayerEntry(bot, username, { visibleOnly: true })?.entity ?? null;
 }
 
 
@@ -404,11 +435,23 @@ export async function isClearPath(bot, target) {
      */
     let movements = new pf.Movements(bot)
     movements.canDig = false;
-    movements.canPlaceOn = false;
+    movements.scafoldingBlocks = [];
+    movements.allow1by1towers = false;
     movements.canOpenDoors = false;
     let goal = new pf.goals.GoalNear(target.position.x, target.position.y, target.position.z, 1);
-    let path = await bot.pathfinder.getPathTo(movements, goal, 100);
-    return path.status === 'success';
+    // getPathTo(movements, goal, timeout) runs only the first slice of the search: the pathfinder stops after
+    // bot.pathfinder.tickTimeout (40 ms) and says "partial", expecting to be called again. A way that took
+    // longer than that to find came back as no clear path, though the search was given 100 ms, and a reflex
+    // that needs one (fleeing a monster) was passed over for the next. So the search goes on slice by slice
+    // until it succeeds, fails or runs out of its time, letting the game run in between.
+    movements.updateLavaAvoidance?.(); // as getPathTo does before it searches
+    let path = null;
+    for (const { result } of bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: 100 })) {
+        path = result;
+        if (result.status !== 'partial') break;
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    return path?.status === 'success';
 }
 
 export function shouldPlaceTorch(bot) {
