@@ -117,15 +117,20 @@ function command(name) {
 }
 
 test('topography commands are registered and documented', () => {
-    for (const name of ['!topography', '!area_composition', '!shoreline', '!recall']) {
+    for (const name of ['!topography', '!area_composition', '!shoreline', '!mapRecall']) {
         assert.equal(commands.commandExists(name), true, `${name} not registered`);
     }
     const docs = commands.getCommandDocs({ blocked_actions: [] });
-    for (const name of ['!topography', '!area_composition', '!shoreline', '!recall']) {
+    for (const name of ['!topography', '!area_composition', '!shoreline', '!mapRecall']) {
         assert.match(docs, new RegExp(name.replace('!', '\\!')));
     }
     const parsed = commands.parseCommandMessage('!shoreline(8, 8, 16)');
     assert.deepEqual(parsed.args, [8, 8, 16]);
+});
+
+test('the map recall command is named for the map and leaves !recall free', () => {
+    assert.equal(commands.commandExists('!mapRecall'), true);
+    assert.equal(commands.commandExists('!recall'), false);
 });
 
 test('!topography formats runs and shoreline crossings', async () => {
@@ -166,8 +171,8 @@ test('!shoreline formats polyline coordinates', async () => {
     assert.match(output, /segment 1: \(16,0\) \(16,8\) \(16,16\)/);
 });
 
-test('!recall formats cold-storage summary', async () => {
-    const output = await command('!recall').perform(null, 10, 8);
+test('!mapRecall formats cold-storage summary', async () => {
+    const output = await command('!mapRecall').perform(null, 10, 8);
     assert.match(output, /RECALL \(10,8\) \[chunk 0,0\]/);
     assert.match(output, /column y=65 grass_block/);
     assert.match(output, /source: cold/);

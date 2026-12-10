@@ -51,8 +51,8 @@ async function everyRequest(agent) {
     resetPushState();
     await fetchPerception(agent, { enabled: true });
     pushPosition(agent, { enabled: true });
-    await executeCommand(agent, '!recall(1, 2)');
-    await executeTool(agent, 'recall', { x: 1, z: 2 });
+    await executeCommand(agent, '!mapRecall(1, 2)');
+    await executeTool(agent, 'mapRecall', { x: 1, z: 2 });
     const seen = new SeenReporter(agent, { intervalMs: 600000, resyncMs: 0 });
     const feed = new Feed(agent, { seen });
     feed.attach(agent.bot);
@@ -100,10 +100,10 @@ test('without a profile URL the agent falls back to the environment variable', a
 test('map tools are hidden from native tool calling when cartography is off for the agent', async () => {
     const off = makeAgent({ cartography_enabled: false });
     const names = getToolDefinitions(off).map(t => t.function.name);
-    assert.ok(!names.includes('recall'));
-    assert.ok(getToolDefinitions(makeAgent({})).some(t => t.function.name === 'recall'));
-    await assert.rejects(executeTool(off, 'recall', { x: 1, z: 2 }), /not found or disabled/);
+    assert.ok(!names.includes('mapRecall'));
+    assert.ok(getToolDefinitions(makeAgent({})).some(t => t.function.name === 'mapRecall'));
+    await assert.rejects(executeTool(off, 'mapRecall', { x: 1, z: 2 }), /not found or disabled/);
     const nether = makeAgent({});
     nether.bot.game.dimension = 'the_nether';
-    assert.match(await executeTool(nether, 'recall', { x: 1, z: 2 }), /only available in the overworld/);
+    assert.match(await executeTool(nether, 'mapRecall', { x: 1, z: 2 }), /only available in the overworld/);
 });
