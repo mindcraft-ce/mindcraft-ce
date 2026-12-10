@@ -1844,20 +1844,27 @@ export async function goToBed(bot) {
      * @example
      * await skills.goToBed(bot);
      **/
-    const beds = bot.findBlocks({
-        matching: (block) => {
-            return block.name.endsWith('_bed'); // not includes('bed'), which also matches bedrock
-        },
-        maxDistance: 32,
-        count: 1
-    });
-    if (beds.length === 0) {
+    // Occupancy is recorded on the head half. Discard foot halves before limiting the search.
+    const freeBed = block => {
+        if (!block?.name.endsWith('_bed')) return false;
+        const { part, occupied } = block.getProperties?.() ?? {};
+        return part !== 'foot' && occupied !== true;
+    };
+    const [loc] = bot.findBlocks({ matching: freeBed, maxDistance: 32, count: 1 });
+    if (!loc) {
         log(bot, `Could not find a bed to sleep in.`);
         return false;
     }
-    let loc = beds[0];
-    await goToPosition(bot, loc.x, loc.y, loc.z);
+    if (!await goToPosition(bot, loc.x, loc.y, loc.z)) {
+        log(bot, `Could not reach the bed.`);
+        return false;
+    }
+    assertActionOwner(bot);
     const bed = bot.blockAt(loc);
+    if (!freeBed(bed)) {
+        log(bot, `The bed is no longer available.`);
+        return false;
+    }
     await bot.sleep(bed);
     log(bot, `You are in bed.`);
     bot.modes.pause('unstuck');
