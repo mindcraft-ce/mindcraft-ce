@@ -275,7 +275,15 @@ const modes_list = [
     }
 ];
 
+// Whether the bot is dead, or respawning with no health yet. A dead bot has nothing for a mode to answer:
+// the danger that killed it is gone, and an action started now would only run once it respawns.
+function isDead(bot) {
+    return bot.isAlive === false || bot.health <= 0;
+}
+
 async function execute(mode, agent, func, timeout=-1) {
+    // A mode's update may have been waiting on something when the bot died.
+    if (isDead(agent.bot)) return;
     if (agent.self_prompter.isActive())
         agent.self_prompter.stopLoop();
     let interrupted_action = agent.actions.currentActionLabel;
@@ -369,6 +377,7 @@ class ModeController {
     }
 
     async update() {
+        if (isDead(_agent.bot)) return;
         if (_agent.isIdle()) {
             this.unPauseAll();
         }
