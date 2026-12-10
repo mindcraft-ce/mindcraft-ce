@@ -4,9 +4,30 @@ import * as mc from '../utils/mcdata.js';
 import settings from './settings.js'
 import convoManager from './conversation.js';
 
+// What modes say goes to game chat at most once every 2 seconds, and the same line at most once every
+// 30 seconds. Modes update every 300 ms and a reflex that keeps failing fires again on each update, while
+// a server kicks a client for spam at about ten messages faster than one a second. The behavior log
+// keeps every line.
+const NARRATION_INTERVAL_MS = 2000;
+const NARRATION_REPEAT_MS = 30000;
+const narrationByAgent = new WeakMap();
+
 async function say(agent, message) {
     agent.bot.modes.behavior_log += message + '\n';
     if (agent.shut_up || !settings.narrate_behavior) return;
+    const now = Date.now();
+    let narration = narrationByAgent.get(agent);
+    if (!narration) {
+        narration = { lastSent: -Infinity, sentAt: new Map() };
+        narrationByAgent.set(agent, narration);
+    }
+    if (now - narration.lastSent < NARRATION_INTERVAL_MS) return;
+    for (const [line, sentAt] of narration.sentAt) {
+        if (now - sentAt >= NARRATION_REPEAT_MS) narration.sentAt.delete(line);
+    }
+    if (narration.sentAt.has(message)) return;
+    narration.lastSent = now;
+    narration.sentAt.set(message, now);
     agent.openChat(message);
 }
 
@@ -276,7 +297,15 @@ const modes_list = [
     }
 ];
 
+// Whether the bot is dead, or respawning with no health yet. A dead bot has nothing for a mode to answer:
+// the danger that killed it is gone, and an action started now would only run once it respawns.
+function isDead(bot) {
+    return bot.isAlive === false || bot.health <= 0;
+}
+
 async function execute(mode, agent, func, timeout=-1) {
+    // A mode's update may have been waiting on something when the bot died.
+    if (isDead(agent.bot)) return;
     if (agent.self_prompter.isActive())
         agent.self_prompter.stopLoop();
     let interrupted_action = agent.actions.currentActionLabel;
@@ -370,6 +399,7 @@ class ModeController {
     }
 
     async update() {
+        if (isDead(_agent.bot)) return;
         if (_agent.isIdle()) {
             this.unPauseAll();
         }
