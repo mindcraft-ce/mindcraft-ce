@@ -404,6 +404,34 @@ export class Prompter {
         }
     }
 
+    async requestVision(messages, systemMessage, imageBuffer, role = 'task') {
+        const epoch = this.cancelEpoch, roleEpoch = this.roleEpochs.get(role) || 0;
+        const controller = new AbortController();
+        controller.role = role;
+        this.pendingControllers.add(controller);
+        const signal = controller.signal;
+        let abort;
+        const request = Promise.resolve().then(() => this.usage.run(role, () => this.vision_model.sendVisionRequest(messages, systemMessage, imageBuffer, signal)));
+        request.catch(() => {});
+        let result;
+        try {
+            result = await Promise.race([
+                request,
+                new Promise((_, reject) => {
+                    abort = () => reject(signal.reason || new Error('Request cancelled'));
+                    signal.addEventListener('abort', abort, {once:true});
+                    if (signal.aborted) abort();
+                }),
+            ]);
+        } finally {
+            signal.removeEventListener('abort', abort);
+            this.pendingControllers.delete(controller);
+        }
+        if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0))
+            throw new Error('Request cancelled');
+        return result;
+    }
+
     // A newer prompt supersedes an older one still being generated, and the older reply is dropped, so
     // that the bot answers bots and itself with what is current. A reply to a player is always kept: the
     // player is waiting for it.

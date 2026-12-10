@@ -10,7 +10,7 @@ export class Ollama {
         this.embedding_endpoint = '/api/embed';
     }
 
-    async sendRequest(turns, systemMessage, imageBuffer = null) {
+    async sendRequest(turns, systemMessage, imageBuffer = null, signal) {
         let model = this.model_name || 'sweaterdog/andy-4:micro-q8_0';
         let messages = strictFormat(turns.map(turn => ({ ...turn })));
         messages.unshift({ role: 'system', content: systemMessage });
@@ -31,7 +31,7 @@ export class Ollama {
                     messages: messages,
                     stream: false,
                     ...(this.params || {})
-                });
+                }, {signal});
                 if (typeof apiResponse?.message?.content !== 'string') {
                     throw new Error('Ollama returned no chat message.');
                 }
@@ -39,7 +39,7 @@ export class Ollama {
             } catch (err) {
                 if (err.message.toLowerCase().includes('context length') && turns.length > 1) {
                     console.log('Context length exceeded, trying again with shorter context.');
-                    return await this.sendRequest(turns.slice(1), systemMessage, imageBuffer);
+                    return await this.sendRequest(turns.slice(1), systemMessage, imageBuffer, signal);
                 }
                 console.log(err);
                 const retryable = err.status === 429 || (err.status >= 500 && err.status < 600) || !err.status;
@@ -101,7 +101,7 @@ export class Ollama {
         return await res.json();
     }
 
-    async sendVisionRequest(messages, systemMessage, imageBuffer) {
-        return await this.sendRequest(messages, systemMessage, imageBuffer);
+    async sendVisionRequest(messages, systemMessage, imageBuffer, signal) {
+        return await this.sendRequest(messages, systemMessage, imageBuffer, signal);
     }
 }

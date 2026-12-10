@@ -20,6 +20,7 @@ export class TaskAgent {
     constructor(agent, messageQueue) {
         this.agent=agent;this.messageQueue=messageQueue;this.is_running=false;this.cancelJob=false;
         this.currentTaskDescription=null;this.currentStep=0;this.allowedTools=null;this.lastResults=[];
+        this.pendingVisionRequest=null;
     }
     async performTask(description, systemPrompt='', directive={}) {
         if(this.is_running) throw new Error('A task is already running');
@@ -115,11 +116,12 @@ export class TaskAgent {
                         if (this.agent.prompter.profile?.vision_model && vision?.sendVisionRequest) {
                             try {
                                 const image = await readFile(result.attachments[0].path);
-                                const description = await vision.sendVisionRequest([], 'Describe this first-person Minecraft screenshot accurately.', image);
+                                const description = await this._requestVision(vision, [], 'Describe this first-person Minecraft screenshot accurately.', image);
                                 result = {...result, text: `${result.text}\n[Separate vision model text fallback]: ${description}`, attachments: []};
                             } catch (error) { result = {...result, text:`${result.text}\n[Vision fallback failed: ${error.message}]`, attachments: []}; }
                         } else result = {...result, text:`${result.text}\n[Image saved; this model has no configured native vision or separate vision model.]`, attachments: []};
                     }
+                    if(this.cancelJob||shouldInterrupt()) break;
                     const content=toolResultText(result);
                     const snapshot=visionSettings(this.agent.prompter.profile, settings).buildingTools && call.name === 'inspectBuilding' && result.status === 'ok' ? parseBuildingSnapshot(content) : null;
                     const recordedContent=snapshot ? buildingSnapshotSummary(snapshot) : content;
@@ -157,7 +159,21 @@ export class TaskAgent {
     }
     cancelTask() {
         this.cancelJob=true;this.narrator?.close();
+        this.pendingVisionRequest?.cancel();
         if(this.requestRole) this.agent.prompter?.cancelPending?.(this.requestRole);
+    }
+    async _requestVision(vision, messages, systemMessage, imageBuffer) {
+        const prompter = this.agent.prompter;
+        if (prompter?.requestVision) return await prompter.requestVision(messages, systemMessage, imageBuffer, this.requestRole || 'task');
+        const controller = new AbortController();
+        let cancel;
+        const cancelled = new Promise((_, reject) => { cancel = () => reject(new Error('Request cancelled')); });
+        const request = Promise.resolve().then(() => vision.sendVisionRequest(messages, systemMessage, imageBuffer, controller.signal));
+        request.catch(() => {});
+        const entry = {cancel: () => { controller.abort(); cancel(); }};
+        this.pendingVisionRequest = entry;
+        try { return await Promise.race([request, cancelled]); }
+        finally { if (this.pendingVisionRequest === entry) this.pendingVisionRequest = null; }
     }
     _parseResponse(text) {return parseObject(text);}
 }

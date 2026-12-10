@@ -13,10 +13,29 @@ import { createModel } from '../src/models/_model_map.js';
 import { supportsToolImages } from '../src/models/_tool_request.js';
 import mcData from 'minecraft-data';
 import { Vec3 } from 'vec3';
+import ChunkColumn from 'prismarine-chunk';
+import { assertSupportedViewerVersion, resolveViewerVersion } from '../src/agent/vision/camera.js';
 
 class QwenMock { static prefix = 'qwen'; }
 const image = (file) => ({type:'image',mimeType:'image/jpeg',path:file});
 const completion = (message) => ({choices:[{finish_reason:'stop',message}]});
+
+test('1.21.11 columns keep block identities and are rejected by the older native viewer registry', () => {
+    const version = '1.21.11';
+    const data = mcData(version);
+    const Column = ChunkColumn(version);
+    const column = new Column();
+    const positions = [{x:1,y:0,z:1},{x:1,y:1,z:1},{x:1,y:2,z:1}];
+    for (const [position, name] of positions.map((position, index) => [position, ['oak_stairs','white_wool','crafting_table'][index]]))
+        column.setBlockStateId(position, data.blocksByName[name].minStateId);
+    for (const [position, name] of positions.map((position, index) => [position, ['oak_stairs','white_wool','crafting_table'][index]]))
+        assert.equal(column.getBlock(position).name, name);
+
+    assert.equal(resolveViewerVersion(version), null);
+    assert.throws(() => assertSupportedViewerVersion(version), error => error.code === 'unsupported_version');
+    const oldColumn = ChunkColumn('1.21.4').fromJson(column.toJson());
+    assert.notDeepEqual(positions.map(position => oldColumn.getBlock(position).name), ['oak_stairs','white_wool','crafting_table']);
+});
 
 test('model capability is explicit and provider-specific', () => {
     process.env.QWEN_API_KEY ??= 'test-key-not-used';
@@ -126,7 +145,10 @@ test('camera failures and stop leave no successful image result', async () => {
     agent.vision_interpreter={fp:'shots',camera:{capture:()=>Promise.reject(new Error('render failed'))}};
     const failed=await executeTool(agent,'observePosition',{});
     assert.equal(failed.status,'failed'); assert.match(failed.text,/render failed/); assert.equal(failed.attachments,undefined);
-    agent.vision_interpreter.camera.capture=()=>new Promise(()=>{});
+    agent.vision_interpreter={fp:'shots',camera:null,cameraError:Object.assign(new Error('Native vision is unsupported for Minecraft 1.21.11.'),{code:'unsupported_version'})};
+    const unsupported=await executeTool(agent,'observePosition',{});
+    assert.equal(unsupported.status,'failed'); assert.equal(unsupported.code,'unsupported_version'); assert.match(unsupported.text,/unsupported for Minecraft 1\.21\.11/);
+    agent.vision_interpreter={fp:'shots',camera:{capture:()=>new Promise(()=>{})}};
     const pending=executeTool(agent,'observePosition',{});
     await new Promise(resolve=>setTimeout(resolve,400));
     await agent.actions.stop();
@@ -226,4 +248,41 @@ test('a text-only model receives a separate vision model description, not an ima
     const result=secondHistory.find(turn=>turn.role==='tool');
     assert.match(result.content,/Separate vision model text fallback.*A tree/);
     assert.equal(result.attachments,undefined);
+});
+
+test('cancelling a pending separate vision fallback exits before the late result can be recorded', async t => {
+    setSettings({building_tools:true,allow_vision:true,agent_max_steps:3});
+    const dir=await mkdtemp(path.join(os.tmpdir(),'vision-cancel-')); t.after(()=>rm(dir,{recursive:true,force:true}));
+    await writeFile(path.join(dir,'test.jpg'),'picture');
+    let releaseVision;
+    const visionPending = new Promise(resolve => { releaseVision = resolve; });
+    let promptCount=0; const saved=[]; const narrated=[];
+    const prompter={profile:{native_vision:true,vision_model:{api:'qwen'}},chat_model:{},
+        promptTools:()=>{promptCount++;return promptCount===1
+            ? Promise.resolve(['', [{id:'v',name:'observePosition',arguments:{}}]])
+            : Promise.reject(new Error('runLoop must exit while vision is pending'));},
+        vision_model:{sendVisionRequest:()=>visionPending}};
+    const agent={name:'bot',bot:{entity:{position:{x:0,y:64,z:0},height:1.6,yaw:0,pitch:0},players:{}},prompter,
+        history:{add:(...args)=>saved.push(args),save:async()=>{}},
+        vision_interpreter:{fp:dir,camera:{width:800,height:512,capture:()=>Promise.resolve('test')}},
+        actions:{runAction:async (_label,fn)=>await fn()},self_prompter:{handleUserPromptedCmd:()=>{}},
+        routeResponse:(...args)=>narrated.push(args)};
+    const task = new TaskAgent(agent);
+    const running = task.runLoop([{role:'user',content:'look'}]);
+    for (let attempt = 0; attempt < 60 && task.pendingVisionRequest === null; attempt++)
+        await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(task.pendingVisionRequest !== null, true);
+    let settled=false; running.finally(()=>{settled=true;});
+    task.cancelTask();
+    await Promise.race([running, new Promise((_,reject)=>setTimeout(()=>reject(new Error('cancelled runLoop did not exit')),1000))]);
+    assert.equal(settled, true);
+    assert.equal(task.lastResults.length, 0);
+    assert.equal(saved.some(args => JSON.stringify(args).includes('late vision')), false);
+    assert.equal(narrated.some(args => JSON.stringify(args).includes('late vision')), false);
+
+    releaseVision('late vision');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(task.lastResults.length, 0);
+    assert.equal(saved.some(args => JSON.stringify(args).includes('late vision')), false);
+    assert.equal(narrated.some(args => JSON.stringify(args).includes('late vision')), false);
 });

@@ -23,7 +23,11 @@ function validateOrientation(targetX, targetY, targetZ, yaw, pitch) {
 
 async function capture(agent, targetX, targetY, targetZ, yaw, pitch, requestedPosition) {
     const bot = agent.bot, interpreter = agent.vision_interpreter, camera = interpreter?.camera;
-    if (!camera) throw new Error(`Camera unavailable${interpreter?.cameraError ? ': ' + interpreter.cameraError.message : ''}.`);
+    if (!camera) {
+        const error = new Error(`Camera unavailable${interpreter?.cameraError ? ': ' + interpreter.cameraError.message : ''}.`);
+        if (interpreter?.cameraError?.code) error.code = interpreter.cameraError.code;
+        throw error;
+    }
     validateOrientation(targetX, targetY, targetZ, yaw, pitch);
     if (targetX !== undefined) await cancellable(bot, () => bot.lookAt(new Vec3(targetX, targetY, targetZ), true), 5000);
     else if (yaw !== undefined) await cancellable(bot, () => bot.look(yaw, pitch, true), 5000);

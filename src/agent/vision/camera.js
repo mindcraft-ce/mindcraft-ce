@@ -7,6 +7,7 @@ import { createCanvas } from 'node-canvas-webgl/lib/index.js';
 import fs from 'fs/promises';
 import { Vec3 } from 'vec3';
 import { EventEmitter } from 'events';
+import { getVersion } from 'prismarine-viewer/viewer/lib/version.js';
 
 import worker_threads from 'worker_threads';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +17,23 @@ global.Worker = worker_threads.Worker;
 global.THREE = THREE;
 
 const screenshotName = /^screenshot_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:_[0-9a-f-]{36})?\.jpg$/i;
+
+export function resolveViewerVersion(serverVersion) {
+    const viewerVersion = getVersion(serverVersion);
+    return viewerVersion === serverVersion ? viewerVersion : null;
+}
+
+export function assertSupportedViewerVersion(serverVersion) {
+    const viewerVersion = getVersion(serverVersion);
+    if (viewerVersion !== serverVersion) {
+        const error = new Error(`Native vision is unsupported for Minecraft ${serverVersion}; Prismarine Viewer has no matching block-state registry${viewerVersion ? ` (would fall back to ${viewerVersion})` : ''}.`);
+        error.code = 'unsupported_version';
+        error.serverVersion = serverVersion;
+        error.viewerVersion = viewerVersion;
+        throw error;
+    }
+    return viewerVersion;
+}
 
 export async function pruneScreenshots(directory, maxContextImages, currentFilename) {
     // A legacy vision request still needs to read its just-captured image when
@@ -50,6 +68,7 @@ export class Camera extends EventEmitter {
         this.height = Math.max(128, Math.min(1024, this.nativeVision ? (options.height ?? 512) : 512));
         this.quality = Math.max(1, Math.min(100, this.nativeVision ? (options.quality ?? 85) : 100));
         this.maxContextImages = options.maxContextImages;
+        this.viewerVersion = this.nativeVision ? assertSupportedViewerVersion(this.bot.version) : null;
         this.canvas = createCanvas(this.width, this.height);
         this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas });
         this.viewer = new Viewer(this.renderer);
@@ -67,7 +86,7 @@ export class Camera extends EventEmitter {
     async _init () {
         const botPos = this.bot.entity.position;
         const center = new Vec3(botPos.x, botPos.y+this.bot.entity.height, botPos.z);
-        this.viewer.setVersion(this.bot.version);
+        this.viewer.setVersion(this.nativeVision ? this.viewerVersion : this.bot.version);
         const worldView = new WorldView(this.bot.world, this.viewDistance, center);
         this.viewer.listen(worldView);
         worldView.listenToBot(this.bot);
