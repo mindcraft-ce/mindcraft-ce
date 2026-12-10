@@ -116,6 +116,7 @@ export class TaskAgent {
                         if (this.agent.prompter.profile?.vision_model && vision?.sendVisionRequest) {
                             try {
                                 const image = await readFile(result.attachments[0].path);
+                                if(this.cancelJob||shouldInterrupt()) break;
                                 const description = await this._requestVision(vision, [], 'Describe this first-person Minecraft screenshot accurately.', image);
                                 result = {...result, text: `${result.text}\n[Separate vision model text fallback]: ${description}`, attachments: []};
                             } catch (error) { result = {...result, text:`${result.text}\n[Vision fallback failed: ${error.message}]`, attachments: []}; }
@@ -128,6 +129,7 @@ export class TaskAgent {
                     history.push({role:'tool',name:call.name,tool_call_id:call.id,content,
                         ...(visionSettings(this.agent.prompter.profile, settings).nativeVision && result.attachments?.length ? {attachments:result.attachments} : {})});
                     await this.agent.history?.add('system',`${call.name}: ${recordedContent}`);
+                    if(this.cancelJob||shouldInterrupt()) break;
                     this.lastResults.push({name:call.name,...result,...(snapshot ? {text:recordedContent} : {})});this.lastResults=this.lastResults.slice(-8);
                     if(!control) await narrator.afterTool(result,call);
                     if(handoff) break;

@@ -15,6 +15,7 @@ import mcData from 'minecraft-data';
 import { Vec3 } from 'vec3';
 import ChunkColumn from 'prismarine-chunk';
 import { assertSupportedViewerVersion, resolveViewerVersion } from '../src/agent/vision/camera.js';
+import { Prompter } from '../src/models/prompter.js';
 
 class QwenMock { static prefix = 'qwen'; }
 const image = (file) => ({type:'image',mimeType:'image/jpeg',path:file});
@@ -285,4 +286,74 @@ test('cancelling a pending separate vision fallback exits before the late result
     assert.equal(task.lastResults.length, 0);
     assert.equal(saved.some(args => JSON.stringify(args).includes('late vision')), false);
     assert.equal(narrated.some(args => JSON.stringify(args).includes('late vision')), false);
+});
+
+test('real Prompter cancellation aborts pending vision, isolates a new task, and drops a late result', async t => {
+    setSettings({base_profile:'assistant',num_examples:0,building_tools:true,allow_vision:true,agent_max_steps:3});
+    const dir=await mkdtemp(path.join(os.tmpdir(),'real-vision-cancel-')); t.after(()=>rm(dir,{recursive:true,force:true}));
+    await writeFile(path.join(dir,'test.jpg'),'picture');
+    let releaseOld, firstSignal, calls=0;
+    const oldVision = new Promise(resolve => { releaseOld = resolve; });
+    const provider={sendVisionRequest:(_messages,_system,_image,signal)=>{
+        calls++;
+        if(calls===1) { firstSignal=signal; return oldVision; }
+        return Promise.resolve('new vision');
+    }};
+    const saved=[], narrated=[];
+    const agent={name:'real-vision-test',bot:{entity:{position:{x:0,y:64,z:0},height:1.6,yaw:0,pitch:0},players:{}},
+        history:{add:(...args)=>saved.push(args),save:async()=>{}},
+        vision_interpreter:{fp:dir,camera:{width:800,height:512,capture:()=>Promise.resolve('test')}},
+        actions:{runAction:async (_label,fn)=>await fn()},self_prompter:{handleUserPromptedCmd:()=>{}},
+        routeResponse:(...args)=>narrated.push(args)};
+    const prompter=new Prompter(agent,{name:agent.name,model:'ollama/test',vision_model:'ollama/test',native_vision:true,tool_narration:'none'});
+    prompter.usage.file=null; prompter.vision_model=provider; agent.prompter=prompter;
+    const call={id:'v',name:'observePosition',arguments:{}};
+    prompter.promptTools=()=>Promise.resolve(['',[call]]);
+    const task=new TaskAgent(agent);
+    const oldTask=task.runLoop([{role:'user',content:'old'}]);
+    for(let attempt=0;attempt<100&&calls===0;attempt++) await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(calls,1);
+    task.cancelTask();
+    await Promise.race([oldTask,new Promise((_,reject)=>setTimeout(()=>reject(new Error('real Prompter cancellation did not end runLoop')),1000))]);
+    assert.equal(firstSignal.aborted,true);
+
+    let taskPrompts=0;
+    prompter.requestTools=()=>Promise.resolve(taskPrompts++===0?['',[call]]:['{"work_done":true}',[]]);
+    await task.performTask('new', '', {});
+    assert.equal(calls,2);
+    assert.equal(saved.some(args=>JSON.stringify(args).includes('new vision')),true);
+
+    releaseOld('old late vision');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(task.lastResults.some(result=>JSON.stringify(result).includes('old late vision')),false);
+    assert.equal(saved.some(args=>JSON.stringify(args).includes('old late vision')),false);
+    assert.equal(narrated.some(args=>JSON.stringify(args).includes('old late vision')),false);
+});
+
+test('real Prompter cancellation consumes a late vision rejection', async t => {
+    setSettings({base_profile:'assistant',num_examples:0,building_tools:true,allow_vision:true,agent_max_steps:3});
+    const dir=await mkdtemp(path.join(os.tmpdir(),'real-vision-reject-')); t.after(()=>rm(dir,{recursive:true,force:true}));
+    await writeFile(path.join(dir,'test.jpg'),'picture');
+    let rejectOld, calls=0;
+    const oldVision = new Promise((_,reject) => { rejectOld = reject; });
+    const provider={sendVisionRequest:()=>{calls++;return oldVision;}};
+    const saved=[];
+    const agent={name:'real-vision-reject-test',bot:{entity:{position:{x:0,y:64,z:0},height:1.6,yaw:0,pitch:0},players:{}},
+        history:{add:(...args)=>saved.push(args),save:async()=>{}},
+        vision_interpreter:{fp:dir,camera:{width:800,height:512,capture:()=>Promise.resolve('test')}},
+        actions:{runAction:async (_label,fn)=>await fn()},self_prompter:{handleUserPromptedCmd:()=>{}},routeResponse:async()=>{}};
+    const prompter=new Prompter(agent,{name:agent.name,model:'ollama/test',vision_model:'ollama/test',native_vision:true,tool_narration:'none'});
+    prompter.usage.file=null; prompter.vision_model=provider; agent.prompter=prompter;
+    prompter.promptTools=()=>Promise.resolve(['',[{id:'v',name:'observePosition',arguments:{}}]]);
+    const task=new TaskAgent(agent);
+    const unhandled=[]; const onUnhandled=error=>unhandled.push(error);
+    process.on('unhandledRejection',onUnhandled); t.after(()=>process.off('unhandledRejection',onUnhandled));
+    const running=task.runLoop([{role:'user',content:'reject'}]);
+    for(let attempt=0;attempt<100&&calls===0;attempt++) await new Promise(resolve=>setTimeout(resolve,10));
+    task.cancelTask();
+    await Promise.race([running,new Promise((_,reject)=>setTimeout(()=>reject(new Error('real Prompter rejection cancellation did not end runLoop')),1000))]);
+    rejectOld(new Error('late provider failure'));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(unhandled,[]);
+    assert.equal(saved.some(args=>JSON.stringify(args).includes('late provider failure')),false);
 });
