@@ -20,9 +20,14 @@ export class LoadedColumns {
 
     /** Signals a column the server loaded ('added'), unloaded ('dropped') or changed a block in ('changed'). */
     watch(bot, signal) {
-        const on = (event, handler) => bot.on(event, (...args) => {
-            try { handler(...args); } catch { /* never throw from an event */ }
-        });
+        const listeners = new Map();
+        const on = (event, handler) => {
+            const listener = (...args) => {
+                try { handler(...args); } catch { /* never throw from an event */ }
+            };
+            listeners.set(event, listener);
+            bot.on(event, listener);
+        };
         on('chunkColumnLoad', (point) => {
             signal('added', Math.floor(point.x / 16), Math.floor(point.z / 16));
         });
@@ -34,6 +39,9 @@ export class LoadedColumns {
             if (oldBlock?.stateId === newBlock.stateId) return; // door toggles / fluid levels
             signal('changed', Math.floor(newBlock.position.x / 16), Math.floor(newBlock.position.z / 16));
         });
+        return () => {
+            for (const [event, listener] of listeners) bot.removeListener(event, listener);
+        };
     }
 
     /** The columns the bot has loaded, as [cx, cz] pairs; null when its world can't list them. */

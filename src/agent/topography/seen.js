@@ -45,6 +45,8 @@ export class SeenReporter {
         this.resyncTimer = null;
         this.initTimer = null;
         this.bot = null;
+        this.detach = null;
+        this.respawnTimer = null;
         this.inflight = null;
         this.blockedUntil = 0;
         this.posts = 0;
@@ -52,6 +54,11 @@ export class SeenReporter {
 
     /** Stop heartbeat / delayed-rescan timers (disconnect, reconnect, tests). */
     stop() {
+        const detach = this.detach;
+        this.detach = null;
+        this.bot = null;
+        detach?.();
+        if (this.respawnTimer) { clearTimeout(this.respawnTimer); this.respawnTimer = null; }
         if (this.timer) { clearTimeout(this.timer); this.timer = null; }
         if (this.resyncTimer) { clearInterval(this.resyncTimer); this.resyncTimer = null; }
         if (this.initTimer) { clearTimeout(this.initTimer); this.initTimer = null; }
@@ -103,8 +110,9 @@ export class SeenReporter {
 
     /** Replace what we think is loaded with the source's columns (after respawn / dimension change). */
     async _rescan(bot) {
+        const attachment = this.detach;
         const columns = await Promise.resolve(this.source.columns(bot));
-        if (!Array.isArray(columns)) return;
+        if (this.detach !== attachment || !Array.isArray(columns)) return;
         const dimension = this.dimension();
         if (!dimension) return;
         for (const dim of this.loaded.keys()) this.loaded.set(dim, new Set());
@@ -123,35 +131,41 @@ export class SeenReporter {
         for (const dim of this.loaded.keys()) this.loaded.set(dim, new Set());
         this.pending.clear();
         this.resyncAll = true;
+        let unwatch;
+        const onRespawn = () => {
+            if (this.detach !== detach) return;
+            clearTimeout(this.respawnTimer);
+            this.respawnTimer = setTimeout(() => {
+                this.respawnTimer = null;
+                this._heartbeat();
+            }, RESPAWN_RESCAN_MS);
+            this.respawnTimer.unref?.();
+        };
+        const onEnd = () => {
+            if (this.detach !== detach) return;
+            this.stop();
+            for (const dim of this.loaded.keys()) this.loaded.set(dim, new Set());
+            this.resyncAll = true;
+            this.blockedUntil = 0;
+            this.flush().catch(() => {});
+        };
+        const detach = () => {
+            bot.removeListener('respawn', onRespawn);
+            bot.removeListener('end', onEnd);
+            unwatch?.();
+        };
+        this.detach = detach;
         if (chunkEvents) {
-            source.watch(bot, (event, cx, cz) => {
-                if (this.bot !== bot) return; // stale bot after a reconnect
+            unwatch = source.watch(bot, (event, cx, cz) => {
+                if (this.detach !== detach) return;
                 try {
                     if (event === 'added') this.addChunk(cx, cz);
                     else if (event === 'dropped') this.removeChunk(cx, cz);
-                } catch { /* never throw */ }
+                } catch { /* never throw from an event */ }
             });
         }
-        // death / respawn / dimension change: the loaded set may have been rebuilt without unload events
-        bot.on('respawn', () => {
-            if (this.bot !== bot) return;
-            try {
-                const t = setTimeout(() => this._heartbeat(), RESPAWN_RESCAN_MS);
-                t.unref?.();
-            } catch { /* never throw */ }
-        });
-        // disconnect: nothing stays loaded (best effort; the service also times out a silent agent)
-        bot.on('end', () => {
-            if (this.bot !== bot) return;
-            try {
-                this.stop();
-                this.bot = null;
-                for (const dim of this.loaded.keys()) this.loaded.set(dim, new Set());
-                this.resyncAll = true;
-                this.blockedUntil = 0;
-                this.flush().catch(() => {});
-            } catch { /* never throw */ }
-        });
+        bot.on('respawn', onRespawn);
+        bot.on('end', onEnd);
         if (this.resyncMs > 0) {
             // Heartbeats are also a full column rescan: chunks that were already loaded when
             // attach() ran (or that never fired chunkColumnLoad) must not stay frozen forever.
@@ -164,15 +178,17 @@ export class SeenReporter {
         // chunks already loaded before we attached
         Promise.resolve().then(async () => {
             const columns = await Promise.resolve(source.columns(bot));
+            if (this.detach !== detach) return;
             for (const [cx, cz] of columns ?? []) this.addChunk(cx, cz);
         }).catch(() => {});
     }
 
     /** Re-read the source's columns, then resync. Fixes chunks missed by attach-time events. */
     async _heartbeat() {
-        const bot = this.bot;
+        const bot = this.bot, attachment = this.detach;
         if (!bot) return;
         try { await this._rescan(bot); } catch { /* keep the previous set */ }
+        if (this.detach !== attachment) return;
         this.resyncAll = true;
         this._schedule();
     }

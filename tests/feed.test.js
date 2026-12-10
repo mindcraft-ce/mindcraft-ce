@@ -56,7 +56,8 @@ function makeFeed({ profile = {}, column = null, fetchImpl = null, clock = { now
     const bot = makeBot({ column });
     agent.bot = bot;
     feed.attach(bot);
-    feed.stop(); // tests drive the queue explicitly
+    clearInterval(feed.timer);
+    clearTimeout(feed.resyncTimer); // tests drive the queue explicitly
     return { feed, bot, agent, calls, clock, doFetch };
 }
 
@@ -150,6 +151,26 @@ test('block changes are debounced (2 s quiet, 10 s max) and re-forwarded at most
     feed._markDirty(1, 1, 'minecraft:overworld');
     for (let t = 21000; t <= 30000; t += 1000) { clock.now = t; feed._markDirty(1, 1, 'minecraft:overworld'); feed._tick(); }
     assert.equal(feed.queue.size, 1);
+});
+
+test('a block change soon after its chunk was sent is held and sent once the 5 s are up', () => {
+    const clock = { now: 0 };
+    const { feed } = makeFeed({ column: makeColumn(), clock });
+    feed._pump = () => {};
+    // The chunk went out at 10 s; a block in it changes at 11 s.
+    feed.lastSent.set('minecraft:overworld|0,0', 10000);
+    clock.now = 11000;
+    feed.bot.emit('blockUpdate', { stateId: 1 }, { stateId: 2, position: { x: 3, y: 65, z: 4 } });
+    // Quiet for 2 s, but still inside the 5 s since the last send: the change waits.
+    clock.now = 13500;
+    feed._tick();
+    assert.equal(feed.queue.size, 0, 'not re-sent within 5 s');
+    assert.equal(feed.dirty.size, 1, 'the change is still pending');
+    // Once 5 s have passed since the send, the change goes out.
+    clock.now = 15000;
+    feed._tick();
+    assert.equal(feed.queue.size, 1, 'sent after the 5 s');
+    assert.equal(feed.dirty.size, 0);
 });
 
 test('queue cap drops the oldest entry and sets resync', () => {
@@ -439,7 +460,8 @@ function makeSourcedFeed(source, { clock = { now: 0 } } = {}) {
     const bot = makeBot({ column: makeColumn() });
     agent.bot = bot;
     feed.attach(bot);
-    feed.stop(); // tests drive the queue explicitly
+    clearInterval(feed.timer);
+    clearTimeout(feed.resyncTimer); // tests drive the queue explicitly
     return { feed, bot, calls, clock };
 }
 
@@ -503,4 +525,33 @@ test("a custom source's change signals queue a resend; a drop forgets the column
     source.drop(4, 4);
     assert.equal(feed.queue.size, 0);
     assert.equal(feed.seen.pending.get('minecraft:overworld')?.get('4,4')?.op, 'unload');
+});
+
+test('stopping and reattaching a feed unsubscribes its source and ignores stale callbacks', () => {
+    const callbacks = new Set();
+    const source = {
+        columns: () => [],
+        serialize: () => null,
+        watch(_bot, signal) {
+            callbacks.add(signal);
+            return () => callbacks.delete(signal);
+        },
+    };
+    const { feed, bot } = makeSourcedFeed(source);
+    const [stale] = callbacks;
+    assert.equal(callbacks.size, 1);
+    feed.stop();
+    assert.equal(callbacks.size, 0);
+    stale('added', 1, 2);
+    assert.equal(feed.queue.size, 0);
+    feed.attach(bot);
+    assert.equal(callbacks.size, 1);
+    stale('added', 1, 2);
+    assert.equal(feed.queue.size, 0);
+    const [current] = callbacks;
+    current('added', 1, 2);
+    assert.equal(feed.queue.size, 1);
+    feed.stop();
+    assert.equal(bot.listenerCount('respawn'), 0);
+    assert.equal(bot.listenerCount('end'), 0);
 });

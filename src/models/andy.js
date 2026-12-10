@@ -9,10 +9,13 @@ export const ANDY_ANONYMOUS_NOTICE = `Andy is on the free anonymous limit. Get a
 // reducing the request burst during examples/skill initialization.
 const MAX_EMBEDDING_BATCH_SIZE = 64;
 
-/** The configured Andy key, treating the keys.example.json placeholder as absent. */
+/**
+ * The configured Andy key, treating the keys.example.json placeholder as absent. A placeholder left in
+ * keys.json does not hide a key set in the environment.
+ */
 export function andyAPIKey() {
-    const key = hasKey('ANDY_API_KEY') ? getKey('ANDY_API_KEY') : null;
-    return key && key !== 'optional' ? key : null;
+    const real = key => key && key !== 'optional' ? key : null;
+    return real(hasKey('ANDY_API_KEY') ? getKey('ANDY_API_KEY') : null) ?? real(process.env.ANDY_API_KEY);
 }
 
 /** Whether this environment has a real Andy key. */

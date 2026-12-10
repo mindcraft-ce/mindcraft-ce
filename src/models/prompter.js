@@ -397,13 +397,17 @@ export class Prompter {
         }
     }
 
-    async promptConvo(messages) {
+    // A newer prompt supersedes an older one still being generated, and the older reply is dropped, so
+    // that the bot answers bots and itself with what is current. A reply to a player is always kept: the
+    // player is waiting for it.
+    async promptConvo(messages, from_player = false) {
         this.most_recent_msg_time = Date.now();
         let current_msg_time = this.most_recent_msg_time;
+        const superseded = () => !from_player && current_msg_time !== this.most_recent_msg_time;
 
         for (let i = 0; i < 3; i++) { // try 3 times to avoid hallucinations
             await this.checkCooldown();
-            if (current_msg_time !== this.most_recent_msg_time) {
+            if (superseded()) {
                 return '';
             }
 
@@ -431,7 +435,7 @@ export class Prompter {
                 continue;
             }
 
-            if (current_msg_time !== this.most_recent_msg_time) {
+            if (superseded()) {
                 console.warn(`${this.agent.name} received new message while generating, discarding old response.`);
                 return '';
             }

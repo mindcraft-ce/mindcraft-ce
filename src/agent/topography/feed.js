@@ -66,7 +66,7 @@ export class Feed {
      *     `signal(event, cx, cz)` with `'added'` when it starts holding a column (queued at once),
      *     `'changed'` when a column it holds changed (queued after a quiet spell) and
      *     `'dropped'` when it no longer holds one. Signals for a bot the feed has since left
-     *     are ignored.
+     *     are ignored. Return a function that unsubscribes from the source.
      */
     constructor(agent, { fetchImpl = null, now = () => Date.now(), seen = null, source = null } = {}) {
         this.agent = agent;
@@ -75,6 +75,7 @@ export class Feed {
         this.source = source ?? new LoadedColumns();
         this.seen = seen ?? new SeenReporter(agent, { source: this.source });
         this.bot = null;
+        this.detach = null;
         this.queue = new Map();     // "dimension|cx,cz" -> {cx, cz, dimension, attempts}
         this.dirty = new Map();     // "dimension|cx,cz" -> {cx, cz, dimension, first, last}
         this.lastSent = new Map();  // "dimension|cx,cz" -> timestamp
@@ -115,20 +116,28 @@ export class Feed {
         // itself, exactly as it does on its own.
         this.seen.attach(bot, { chunkEvents: !feedOn, source: this.source });
         if (!feedOn) return;
-        this.source.watch(bot, (event, cx, cz) => {
-            if (this.bot !== bot) return;
-            try { this._onSignal(event, cx, cz); } catch { /* never throw from an event */ }
-        });
-        bot.on('respawn', () => {
-            if (this.bot !== bot) return;
+        let unwatch;
+        const onRespawn = () => {
+            if (this.detach !== detach) return;
             try { this._dropStale(); } catch { /* never throw from an event */ }
             this.resync = true;
             this._resyncSoon();
+        };
+        const onEnd = () => {
+            if (this.detach === detach) this.stop();
+        };
+        const detach = () => {
+            bot.removeListener('respawn', onRespawn);
+            bot.removeListener('end', onEnd);
+            unwatch?.();
+        };
+        this.detach = detach;
+        unwatch = this.source.watch(bot, (event, cx, cz) => {
+            if (this.detach !== detach) return;
+            try { this._onSignal(event, cx, cz); } catch { /* never throw from an event */ }
         });
-        bot.on('end', () => {
-            if (this.bot !== bot) return;
-            this.stop();
-        });
+        bot.on('respawn', onRespawn);
+        bot.on('end', onEnd);
         this.timer = setInterval(() => {
             try { this._tick(); } catch { /* never throw */ }
         }, TICK_MS);
@@ -138,6 +147,11 @@ export class Feed {
     }
 
     stop() {
+        const detach = this.detach;
+        this.detach = null;
+        this.bot = null;
+        detach?.();
+        this.seen?.stop?.();
         if (this.timer) { clearInterval(this.timer); this.timer = null; }
         if (this.resyncTimer) { clearTimeout(this.resyncTimer); this.resyncTimer = null; }
         this.queue.clear();
@@ -244,6 +258,9 @@ export class Feed {
         const now = this.now();
         for (const [key, entry] of [...this.dirty]) {
             if (now - entry.last >= DEBOUNCE_MS || now - entry.first >= MAX_DELAY_MS) {
+                // A chunk sent less than REFORWARD_MS ago keeps its change pending here, and is sent
+                // on the first tick after that, so the map still gets the change.
+                if (now - (this.lastSent.get(key) ?? -Infinity) < REFORWARD_MS) continue;
                 this.dirty.delete(key);
                 this._enqueue(entry.cx, entry.cz, entry.dimension);
             }
@@ -262,7 +279,8 @@ export class Feed {
     }
 
     async _sendBatch() {
-        if (this.inflight >= MAX_INFLIGHT || this.queue.size === 0) return;
+        if (!this.bot || this.inflight >= MAX_INFLIGHT || this.queue.size === 0) return;
+        const attachment = this.detach;
         // Count the whole batch, including serialisation and gzip, so a burst of chunk loads cannot
         // start more concurrent batches than MAX_INFLIGHT while earlier ones are still compressing.
         this.inflight++;
@@ -302,6 +320,7 @@ export class Feed {
                 raw = await gzip(raw);
                 headers['Content-Encoding'] = 'gzip';
             }
+            if (this.detach !== attachment) return;
             try {
                 const doFetch = this.fetchImpl ?? globalThis.fetch;
                 const response = await doFetch(`${getServiceUrl(this.agent)}/chunk_raw`, {
@@ -310,6 +329,7 @@ export class Feed {
                     body: raw,
                     signal: AbortSignal.timeout(TIMEOUT_MS),
                 });
+                if (this.detach !== attachment) return;
                 if (!response.ok)
                     throw new Error(`HTTP ${response.status}`);
                 this.sent += batch.length;
@@ -327,7 +347,7 @@ export class Feed {
                     this.seen?._heartbeat?.().catch?.(() => {});
                 }
             } catch (error) {
-                this._onFailure(batch, error);
+                if (this.detach === attachment) this._onFailure(batch, error);
             }
         } finally {
             this.inflight--;
