@@ -59,8 +59,41 @@ Details that matter:
 - The modes react to a mob only when the bot sees it: self-defense, hunting, cowardice and the idle stare.
 - "Could not find any sand" now means "can't see any". An empty-handed search says so, so the model
   explores instead of giving up.
-- Commands given a place are not searches, and work as before. One given a player's name finds them by
-  their name tag, as above.
+- A command given a player's name finds them by their name tag, as above.
+
+## What Strict Filters, and What It Doesn't
+
+Fair play filters **searches**: "where is the nearest X?" and "what is around me?". Anything that reads the
+world another way answers as stock Mindcraft does, under every value of `fair_play`.
+
+| What reads the world | Filtered | What it answers from |
+|---|---|---|
+| `!nearbyBlocks`, `!entities`, the state summary in the prompt | Yes | What the bot sees |
+| Skills that search: `!collectBlocks`, `!searchForBlock`, `!searchForEntity`, `!attack`, chests, furnaces, beds | Yes | What the bot sees |
+| The modes: self-defense, hunting, cowardice, the idle stare | Yes | The mobs the bot sees |
+| `world.*` in code the model writes | Yes | What the bot sees |
+| `bot.findBlocks`, `bot.blockAt`, `bot.entities` and the rest of `bot` in code the model writes | No | Every loaded block and mob |
+| Commands given a place: `!goToCoordinates`, `!goToRememberedPlace` | No | The place they are given |
+| The routes the bot walks | No | Every loaded block |
+| `!digDown` and `!goToSurface` | No | The blocks straight below and above the bot |
+| Cartography: its commands and the `TOPOGRAPHY` block in the prompt | No | The map service, which is sent every loaded chunk |
+| Vision: `!lookAtPlayer`, `!lookAtPosition` | Not needed | A picture taken from the bot's eye, where walls hide what is behind them |
+
+**Code the model writes** runs only with `allow_insecure_coding` on, which is off by default. It is handed
+both `world` and the bot itself. Searches through `world.*` are fair; the bot's own methods are not filtered.
+
+**Coordinates** aren't hidden: players have them on the debug screen. A command given a place goes there
+whether or not the bot has seen it. It is not a search, and it reports nothing about what is on the way.
+
+**`!digDown` and `!goToSurface`** read the column the bot stands in: below it, to stop before lava, water
+or a long drop, and above it, to find the way up.
+
+**Cartography** (`cartography_enabled`, off by default) sends the map service every chunk the bot loads,
+buried ore and sealed rooms included. Its commands (`!topography`, `!area_composition`, `!landforms`,
+`!shoreline`, `!flatAreas`, `!bridgeSpan`, `!mapRecall`, `!overview`) and the `TOPOGRAPHY` block in the
+prompt answer from that map. `topography_seen_only` tells the service which chunks the bot has loaded, not
+which blocks it has seen. To hold a bot to what it sees, leave Cartography off for it: a profile can set
+`cartography_enabled` for that bot alone.
 
 ## The Server's Part
 
@@ -107,7 +140,7 @@ server whose anti-xray never sends buried ore.
 - **Only searches are fair so far.** The bot can still click, dig or open what it can't see when it is
   given the block, and routes are planned over every loaded block.
 - **Nothing is remembered,** so a search only finds what is in view now.
-- **Cartography's map** (`cartography_enabled`, off by default) is still sent every loaded chunk.
+- **Cartography's map** is still sent every loaded chunk (see "What Strict Filters, and What It Doesn't").
 
 ## For Developers
 
