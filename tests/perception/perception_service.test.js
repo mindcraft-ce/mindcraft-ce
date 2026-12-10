@@ -122,6 +122,37 @@ test('findBlocks takes a predicate, including one that looks at where the block 
     assert.deepEqual([all[0].x, all[0].y, all[0].z], [3, 1, 0], 'nearest first');
 });
 
+test('findBlocks finds what a predicate that needs a position accepts, among real blocks in view', () => {
+    // The predicate answers no, without throwing, for a block that has no place in the world: it can't say
+    // whether such a block is high enough. Each real block in view is judged where it is.
+    const { bot, perception } = setup(w => {
+        w.set('oak_log', 3, 1, 0);
+        w.set('oak_log', 3, 2, 0);
+        w.set('oak_log', -5, 1, 2);
+    });
+    assert.equal(typeof bot.blockAt(at(3, 2, 0)).constructor.fromStateId, 'function', 'the world hands out real blocks');
+    const high = b => b.name === 'oak_log' && b.position?.y >= 2;
+    assert.deepEqual(perception.findBlocks({ matching: high, maxDistance: 16, count: 10 }).map(p => [p.x, p.y, p.z]), [[3, 2, 0]]);
+    const east = b => Boolean(b.position) && b.position.x > 0 && b.name === 'oak_log';
+    assert.deepEqual(perception.findBlocks({ matching: east, maxDistance: 16, count: 10 }).map(p => [p.x, p.y, p.z]),
+        [[3, 1, 0], [3, 2, 0]]);
+    // One that looks only at the block's kind still lets the search skip every state that can't match.
+    assert.deepEqual(perception.findBlocks({ matching: b => b.name === 'diamond_ore', maxDistance: 16, count: 10 }), []);
+});
+
+test('memory: a predicate that needs a position finds a remembered block where it is', () => {
+    const { bot, perception } = setup(w => {
+        w.set('chest', 6, 1, 0);
+        w.fill('stone', [6, 1, 3], [6, 5, 8]);
+    });
+    perception.findBlocks({ matching: () => true, maxDistance: 32, count: 100 }); // sees the chest
+    bot.moveTo(6.5, 1, 10.5); // behind the wall: the chest is only remembered now
+    const east = b => b.name === 'chest' && b.position?.x > 0;
+    assert.deepEqual(perception.findBlocks({ matching: east, maxDistance: 32, count: 3 }).map(p => [p.x, p.y, p.z]), [[6, 1, 0]]);
+    const west = b => b.name === 'chest' && b.position?.x < 0;
+    assert.deepEqual(perception.findBlocks({ matching: west, maxDistance: 32, count: 3 }), []);
+});
+
 test('memory: a block seen earlier stays known out of view, exactly as it was seen, until the bot looks again', () => {
     const now = clock();
     const { world, bot, remembered, perception } = setup(w => {

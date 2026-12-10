@@ -7,6 +7,7 @@
 // (or in an "unloaded" region) as unknown, the way a client sees chunks it hasn't received.
 import { EventEmitter } from 'node:events';
 import minecraftData from 'minecraft-data';
+import prismarineBlock from 'prismarine-block';
 import Vec3 from 'vec3';
 
 // The game version whose block data the worlds are built from.
@@ -140,18 +141,21 @@ export function fixtureWorld({ version = GAME_VERSION, min = [-32, -16, -32], ma
 
 /**
  * A stand-in for a mineflayer bot standing in a fixture world: enough of the real bot's surface
- * (blockAt, findBlocks, chunk columns, entities, registry, events) for perception.
+ * (blockAt, findBlocks, chunk columns, entities, registry, events) for perception. Its blocks are real
+ * prismarine blocks, as mineflayer's are, each with its place in the world.
  * findBlocks is the *raw* search (it stands in for mineflayer's): it only scans cells set
  * explicitly, which keeps tests fast, so plain air is never a match.
  */
 export function stubBot(world, { position = [0.5, 1, 0.5], yaw = 0, pitch = 0, entities = [] } = {}) {
     const registry = world.registry;
+    const Block = prismarineBlock(registry);
     const blockAt = pos => {
         const x = Math.floor(pos.x), y = Math.floor(pos.y), z = Math.floor(pos.z);
         const id = world.getStateId(x, y, z);
         if (id == null) return null;
-        const b = registry.blocksByStateId[id];
-        return { name: b.name, type: b.id, stateId: id, position: new Vec3(x, y, z), boundingBox: b.boundingBox };
+        const block = Block.fromStateId(id, 0);
+        block.position = new Vec3(x, y, z);
+        return block;
     };
     const matches = (block, matching) => (typeof matching === 'function' ? matching(block)
         : [].concat(matching).includes(block.type));

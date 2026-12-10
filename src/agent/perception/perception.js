@@ -113,6 +113,30 @@ export function soundSubject(soundName) {
     return what;
 }
 
+// What a block has from its place in the world rather than from its state: where it is, the light and biome
+// there, and what a block entity there holds.
+const PLACE_FIELDS = ['position', 'light', 'skyLight', 'biome', 'blockEntity'];
+
+/**
+ * Whether a block like this one could pass `test`, judged on a block with no place in the world. A test that
+ * reads where the block is, or anything that comes from there, can't be judged that way, and neither can one
+ * that throws: both answer "maybe", and each real block is then shown to the test where it is.
+ * @param {object} block - a block built from a state alone; its place fields are replaced
+ * @param {(block: object) => any} test
+ * @returns {boolean}
+ */
+function couldPass(block, test) {
+    let readPlace = false;
+    for (const field of PLACE_FIELDS) {
+        Object.defineProperty(block, field, { get() { readPlace = true; return undefined; }, configurable: true, enumerable: true });
+    }
+    try {
+        return Boolean(test(block)) || readPlace;
+    } catch {
+        return true;
+    }
+}
+
 /**
  * @param {object} options
  * @param {object} options.bot - the mineflayer bot
@@ -362,16 +386,16 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
         const needsBlock = !byType || extra !== null; // a predicate has to be shown the real block
         const accepts = block => Boolean(block) && (byType || Boolean(matching(block))) && (!extra || Boolean(extra(block)));
 
-        // "Could a block in this state match at all?" is decided once per state, not once per cell.
+        // "Could a block in this state match at all?" is decided once per state, not once per cell, on a
+        // block built from the bare state. A predicate that looks at where the block is can't be judged on
+        // it: such a state is a "maybe", and each real block decides (couldPass).
         const mayMatch = lazyStateTable(bot.registry, stateId => {
             const type = bot.registry.blocksByStateId[stateId];
             if (!type) return false;
             if (byType) return ids.includes(type.id);
             const Block = blockClass();
             if (!Block) return true;
-            // A predicate that needs more than the block type (its position, say) can't be judged from a
-            // bare state; treat it as "maybe" and let the real block decide.
-            try { return Boolean(matching(Block.fromStateId(stateId, 0))); } catch { return true; }
+            return couldPass(Block.fromStateId(stateId, 0), matching);
         });
 
         let found = [];
@@ -405,15 +429,11 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
             const names = byType ? ids.map(id => bot.registry.blocks[id]?.name).filter(Boolean) : null;
             // Memory holds every block the bot has seen, so it is asked for the nearest few that could
             // match; for a predicate, "could match" is judged per block name on a stand-in block with no
-            // position, as mayMatch judges a state. Placing it anywhere would let a predicate that turns a
-            // cell away answer for every block of that name: gathering excludes the logs it has broken, and
-            // the bot often stands on one, so a stand-in at the bot's feet turned away every tree it
-            // remembered. Each remembered block is then shown to the predicate where it really is.
+            // place in the world, as mayMatch judges a state. Each remembered block is then shown to the
+            // predicate where it really is.
             const couldMatch = name => {
                 const block = standIn({ name, x: ox, y: oy, z: oz, lastSeen: 0 });
-                if (!block) return false;
-                block.position = null;
-                try { return accepts(block); } catch { return true; }
+                return Boolean(block) && couldPass(block, accepts);
             };
             const entries = memory.recall({ names, point: { x: ox, y: oy, z: oz }, maxDistance, count: count + found.length,
                 accepts: couldMatch });
