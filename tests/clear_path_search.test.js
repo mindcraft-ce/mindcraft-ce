@@ -13,12 +13,13 @@ const registry = minecraftData('1.21.11');
 // A stand-in for mineflayer-pathfinder's search: the same generator shape as bot.pathfinder.getPathFromTo,
 // yielding one result per slice, and a getPathTo that, like the real one, returns only the first.
 function fakeBot(statuses) {
-    const calls = { slices: 0, options: null };
+    const calls = { slices: 0, options: null, movements: null };
     const bot = {
         registry,
         entity: { position: { x: 0, y: 64, z: 0 } },
         pathfinder: {
-            getPathFromTo: function* (_movements, _start, _goal, options) {
+            getPathFromTo: function* (movements, _start, _goal, options) {
+                calls.movements = movements;
                 calls.options = options;
                 for (const status of statuses) {
                     calls.slices++;
@@ -46,4 +47,12 @@ test('a way found in a later slice of the search is a clear path', async () => {
 test('a search that finds no way, or runs out of time, is still no clear path', async () => {
     assert.equal(await isClearPath(fakeBot(['partial', 'noPath']).bot, zombie), false);
     assert.equal(await isClearPath(fakeBot(['partial', 'partial', 'timeout']).bot, zombie), false);
+});
+
+test('a clear-path probe cannot bridge or tower with carried blocks', async () => {
+    const { bot, calls } = fakeBot(['noPath']);
+    bot.inventory = { items: () => [{ type: registry.itemsByName.dirt.id, count: 8 }] };
+    assert.equal(await isClearPath(bot, zombie), false);
+    assert.equal(calls.movements.countScaffoldingItems(), 0);
+    assert.equal(calls.movements.allow1by1towers, false);
 });

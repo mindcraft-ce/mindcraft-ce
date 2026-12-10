@@ -404,7 +404,8 @@ export async function isClearPath(bot, target) {
      */
     let movements = new pf.Movements(bot)
     movements.canDig = false;
-    movements.canPlaceOn = false;
+    movements.scafoldingBlocks = [];
+    movements.allow1by1towers = false;
     movements.canOpenDoors = false;
     let goal = new pf.goals.GoalNear(target.position.x, target.position.y, target.position.z, 1);
     // getPathTo(movements, goal, timeout) runs only the first slice of the search: the pathfinder stops after
@@ -419,7 +420,7 @@ export async function isClearPath(bot, target) {
         if (result.status !== 'partial') break;
         await new Promise(resolve => setImmediate(resolve));
     }
-    return path.status === 'success';
+    return path?.status === 'success';
 }
 
 export function shouldPlaceTorch(bot) {
