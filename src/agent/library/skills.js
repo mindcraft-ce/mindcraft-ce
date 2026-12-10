@@ -108,16 +108,28 @@ export async function craftRecipe(bot, itemName, num=1) {
     }
     
     if (craftingTable && bot.entity.position.distanceTo(craftingTable.position) > 4) {
-        await goToNearestBlock(bot, 'crafting_table', 4, craftingTableRange);
+        if (!await goToNearestBlock(bot, 'crafting_table', 4, craftingTableRange)) {
+            log(bot, `Could not get to the crafting table to craft ${itemName}.`);
+            return false;
+        }
     }
 
-    const recipe = recipes[0];
     console.log('crafting...');
-    //Check that the agent has sufficient items to use the recipe `num` times.
+    // An item can have several recipes, and the bot may hold enough for some of them more times than others.
+    // Use the first recipe that can be made `num` times, or else the one that can be made the most times.
     const inventory = world.getInventoryCounts(bot); //Items in the agents inventory
-    const requiredIngredients = mc.ingredientsFromPrismarineRecipe(recipe); //Items required to use the recipe once.
-    const craftLimit = mc.calculateLimitingResource(inventory, requiredIngredients);
-    
+    let recipe = null;
+    let craftLimit = null;
+    for (const candidate of recipes) {
+        const requiredIngredients = mc.ingredientsFromPrismarineRecipe(candidate); //Items required to use the recipe once.
+        const limit = mc.calculateLimitingResource(inventory, requiredIngredients);
+        if (!craftLimit || limit.num > craftLimit.num) {
+            recipe = candidate;
+            craftLimit = limit;
+        }
+        if (craftLimit.num >= num) break;
+    }
+
     await bot.craft(recipe, Math.min(craftLimit.num, num), craftingTable);
     if(craftLimit.num<num) log(bot, `Not enough ${craftLimit.limitingResource} to craft ${num}, crafted ${craftLimit.num}. You now have ${world.getInventoryCounts(bot)[itemName]} ${itemName}.`);
     else log(bot, `Successfully crafted ${itemName}, you now have ${world.getInventoryCounts(bot)[itemName]} ${itemName}.`);
@@ -127,7 +139,13 @@ export async function craftRecipe(bot, itemName, num=1) {
 
     //Equip any armor the bot may have crafted.
     //There is probablly a more efficient method than checking the entire inventory but this is all mineflayer-armor-manager provides. :P
-    bot.armorManager.equipAll(); 
+    // It is awaited so the next action doesn't start while the bot is still moving armor around. The craft
+    // has already succeeded, so armor that fails to go on is only reported.
+    try {
+        await bot.armorManager.equipAll();
+    } catch (err) {
+        log(bot, `Could not put on armor: ${err.message}`);
+    }
 
     return true;
 }
@@ -184,9 +202,21 @@ export async function smeltItem(bot, itemName, num=1) {
         // Try to place furnace
         let hasFurnace = world.getInventoryCounts(bot)['furnace'] > 0;
         if (hasFurnace) {
+            // Without a spot, or with a furnace that didn't go down, there is nothing to smelt in.
             let pos = world.getNearestFreeSpace(bot, 1, furnaceRange);
-            await placeBlock(bot, 'furnace', pos.x, pos.y, pos.z);
+            if (!pos) {
+                log(bot, `Could not find a free space to place a furnace for ${itemName}.`);
+                return false;
+            }
+            if (!await placeBlock(bot, 'furnace', pos.x, pos.y, pos.z)) {
+                log(bot, `Could not place a furnace for ${itemName}.`);
+                return false;
+            }
             furnaceBlock = world.getNearestBlock(bot, 'furnace', furnaceRange);
+            if (!furnaceBlock) {
+                log(bot, `Could not find the furnace placed for ${itemName}.`);
+                return false;
+            }
             placedFurnace = true;
         }
     }
@@ -195,7 +225,10 @@ export async function smeltItem(bot, itemName, num=1) {
         return false;
     }
     if (bot.entity.position.distanceTo(furnaceBlock.position) > 4) {
-        await goToNearestBlock(bot, 'furnace', 4, furnaceRange);
+        if (!await goToNearestBlock(bot, 'furnace', 4, furnaceRange)) {
+            log(bot, `Could not get to the furnace to smelt ${itemName}.`);
+            return false;
+        }
     }
     bot.modes.pause('unstuck');
     await bot.lookAt(furnaceBlock.position);
@@ -448,7 +481,7 @@ export async function collectBlockResult(bot, blockType, num=1, exclude=null) {
     assertActionOwner(bot);
     const movements = new pf.Movements(bot);
     movements.dontCreateFlow = true;
-    const result = await collectBlocks(bot, blockType, num, {
+    const result = await collectBlocks(bot, mc.normalizeMinecraftName(blockType), num, {
         find: predicate => world.getNearestBlocksWhere(bot, block => predicate(block) &&
             (!block.position || movements.safeToBreak(block) || block.name === 'obsidian'), 64, 128)
             .filter(block => predicate(block) && (movements.safeToBreak(block) || block.name === 'obsidian')),
@@ -485,20 +518,33 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
 // each side and half a block taller and deeper. So any cell in the 3 by 3 columns round the item will do, at
 // the item's own height or one block below it: one below covers an item at rest on the lip of the hole its ore
 // left. One block above it will not do, since the box reaches only half a block under the feet, so an item in
-// a pit beside the bot still means stepping down into the pit.
+// a pit beside the bot still means stepping down into the pit. Two blocks below it will do for an item lying on
+// a full block: the box reaches half a block over the bot's head, so an item on top of a wall two blocks high
+// is picked up from the wall's foot.
 //
 // GoalFollow keeps track of the item if it slides, and plans again once it has moved more than a block.
+const OVER_HEAD = 2.2;   // how far over the bot's feet an item may lie and be picked up: a little under the box's top
 class GoalPickUp extends pf.goals.GoalFollow {
-    constructor(item, previousApproach) {
+    constructor(item, previousApproach, inLiquid = () => false) {
         super(item, 1);
         this.previousApproach = previousApproach;
+        this.inLiquid = inLiquid;
     }
 
     isEnd(node) {
         // Once an approach stalls, try a different column around the drop.
         if (node.x === this.previousApproach?.x && node.z === this.previousApproach?.z) return false;
+        if (Math.abs(this.x - node.x) > 1 || Math.abs(this.z - node.z) > 1) return false;
         const below = this.y - node.y; // how far the bot's feet are under the item's cell
-        return Math.abs(this.x - node.x) <= 1 && Math.abs(this.z - node.z) <= 1 && (below === 0 || below === 1);
+        // An item lying on a block lower than a full one (farmland, a slab, a path) is in the cell under the
+        // feet of a bot standing beside it, and still within reach: the pickup box goes half a block below the
+        // feet.
+        const atTheFeet = below === -1 && node.y - this.entity.position.y <= 0.5;
+        const overHead = below === 2 && this.entity.position.y - node.y <= OVER_HEAD;
+        if (below !== 0 && below !== 1 && !atTheFeet && !overHead) return false;
+        // Standing in water ends the walk only for an item that is in water itself: one lying beside the water
+        // is fetched from the bank.
+        return !this.inLiquid(node) || this.inLiquid(this.entity.position.floored());
     }
 }
 
@@ -525,6 +571,9 @@ async function stepToward(bot, item, maxMs = 800) {
     }
 }
 
+// What a step taken in water adds to the cost of a pick-up walk, in steps on dry ground.
+const WADING_COST = 4;
+
 export async function pickupNearbyItems(bot, allowDig=false) {
     assertActionOwner(bot);
     /**
@@ -546,6 +595,11 @@ export async function pickupNearbyItems(bot, allowDig=false) {
     const digging = new pf.Movements(bot);
     digging.canDig = true;
     digging.allow1by1towers = false;
+    // Each step taken in water costs a pick-up walk a few steps on dry ground, so it goes round a pond to an
+    // item on the far bank, and still swims to one out in the water.
+    walking.liquidCost = WADING_COST;
+    digging.liquidCost = WADING_COST;
+    const inLiquid = cell => Boolean(bot.pathfinder.movements?.getBlock?.(cell, 0, 0, 0)?.liquid);
     let pickedUp = 0;
     const restore = () => { if (previous) bot.pathfinder.setMovements(previous); };
     const unregister = onActionCleanup(bot, restore);
@@ -564,7 +618,7 @@ export async function pickupNearbyItems(bot, allowDig=false) {
             attempts.set(nearest.id, tries + 1);
             bot.pathfinder.setMovements(tries > 0 && allowDig ? digging : walking);
             try {
-                await cancellable(bot, () => bot.pathfinder.goto(new GoalPickUp(nearest, approaches.get(nearest.id))),
+                await cancellable(bot, () => bot.pathfinder.goto(new GoalPickUp(nearest, approaches.get(nearest.id), inLiquid)),
                     3000, () => bot.pathfinder.setGoal(null));
                 await new Promise(resolve => setTimeout(resolve, 400));
                 if (bot.entities[nearest.id]) {
@@ -659,6 +713,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
      * await skills.placeBlock(bot, "oak_log", p.x + 2, p.y, p.x);
      * await skills.placeBlock(bot, "torch", p.x + 1, p.y, p.x, 'side');
      **/
+    blockType = mc.normalizeMinecraftName(blockType);
     const target_dest = new Vec3(Math.floor(x), Math.floor(y), Math.floor(z));
 
     if (blockType === 'air') {
@@ -779,16 +834,25 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         dirs.push(dir_map['bottom']);
         log(bot, `Unknown placeOn value "${placeOn}". Defaulting to bottom.`);
     }
+    const preferredDirs = new Set(dirs);
     dirs.push(...Object.values(dir_map).filter(d => !dirs.includes(d)));
+    // A torch stands on a floor or hangs on a wall, never under a ceiling.
+    if (item_name.endsWith('torch')) dirs = dirs.filter(d => d.y !== 1);
 
-    for (let d of dirs) {
+    // Favor the requested face first. Within each group of faces, use plain supports before clickable ones.
+    let clickableSide = null;
+    for (const d of dirs) {
+        if (clickableSide && !preferredDirs.has(d) && clickableSide.preferred) break;
         const block = bot.blockAt(target_dest.plus(d));
-        if (!empty_blocks.includes(block.name)) {
-            buildOffBlock = block;
-            faceVec = new Vec3(-d.x, -d.y, -d.z); // invert
+        if (!block || empty_blocks.includes(block.name)) continue;
+        const side = { buildOffBlock: block, faceVec: new Vec3(-d.x, -d.y, -d.z) }; // invert
+        if (!mc.actsWhenClicked(block.name)) {
+            ({ buildOffBlock, faceVec } = side);
             break;
         }
+        clickableSide ??= { ...side, preferred: preferredDirs.has(d) };
     }
+    if (!buildOffBlock && clickableSide) ({ buildOffBlock, faceVec } = clickableSide);
     if (!buildOffBlock) {
         log(bot, `Cannot place ${blockType} at ${targetBlock.position}: nothing to place on.`);
         return false;
@@ -803,7 +867,15 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         let goal = new pf.goals.GoalNear(targetBlock.position.x, targetBlock.position.y, targetBlock.position.z, 2);
         let inverted_goal = new pf.goals.GoalInvert(goal);
         bot.pathfinder.setMovements(new pf.Movements(bot));
-        await bot.pathfinder.goto(inverted_goal);
+        // With no way to step back, the block can't go in: say so like any other placement that can't be
+        // made. A stop during the walk still stops the skill.
+        try {
+            await bot.pathfinder.goto(inverted_goal);
+        } catch (err) {
+            assertActionOwner(bot);
+            log(bot, `Cannot place ${blockType} at ${targetBlock.position}: could not step back from the spot (${err.message}).`);
+            return false;
+        }
     }
     if (bot.entity.position.distanceTo(targetBlock.position) > 4.5) {
         // too far
@@ -821,7 +893,22 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         else {
             await bot.equip(block_item, 'hand');
             await bot.lookAt(buildOffBlock.position.offset(0.5, 0.5, 0.5));
-            await bot.placeBlock(buildOffBlock, faceVec);
+            // A click on a chest, a table, a door or a bed uses it rather than building off it, so the bot
+            // sneaks for that click, as a player would. The sneak it had before is put back after: a bot
+            // may be sneaking for a reason of its own.
+            const wasSneaking = Boolean(bot.getControlState?.('sneak'));
+            const sneak = !wasSneaking && mc.actsWhenClicked(buildOffBlock.name);
+            try {
+                if (sneak) {
+                    bot.setControlState('sneak', true);
+                    // The sneak reaches the server with the next tick; the click must come after it.
+                    if (bot.waitForTicks) await bot.waitForTicks(1);
+                    else await new Promise(resolve => setTimeout(resolve, 50));
+                }
+                await bot.placeBlock(buildOffBlock, faceVec);
+            } finally {
+                if (sneak) bot.setControlState('sneak', false);
+            }
             log(bot, `Placed ${blockType} at ${target_dest}.`);
             await new Promise(resolve => setTimeout(resolve, 200));
             return true;
@@ -1057,7 +1144,46 @@ export async function consume(bot, itemName="") {
 }
 
 
-export async function giveToPlayer(bot, itemType, username, num=1) {
+// A stack tossed level lands 2.3 to 4 blocks off: the game gives each throw a lift of its own. A
+// player who stays still picks it up from about 1.4 blocks, so from 2.6 to 3.6 blocks off every
+// throw lands in their reach, and out of the bot's own.
+//
+// The pathfinder's goals count in whole blocks. An approach stops in the first cell within
+// `approach` of the player, which can be a block nearer; the bot then backs off to the first cell
+// more than `backoff` away, set a little under three so a cell exactly three blocks off counts.
+const GIVE_STAND_LEVEL = { min: 2.6, max: 3.6, approach: 3.2, backoff: 2.9 };
+// A player up on a block or a pillar needs the stack to drop onto what they stand on: from right
+// below them it sails over the top, and from 2.5 blocks off it comes down on it.
+const GIVE_STAND_ELEVATED = { min: 2.2, max: 3.5, approach: 2.5, backoff: 2.5 };
+const GIVE_COLLECT_TIMEOUT_MS = 10000;
+const GIVE_POLL_MS = 100;
+
+export function giveStandingPlan(distance, { elevated = false } = {}) {
+    const stand = elevated ? GIVE_STAND_ELEVATED : GIVE_STAND_LEVEL;
+    if (distance < stand.min) return { action: 'backoff', distance: stand.backoff };
+    if (distance > stand.max) return { action: 'approach', distance: stand.approach };
+    return { action: 'toss', distance };
+}
+
+// A GoalFollow on the player measures 3D distance, so it is already "satisfied" when the player is
+// two blocks above the bot. Walk to a point the same distance away horizontally instead.
+async function backOffHorizontally(bot, player, distance) {
+    const dx = bot.entity.position.x - player.position.x;
+    const dz = bot.entity.position.z - player.position.z;
+    const length = Math.hypot(dx, dz);
+    const ux = length > 0.001 ? dx / length : 1;
+    const uz = length > 0.001 ? dz / length : 0;
+    await goToPosition(bot, player.position.x + ux * distance, bot.entity.position.y,
+        player.position.z + uz * distance, 0.25);
+}
+
+function inventoryCount(bot, itemName) {
+    return bot.inventory.items()
+        .filter(item => item.name === itemName)
+        .reduce((total, item) => total + item.count, 0);
+}
+
+export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
     assertActionOwner(bot);
     /**
      * Give one of the specified item to the specified player
@@ -1069,63 +1195,141 @@ export async function giveToPlayer(bot, itemType, username, num=1) {
      * @example
      * await skills.giveToPlayer(bot, "oak_log", "player1");
      **/
+    const timeoutMs = options.collectTimeoutMs ?? GIVE_COLLECT_TIMEOUT_MS;
+    const pollMs = options.pollMs ?? GIVE_POLL_MS;
     if (bot.username === username) {
         log(bot, `You cannot give items to yourself.`);
         return false;
     }
-    let player = bot.players[username]?.entity
+    let player = world.getPlayerEntity(bot, username);
     if (!player) {
         log(bot, `Could not find ${username}.`);
         return false;
     }
-    await goToPlayer(bot, username, 3);
-    // if we are 2 below the player
-    if (bot.entity.position.y < player.position.y - 1) {
-        await goToPlayer(bot, username, 1);
+    if (player.id === bot.entity.id || player.username === bot.username) {
+        log(bot, `You cannot give items to yourself.`);
+        return false;
     }
-    // if we are too close, make some distance
-    if (bot.entity.position.distanceTo(player.position) < 2) {
-        let too_close = true;
-        let start_moving_away = Date.now();
-        await moveAwayFromEntity(bot, player, 2);
-        while (too_close && !bot.interrupt_code) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-            too_close = bot.entity.position.distanceTo(player.position) < 5;
-            if (too_close) {
-                await moveAwayFromEntity(bot, player, 5);
-            }
-            if (Date.now() - start_moving_away > 3000) {
-                break;
-            }
-        }
-        if (too_close) {
-            log(bot, `Failed to give ${itemType} to ${username}, too close.`);
-            return false;
-        }
+    const available = inventoryCount(bot, itemType);
+    if (available === 0) {
+        log(bot, `You do not have any ${itemType} to give ${username}.`);
+        return false;
+    }
+    const requested = num === -1 ? available : Math.min(num, available);
+    if (num !== -1 && requested < num) {
+        log(bot, `You only have ${available} ${itemType}; giving ${requested}.`);
     }
 
-    await bot.lookAt(player.position);
-    if (await discard(bot, itemType, num)) {
-        let given = false;
-        bot.once('playerCollect', (collector, collected) => {
-            console.log(collected.name);
-            if (collector.username === username) {
-                log(bot, `${username} received ${itemType}.`);
-                given = true;
-            }
-        });
-        let start = Date.now();
-        while (!given && !bot.interrupt_code) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-            if (given) {
-                return true;
-            }
-            if (Date.now() - start > 3000) {
-                break;
-            }
+    // Measure the gap horizontally: a player two blocks up a pillar is only 1 block away in 3D when
+    // the bot is at their feet, and a 1-block throw carries the stack right over the pillar.
+    // Recheck once after moving: a 3D GoalFollow can stop short of the horizontal toss distance
+    // when the player is above the bot.
+    const planFor = target => {
+        const { x, y, z } = bot.entity.position;
+        const horizontal = Math.hypot(x - target.position.x, z - target.position.z);
+        return giveStandingPlan(horizontal, { elevated: target.position.y > y + 1.2 });
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const current = world.getPlayerEntity(bot, username);
+        if (!current) break;
+        const plan = planFor(current);
+        if (plan.action === 'toss') break;
+        if (current.position.y > bot.entity.position.y + 1.2) await backOffHorizontally(bot, current, plan.distance);
+        else if (plan.action === 'approach') await goToPlayer(bot, username, plan.distance);
+        else await moveAwayFromEntity(bot, current, plan.distance);
+    }
+    player = world.getPlayerEntity(bot, username);
+    if (!player || planFor(player).action !== 'toss') {
+        log(bot, `Could not get into tossing range of ${username}.`);
+        return false;
+    }
+
+    // Aim at the player's eyes rather than their feet, so the arc still reaches them when they
+    // stand on a block or a pillar.
+    const eyeHeight = player.eyeHeight ?? Math.min(player.height ?? 1.62, 1.62);
+    await bot.lookAt(player.position.offset(0, eyeHeight, 0));
+    assertActionOwner(bot);
+    if (world.getPlayerEntity(bot, username) !== player || planFor(player).action !== 'toss') {
+        log(bot, `${username} moved out of tossing range.`);
+        return false;
+    }
+
+    // Watch for our own stacks landing, and for the target player picking them up. Both listeners
+    // go on before the toss: the drop can land and be collected before discard() has even returned.
+    const origin = bot.entity.position.clone();
+    const known = new Set();
+    for (const entity of Object.values(bot.entities ?? {})) {
+        if (entity?.name === 'item') known.add(entity.id);
+    }
+    const dropped = new Map(); // item entity id -> stack size
+    const pending = new Set(); // spawned near us, item metadata not seen yet
+    const dropCount = entity => {
+        // entitySpawn arrives before the item metadata packet, and getDroppedItem() throws while
+        // the stack is still missing. Treat that as "wait for itemDrop" rather than crashing the bot.
+        try {
+            const item = typeof entity?.getDroppedItem === 'function' ? entity.getDroppedItem() : null;
+            return item?.name === itemType ? (item.count ?? 1) : 0;
+        }
+        catch {
+            return 0;
+        }
+    };
+    const trackDrop = entity => {
+        if (!entity || entity.name !== 'item' || entity.id == null) return;
+        if (known.has(entity.id) || dropped.has(entity.id)) return;
+        if (entity.position && entity.position.distanceTo(origin) > 4) return;
+        const count = dropCount(entity);
+        if (count > 0) {
+            dropped.set(entity.id, count);
+            pending.delete(entity.id);
+        }
+        else {
+            pending.add(entity.id);
+        }
+    };
+    let received = 0;
+    const onCollect = (collector, collected) => {
+        if (collector?.username !== player.username) return; // count only the resolved recipient
+        const id = collected?.id;
+        if (id == null) return;
+        let count = dropped.get(id);
+        if (count == null && pending.has(id)) {
+            count = dropCount(collected);
+            if (count > 0) pending.delete(id);
+        }
+        if (!count) return;
+        dropped.delete(id);
+        received += count;
+    };
+
+    bot.on('entitySpawn', trackDrop);
+    bot.on('itemDrop', trackDrop);
+    bot.on('playerCollect', onCollect);
+    try {
+        if (!await discard(bot, itemType, requested)) {
+            log(bot, `You do not have any ${itemType} to give ${username}.`);
+            return false;
+        }
+        // Stay put while the player collects: walking over our own stack would pick it back up.
+        bot.pathfinder?.setGoal?.(null);
+        const start = Date.now();
+        while (received < requested && !bot.interrupt_code) {
+            const remaining = timeoutMs - (Date.now() - start);
+            if (remaining <= 0) break;
+            await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, remaining)));
         }
     }
-    log(bot, `Failed to give ${itemType} to ${username}, it was never received.`);
+    finally {
+        bot.off('entitySpawn', trackDrop);
+        bot.off('itemDrop', trackDrop);
+        bot.off('playerCollect', onCollect);
+    }
+
+    if (received >= requested) {
+        log(bot, `${username} received ${received} ${itemType}.`);
+        return true;
+    }
+    log(bot, `${username} received ${received} of ${requested} ${itemType}; ${requested - received} still on the ground near you.`);
     return false;
 }
 
@@ -1226,12 +1430,10 @@ export async function goToGoal(bot, goal) {
 }
 
 let _doorInterval = null;
-function startDoorInterval(bot) {
-    /**
-     * Start helper interval that opens nearby doors if the bot is stuck.
-     * @param {MinecraftBot} bot, reference to the minecraft bot.
-     * @returns {number} the interval id.
-     **/
+export function startDoorInterval(bot) {
+    // Start helper interval that opens nearby doors if the bot is stuck. Returns the interval id.
+    // It is exported for tests only. Its comment is not a doc comment, so it stays out of the skill docs
+    // the model reads: a walk starts and stops it.
     if (_doorInterval) {
         clearInterval(_doorInterval);
     }
@@ -1279,6 +1481,8 @@ function startDoorInterval(bot) {
                      block.name.includes('fence_gate') ||
                      block.name.includes('trapdoor'))) 
                 {
+                    // An open door isn't in the way, and clicking it would shut it on the bot.
+                    if (block.getProperties?.()?.open === true) continue;
                     bot.activateBlock(block).catch(error => console.warn('Door interaction:', error.message));
                     break;
                 }
@@ -1316,6 +1520,11 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
         return true;
     }
     
+    // Snow drops nothing without a shovel, but it breaks by hand in a moment, and snowy ground is full of it: a
+    // walk that stopped for snow ended at the first snow layer in its way. So snow is dug whatever is in hand. Only
+    // snow: another block the tool can't harvest still stops the walk, however quickly it would break, since
+    // digging it wastes it (diamond ore with a gold pickaxe breaks in about a second and drops nothing).
+    const SNOW = new Set(['snow', 'snow_block', 'powder_snow']);
     const checkDigProgress = () => {
         if (bot.interrupt_code) return;
         if (bot.targetDigBlock) {
@@ -1385,8 +1594,7 @@ export async function goToNearestBlock(bot, blockType,  min_distance=2, range=64
         return false;
     }
     log(bot, `Found ${blockType} at ${block.position}. Navigating...`);
-    await goToPosition(bot, block.position.x, block.position.y, block.position.z, min_distance);
-    return true;
+    return await goToPosition(bot, block.position.x, block.position.y, block.position.z, min_distance);
 }
 
 export async function goToNearestEntity(bot, entityType, min_distance=2, range=64) {
@@ -1406,8 +1614,7 @@ export async function goToNearestEntity(bot, entityType, min_distance=2, range=6
     }
     let distance = bot.entity.position.distanceTo(entity.position);
     log(bot, `Found ${entityType} ${distance} blocks away.`);
-    await goToPosition(bot, entity.position.x, entity.position.y, entity.position.z, min_distance);
-    return true;
+    return await goToPosition(bot, entity.position.x, entity.position.y, entity.position.z, min_distance);
 }
 
 export async function goToPlayer(bot, username, distance=3) {
@@ -1433,7 +1640,7 @@ export async function goToPlayer(bot, username, distance=3) {
 
     bot.modes.pause('self_defense');
     bot.modes.pause('cowardice');
-    let player = bot.players[username]?.entity
+    let player = world.getPlayerEntity(bot, username)
     if (!player) {
         log(bot, `Could not find ${username}.`);
         return false;
@@ -1442,11 +1649,27 @@ export async function goToPlayer(bot, username, distance=3) {
     distance = Math.max(distance, 0.5);
     const goal = new pf.goals.GoalFollow(player, distance);
 
-    await goToGoal(bot, goal, true);
-
+    // Only a walk that got there is reported as reaching the player. A walk that found no way says so; a
+    // stop during the walk still stops the skill.
+    let reached;
+    try {
+        reached = await goToGoal(bot, goal, true);
+    } catch (err) {
+        assertActionOwner(bot);
+        log(bot, `Could not reach ${username}: ${err.message}`);
+        return false;
+    }
+    if (!reached) {
+        log(bot, `Could not reach ${username}.`);
+        return false;
+    }
     log(bot, `You have reached ${username}.`);
+    return true;
 }
 
+
+// How long followPlayer waits for a player who is online but out of view to come into view.
+const FOLLOW_WAIT_MS = 15000;
 
 export async function followPlayer(bot, username, distance=4) {
     assertActionOwner(bot);
@@ -1458,9 +1681,20 @@ export async function followPlayer(bot, username, distance=4) {
      * @example
      * await skills.followPlayer(bot, "player");
      **/
-    let player = bot.players[username]?.entity
-    if (!player)
+    // Give an online player time to come into the bot's view.
+    let player = world.getPlayerEntity(bot, username);
+    for (let waited = 0; !player && world.getPlayerEntry(bot, username) && waited < FOLLOW_WAIT_MS && !bot.interrupt_code; waited += 500) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        player = world.getPlayerEntity(bot, username);
+    }
+    assertActionOwner(bot);
+    if (!player) {
+        if (world.getPlayerEntry(bot, username))
+            log(bot, `${username} is too far away to see. Ask them to come closer, or go to their coordinates.`);
+        else
+            log(bot, `${username} is not online.`);
         return false;
+    }
 
     const move = new pf.Movements(bot);
     move.digCost = 10;
@@ -1691,20 +1925,27 @@ export async function goToBed(bot) {
      * @example
      * await skills.goToBed(bot);
      **/
-    const beds = bot.findBlocks({
-        matching: (block) => {
-            return block.name.endsWith('_bed'); // not includes('bed'), which also matches bedrock
-        },
-        maxDistance: 32,
-        count: 1
-    });
-    if (beds.length === 0) {
+    // Occupancy is recorded on the head half. Discard foot halves before limiting the search.
+    const freeBed = block => {
+        if (!block?.name.endsWith('_bed')) return false;
+        const { part, occupied } = block.getProperties?.() ?? {};
+        return part !== 'foot' && occupied !== true;
+    };
+    const [loc] = bot.findBlocks({ matching: freeBed, maxDistance: 32, count: 1 });
+    if (!loc) {
         log(bot, `Could not find a bed to sleep in.`);
         return false;
     }
-    let loc = beds[0];
-    await goToPosition(bot, loc.x, loc.y, loc.z);
+    if (!await goToPosition(bot, loc.x, loc.y, loc.z)) {
+        log(bot, `Could not reach the bed.`);
+        return false;
+    }
+    assertActionOwner(bot);
     const bed = bot.blockAt(loc);
+    if (!freeBed(bed)) {
+        log(bot, `The bed is no longer available.`);
+        return false;
+    }
     await bot.sleep(bed);
     log(bot, `You are in bed.`);
     bot.modes.pause('unstuck');

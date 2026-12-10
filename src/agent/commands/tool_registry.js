@@ -1,6 +1,6 @@
 // Native tool calls share develop's commands, validation rules and action manager.
 import { getCommands, isAction, isCommandHidden, commandUnavailableMessage } from './index.js';
-import { getBlockId, getItemId } from '../../utils/mcdata.js';
+import { getBlockId, getItemId, normalizeMinecraftName } from '../../utils/mcdata.js';
 import settings from '../settings.js';
 import PlaceBlockAt from './tools/placeBlockAt.js';
 import ExecuteCode from './tools/executeCode.js';
@@ -86,6 +86,7 @@ export async function executeTool(agent, name, args = {}) {
                 throw new Error(`Param '${key}' is outside its allowed range`);
         }
         if (['BlockName', 'ItemName', 'BlockOrItemName'].includes(original?.type)) {
+            value = normalizeMinecraftName(value);
             if (value.endsWith('plank') || value.endsWith('seed')) value += 's';
             const block = original.type !== 'ItemName' && getBlockId(value) != null;
             const item = original.type !== 'BlockName' && getItemId(value) != null;

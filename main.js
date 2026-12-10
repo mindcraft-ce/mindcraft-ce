@@ -4,6 +4,7 @@ import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { readFileSync } from 'fs';
 import { parseBooleanEnv, parseIntegerEnv, parseJsonEnv, parseJsonObjectEnv } from './src/utils/env.js';
+import { andyKeyWarning } from './src/models/andy.js';
 
 function parseArguments() {
     return yargs(hideBin(process.argv))
@@ -87,6 +88,17 @@ if (process.env.SETTINGS_JSON !== undefined) {
         console.error('Failed to parse environment variable for SETTINGS_JSON:', err);
     }
 }
+
+const loadedProfiles = [];
+for (const profile of Array.isArray(settings.profiles) ? settings.profiles : []) {
+    try {
+        loadedProfiles.push(JSON.parse(readFileSync(profile, 'utf8')));
+    } catch {
+        // createAgent below reports a profile that cannot be read.
+    }
+}
+const andyWarning = andyKeyWarning(loadedProfiles);
+if (andyWarning) console.warn(andyWarning);
 
 await Mindcraft.init(false, settings.mindserver_port, settings.auto_open_ui);
 

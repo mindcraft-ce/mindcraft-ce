@@ -11,6 +11,7 @@ import { MemoryBank } from './memory_bank.js';
 import { SelfPrompter } from './self_prompter.js';
 import convoManager from './conversation.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
+import { keepChatPiecesPlain } from '../utils/text.js';
 import { addBrowserViewer } from './vision/browser_viewer.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
@@ -28,6 +29,11 @@ export function skinCommand(profile) {
 }
 
 export class Agent {
+    legacyStopGeneration = 0;
+    // Where Cartography's map feed takes its chunks from (the `source` option in topography/feed.js).
+    // Set before start(); null keeps the default, the columns the server has sent the bot.
+    feedSource = null;
+
     async start(load_mem=false, init_message=null, count_id=0) {
         this.last_sender = null;
         this.count_id = count_id;
@@ -78,7 +84,7 @@ export class Agent {
         this.bot = initBot(this.name);
         this.bot.on('mining_progress', ({message}) => this.actions.reportProgress(message));
         // The feed owns the chunk events and the seen ledger (see topography/feed.js).
-        this.feed = new Feed(this);
+        this.feed = new Feed(this, { source: this.feedSource });
         this.seen = this.feed.seen;
         try { this.feed.attach(this.bot); } catch (e) { console.warn('[topography] chunk feed:', e?.message || e); }
         
@@ -275,6 +281,7 @@ export class Agent {
     }
 
     async handleMessage(source, message, max_responses=null) {
+        const legacyStopGeneration = this.legacyStopGeneration;
         await this.checkTaskDone();
         if (!source || !message) {
             console.warn('Received empty message from', source);
@@ -300,6 +307,7 @@ export class Agent {
                     return false;
                 }
                 if (['!stop', '!restart', '!clearChat'].includes(user_command_name)) this.agentSystem?.cancelTask();
+                if (user_command_name === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
                 this.routeResponse(source, `*${source} used ${user_command_name.substring(1)}*`);
                 if (user_command_name === '!newAction') {
                     // all user-initiated commands are ignored by the bot except for this one
@@ -320,7 +328,8 @@ export class Agent {
         message = await handleEnglishTranslation(message);
         console.log('received message from', source, ':', message);
 
-        const checkInterrupt = () => this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
+        const checkInterrupt = () => legacyStopGeneration !== this.legacyStopGeneration ||
+            this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
         
         let behavior_log = this.bot.modes.flushBehaviorLog().trim();
         if (behavior_log.length > 0) {
@@ -344,7 +353,8 @@ export class Agent {
         for (let i=0; i<max_responses; i++) {
             if (checkInterrupt()) break;
             let history = this.history.getHistory();
-            let res = await this.prompter.promptConvo(history);
+            let res = await this.prompter.promptConvo(history, !self_prompt && !from_other_bot);
+            if (checkInterrupt()) break;
 
             console.log(`${this.name} full response to ${source}: ""${res}""`);
 
@@ -386,6 +396,8 @@ export class Agent {
                         this.routeResponse(source, pre_message);
                 }
 
+                // Stop this command chain as well as any legacy turn awaiting a reply.
+                if (command_name === '!stop') this.legacyStopGeneration++;
                 let execute_res = await executeCommand(this, res);
 
                 console.log('Agent executed:', command_name, 'and got:', execute_res);
@@ -440,6 +452,9 @@ export class Agent {
         message = (await handleTranslation(to_translate)).trim() + " " + remaining;
         // newlines are interpreted as separate chats, which triggers spam filters. replace them with spaces
         message = message.replaceAll('\n', ' ');
+        // a long message goes out in pieces, and a piece starting with '/' would run as a command.
+        // mineflayer cuts chat every 256 characters, or 100 on versions before 1.11.
+        message = keepChatPiecesPlain(message, this.bot.supportFeature?.('lessCharsInChat') ? 100 : 256);
 
         if (settings.only_chat_with.length > 0) {
             for (let username of settings.only_chat_with) {
@@ -490,9 +505,13 @@ export class Agent {
             }
         });
         this.bot.on('death', () => {
+            // The hit that killed the bot is no danger to it once it has respawned: self_preservation
+            // reads these to tell that the bot is dying.
+            this.bot.lastDamageTime = 0;
+            this.bot.lastDamageTaken = 0;
             this.agentSystem?.cancelTask();
             this.actions.cancelResume();
-            this.actions.stop();
+            this.actions.stop().catch(error => console.error('Error stopping after death:', error));
         });
         this.bot.on('kicked', (reason) => {
             if (!this._disconnectHandled) {
@@ -509,8 +528,14 @@ export class Agent {
                 if (death_pos) {
                     death_pos_text = `x: ${death_pos.x.toFixed(2)}, y: ${death_pos.y.toFixed(2)}, z: ${death_pos.z.toFixed(2)}`;
                 }
-                let dimention = this.bot.game.dimension;
-                this.handleMessage('system', `You died at position ${death_pos_text || "unknown"} in the ${dimention} dimension with the final message: '${message}'. Your place of death is saved as 'last_death_position' if you want to return. Previous actions were stopped and you have respawned.`);
+                const dimension = this.bot.game.dimension;
+                const note = `You died at position ${death_pos_text || "unknown"} in the ${dimension} dimension with the final message: '${message}'. Your place of death is saved as 'last_death_position'. Previous actions were stopped.`;
+                try {
+                    if (this.agentSystem) await this.agentSystem.recordWorldEvent(note);
+                    else await this.handleMessage('system', `${note} You have respawned and can return if needed.`);
+                } catch (error) {
+                    console.error('Error handling death message:', error);
+                }
             }
         });
         this.bot.on('idle', () => {
@@ -562,7 +587,16 @@ export class Agent {
         this.agentSystem?.cancelTask();
         console.error(`[cleanKill] ${this.name}: ${msg} (exit code ${code})`);
         this.history.add('system', msg);
-        this.bot.chat(code > 1 ? 'Restarting.': 'Exiting.');
+        // The connection is already gone when cleanKill runs from an 'end'/'kicked'
+        // handler, so bot.chat may not be callable. Throwing here would skip
+        // history.save() and process.exit(), leaving the agent in a broken state.
+        try {
+            if (typeof this.bot?.chat === 'function') {
+                this.bot.chat(code > 1 ? 'Restarting.': 'Exiting.');
+            }
+        } catch (error) {
+            console.error(`[cleanKill] ${this.name}: failed to send exit message`, error?.message || error);
+        }
         this.history.save();
         process.exit(code);
     }

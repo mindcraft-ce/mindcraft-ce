@@ -1,4 +1,4 @@
-import { getBlockId, getItemId } from "../../utils/mcdata.js";
+import { getBlockId, getItemId, normalizeMinecraftName } from "../../utils/mcdata.js";
 import { actionsList } from './actions.js';
 import { queryList } from './queries.js';
 import { topographyList } from './topography.js';
@@ -165,6 +165,7 @@ export function parseCommandMessage(message) {
             case 'BlockName':
             case 'BlockOrItemName':
             case 'ItemName':
+                arg = normalizeMinecraftName(arg);
                 if (arg.endsWith('plank') || arg.endsWith('seed'))
                     arg += 's'; // add 's' to for common mistakes like "oak_plank" or "wheat_seed"
             case 'string':

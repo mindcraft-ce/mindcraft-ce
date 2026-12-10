@@ -2,6 +2,16 @@ import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
 
+// OpenAI's o-series reasoning models (o1, o3, o4-mini, ...) and GPT-5 reject a stop sequence. The family
+// is matched as a whole part of the name, at its start or after a provider prefix ("openai/gpt-5",
+// "azure:o3-mini"), so other models whose names hold the same letters or digits ("qwen2.5",
+// "gemini-2.5-flash", "yolo3") still get theirs.
+const NO_STOP_SEQUENCE = /(?:^|[/:])(?:o\d+|gpt-5)(?:[-.:/]|$)/i;
+
+function refusesStopSequence(model) {
+    return NO_STOP_SEQUENCE.test(model);
+}
+
 export class GPT {
     static prefix = 'openai';
     constructor(model_name, url, params) {
@@ -38,7 +48,7 @@ export class GPT {
                     stop: stop_seq,
                     ...(this.params || {})
                 };
-                if (model.includes('o1') || model.includes('o3') || model.includes('5')) {
+                if (refusesStopSequence(model)) {
                     delete pack.stop;
                 }
                 const completion = await this.openai.chat.completions.create(pack);

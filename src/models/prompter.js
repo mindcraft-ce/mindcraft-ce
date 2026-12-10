@@ -155,6 +155,20 @@ export class Prompter {
             this.embedding_model = createModel({api: chat_model_profile.api});
         }
 
+        // One chat line per bot session, whichever Andy model hits the anonymous limit.
+        let andyLimitAnnounced = false;
+        const announceAndyLimit = (message) => {
+            if (andyLimitAnnounced) return true;
+            const bot = this.agent?.bot;
+            if (!bot || typeof bot.chat !== 'function') return false;
+            bot.chat(message);
+            andyLimitAnnounced = true;
+            return true;
+        };
+        for (const model of [this.chat_model, this.brain_model, this.task_model, this.rp_model, this.code_model, this.vision_model, this.embedding_model]) {
+            if (typeof model?.setRateLimitNotice === 'function') model.setRateLimitNotice(announceAndyLimit);
+        }
+
         this.skill_libary = new SkillLibrary(agent, this.embedding_model);
         mkdirSync(`./bots/${name}`, { recursive: true });
         writeFileSync(`./bots/${name}/last_profile.json`, JSON.stringify(this.profile, null, 4), (err) => {
@@ -383,13 +397,17 @@ export class Prompter {
         }
     }
 
-    async promptConvo(messages) {
+    // A newer prompt supersedes an older one still being generated, and the older reply is dropped, so
+    // that the bot answers bots and itself with what is current. A reply to a player is always kept: the
+    // player is waiting for it.
+    async promptConvo(messages, from_player = false) {
         this.most_recent_msg_time = Date.now();
         let current_msg_time = this.most_recent_msg_time;
+        const superseded = () => !from_player && current_msg_time !== this.most_recent_msg_time;
 
         for (let i = 0; i < 3; i++) { // try 3 times to avoid hallucinations
             await this.checkCooldown();
-            if (current_msg_time !== this.most_recent_msg_time) {
+            if (superseded()) {
                 return '';
             }
 
@@ -417,7 +435,7 @@ export class Prompter {
                 continue;
             }
 
-            if (current_msg_time !== this.most_recent_msg_time) {
+            if (superseded()) {
                 console.warn(`${this.agent.name} received new message while generating, discarding old response.`);
                 return '';
             }

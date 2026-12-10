@@ -29,6 +29,45 @@ export function isUnripeCrop(block) {
     return Number.isFinite(age) && age < RIPE_AGE[block.name];
 }
 
+// Sugar cane, bamboo and cactus grow up from their bottom block, and only that block regrows the plant. A
+// player cuts the stalk above it and leaves it, so collecting does the same: breaking the second block brings
+// down everything above it, and the plant grows back. Bedrock Edition calls sugar cane `reeds`.
+//
+// Which blocks are bottoms is read from the blocks the search found: one of the same kind directly beneath
+// means it is not the bottom. One with nothing of its kind seen beneath it is taken for a bottom and left,
+// and the block is checked again once the bot stands at it, before anything is broken.
+const STALKS = new Set(['sugar_cane', 'reeds', 'bamboo', 'cactus']);
+export function plantBases(blocks) {
+    const stalks = blocks.filter(block => STALKS.has(block?.name) && block.position);
+    const tall = new Set(stalks.map(block => `${block.name} ${block.position.offset(0, 1, 0)}`));
+    return new Set(stalks.filter(block => !tall.has(`${block.name} ${block.position}`)).map(block => block.position.toString()));
+}
+export function isPlantBase(block, below) {
+    return STALKS.has(block?.name) && below?.name !== block.name;
+}
+
+// The sides of a block as the way each faces, in the order mineflayer numbers them.
+const SIDES = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+/**
+ * Digs a block at a side of it the bot can see. mineflayer picks the side: it casts a ray at the middle of each
+ * side that faces the bot, and takes a side when the ray reaches the block no nearer than that middle. Those are
+ * two lengths that differ only by rounding, and standing square before a block just one side faces the bot, so
+ * rounding the wrong way leaves no side at all: "Block not in view", from right in front of it. That answer is
+ * checked with one ray at the middle of the block, and a block the ray reaches is dug at the side it came in by.
+ */
+export async function digInView(bot, block) {
+    try {
+        return await bot.dig(block, true, 'raycast');
+    } catch (error) {
+        if (error.message !== 'Block not in view') throw error;
+        const eye = bot.entity.position.offset(0, bot.entity.eyeHeight, 0);
+        const hit = bot.world.raycast(eye, block.position.offset(0.5, 0.5, 0.5).subtract(eye).normalize(), 5);
+        const side = hit?.position?.equals(block.position) ? SIDES[hit.face] : null;
+        if (!side) throw error;
+        return bot.dig(block, true, { x: side[0], y: side[1], z: side[2] });
+    }
+}
+
 export async function collectBlocks(bot, type, requested, {find, pickup, liquid, afterBreak, exclude = [], now = Date.now} = {}) {
     if (!Number.isSafeInteger(requested) || requested < 1) return toolResult('failed', 'Block count must be a positive integer.', 'bad_args');
     const before = counts(bot);
@@ -61,13 +100,18 @@ export async function collectBlocks(bot, type, requested, {find, pickup, liquid,
     while (broken < requested && attempts++ < Math.max(6, requested * 4)) {
         if (interrupt()) break;
         assertActionOwner(bot);
+        const bases = [...types].some(name => STALKS.has(name)) ? plantBases(find(block => types.has(block.name))) : new Set();
         const blocks = find(block => types.has(block.name) && !isUnripeCrop(block) && (!block.position || (!excluded.has(block.position.toString()) &&
+            !bases.has(block.position.toString()) &&
             !failed.has(block.position.toString()))) && (type !== 'water' && type !== 'lava' || block.metadata === 0))
-            .filter(block => block.position && !excluded.has(block.position.toString()) && !failed.has(block.position.toString()));
+            .filter(block => block.position && !excluded.has(block.position.toString()) && !failed.has(block.position.toString()) &&
+                !bases.has(block.position.toString()));
         const target = blocks[0];
         if (!target) {
             const young = find(block => types.has(block.name) && isUnripeCrop(block)).length > 0;
-            blocker ||= young ? `The ${type} nearby is not fully grown yet; breaking it now would waste it.` : `No reachable ${type} found nearby.`;
+            blocker ||= young ? `The ${type} nearby is not fully grown yet; breaking it now would waste it.`
+                : bases.size ? `The ${type} nearby is only the bottom block of each plant; it is left to grow back.`
+                : `No reachable ${type} found nearby.`;
             break;
         }
         const key = target.position.toString();
@@ -109,14 +153,15 @@ export async function collectBlocks(bot, type, requested, {find, pickup, liquid,
             if (type !== 'water' && type !== 'lava') {
                 assertActionOwner(bot);
                 const block = bot.blockAt(target.position);
-                if (!block || !types.has(block.name) || isUnripeCrop(block)) { excluded.add(key); continue; }
+                if (!block || !types.has(block.name) || isUnripeCrop(block) ||
+                    isPlantBase(block, bot.blockAt(block.position.offset(0, -1, 0)))) { excluded.add(key); continue; }
                 await bot.tool.equipForBlock(block);
                 if (bot.game.gameMode !== 'creative' && !block.canHarvest(bot.heldItem?.type)) {
                     blocker = `Missing the required tool to harvest ${block.name}.`;
                     break;
                 }
                 report(`Mining ${block.name}; collected ${broken} of ${requested}.`);
-                await cancellable(bot, () => bot.dig(block, true, 'raycast'), Math.min(bot.digTime(block), 300000) + 8000,
+                await cancellable(bot, () => digInView(bot, block), Math.min(bot.digTime(block), 300000) + 8000,
                     () => bot.stopDigging());
                 assertActionOwner(bot);
                 // The digging dependency waits for a server update, rather than predicting air.

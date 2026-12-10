@@ -39,7 +39,7 @@ Optional support for [Cartography for Mindcraft-CE](https://github.com/milkucha/
 local map service (Python, standard library only). The bot forwards the chunks it loads; the service builds a
 terrain map from them. With it, the bot gets a short terrain summary in its prompt (`$TOPOGRAPHY`) and map
 commands (`!topography`, `!overview`, `!flatAreas`, `!shoreline`, `!landforms`, `!area_composition`,
-`!bridgeSpan`, `!recall`), which native tool calling exposes as tools. It needs no server mod or world save,
+`!bridgeSpan`, `!mapRecall`), which native tool calling exposes as tools. It needs no server mod or world save,
 and the bot only knows what it has seen. Only the Overworld is mapped: chunks from other dimensions are sent
 with their own dimension and ignored by the service, and the map commands answer that terrain data is
 Overworld-only.
@@ -68,7 +68,15 @@ architecture are in the [service README](https://github.com/milkucha/cartography
 ### 🦙 Andy API
 The [Andy API](https://andy.mindcraft-ce.com/) is Mindcraft CE's OpenAI-compatible model gateway. The current public service is a standalone gateway while the integrated Mindcraft compute-pool and Unleashed platform continue development. Mindcraft CE uses it by default through `andy/auto` in `andy.json`, and it remains usable by ordinary OpenAI-compatible clients.
 
-You can use the API without an API key. Adding an `ANDY_API_KEY` to `keys.json` enables authenticated account limits; keys do not multiply an account's capacity. The available models and service limits are live and may change, so use the API's model list and documentation for the current values.
+You can use the API without a key, but anonymous access is limited to 6 requests a minute and 120 a day. A free signed-in key raises that to 30 requests a minute and 2,000 a day; keys do not multiply an account's capacity beyond its tier. The available models and service limits are live and may change, so use the API's model list and documentation for the current values.
+
+#### Get a free Andy key
+
+1. Sign in at [andy.mindcraft-ce.com/keys](https://andy.mindcraft-ce.com/keys).
+2. Create a key on the Keys page.
+3. Add it to `keys.json` as `ANDY_API_KEY`, or set the `ANDY_API_KEY` environment variable.
+
+Mindcraft CE warns at startup when it is about to use the Andy API anonymously.
 
 For OpenAI-compatible clients, use:
 
@@ -126,7 +134,7 @@ Default prompts remain in `_default.json`; XML templates are under `profiles/def
 
 2. Download the [latest release](https://github.com/mindcraft-ce/mindcraft-ce/releases/latest) and unzip it, or clone the repository.
 
-3. Copy `keys.example.json` to `keys.json` and fill in credentials required by your chosen provider. Set the model in `andy.json` or another profile. The default Andy configuration and local providers do not require a paid API key.
+3. Copy `keys.example.json` to `keys.json` and fill in credentials required by your chosen provider. Set the model in `andy.json` or another profile. The default Andy configuration and local providers do not require a paid API key; a [free Andy key](#get-a-free-andy-key) raises the anonymous limits.
 
 4. In terminal/command prompt, run `npm install` from the installed directory
 

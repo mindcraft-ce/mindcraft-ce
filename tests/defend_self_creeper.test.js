@@ -16,7 +16,12 @@ function botWith(mobs) {
         modes: { pause: () => {}, isOn: () => false },
         inventory: { items: () => [] },
         pvp: { attack: mob => { attacked.push(mob.name); mobs.splice(mobs.indexOf(mob), 1); }, stop: () => {} },
-        pathfinder: { setMovements: () => {}, goto: async () => {}, getPathTo: async () => ({ status: 'success', path: [] }) },
+        pathfinder: {
+            setMovements: () => {}, goto: async () => {},
+            // The pathfinder's answer, as one ask (getPathTo) and as the slices of a search (getPathFromTo).
+            getPathTo: async () => ({ status: 'success', path: [] }),
+            getPathFromTo: function* () { yield { result: { status: 'success', path: [] } }; },
+        },
         nearestEntity(match) {
             return mobs.filter(match).sort((a, b) => a.position.distanceTo(this.entity.position) - b.position.distanceTo(this.entity.position))[0] ?? null;
         },

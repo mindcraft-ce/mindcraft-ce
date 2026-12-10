@@ -1,9 +1,53 @@
 import { hasKey, getKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
 
+export const ANDY_API_URL = 'https://andy.mindcraft-ce.com';
+export const ANDY_KEYS_URL = `${ANDY_API_URL}/keys`;
+export const ANDY_ANONYMOUS_NOTICE = `Andy is on the free anonymous limit. Get a free key at ${ANDY_KEYS_URL} to raise it.`;
+
 // Keep batches comfortably below provider-specific item limits while still
 // reducing the request burst during examples/skill initialization.
 const MAX_EMBEDDING_BATCH_SIZE = 64;
+
+/**
+ * The configured Andy key, treating the keys.example.json placeholder as absent. A placeholder left in
+ * keys.json does not hide a key set in the environment.
+ */
+export function andyAPIKey() {
+    const real = key => key && key !== 'optional' ? key : null;
+    return real(hasKey('ANDY_API_KEY') ? getKey('ANDY_API_KEY') : null) ?? real(process.env.ANDY_API_KEY);
+}
+
+/** Whether this environment has a real Andy key. */
+export function hasAndyAPIKey() {
+    return !!andyAPIKey();
+}
+
+/** Whether a profile or any of its role models selects the Andy API. */
+export function usesAndyAPI(profile) {
+    if (!profile || typeof profile !== 'object') return false;
+    if (profile.api === 'andy') return true;
+    return ['model', 'brain_model', 'task_model', 'rp_model', 'code_model', 'vision_model', 'embedding'].some((name) => {
+        const value = profile[name];
+        if (!value) return false;
+        if (typeof value === 'string') return value === 'andy' || value.startsWith('andy/');
+        if (typeof value !== 'object' || Array.isArray(value)) return false;
+        if (value.api === 'andy') return true;
+        return typeof value.model === 'string' && (value.model === 'andy' || value.model.startsWith('andy/'));
+    });
+}
+
+/** The one startup warning, or null when Andy has a key or no profile uses it. */
+export function andyKeyWarning(profiles) {
+    if (hasAndyAPIKey()) return null;
+    if (!Array.isArray(profiles) || !profiles.some(usesAndyAPI)) return null;
+    return [
+        'Andy API: running without ANDY_API_KEY, so this bot uses anonymous access.',
+        '  Anonymous limit: 6 requests a minute, 120 a day.',
+        `  Get a free key at ${ANDY_KEYS_URL}`,
+        '  Add it to keys.json as "ANDY_API_KEY" for 30 requests a minute and 2,000 a day.',
+    ].join('\n');
+}
 
 export class Andy {
     static prefix = 'andy';
@@ -11,10 +55,33 @@ export class Andy {
     constructor(model_name, url, params) {
         this.model_name = model_name || 'auto';
         this.params = params;
-        this.base_url = url || 'https://andy.mindcraft-ce.com';
+        this.base_url = url || ANDY_API_URL;
         this.chat_endpoint = '/api/v1/chat/completions';
         this.embedding_endpoint = '/api/v1/embeddings';
         this.embedding_queue = Promise.resolve();
+        this.rateLimitNotified = false;
+        this.rateLimitNotice = null;
+    }
+
+    /** Give this model a way to say one line in game when the anonymous limit is hit. */
+    setRateLimitNotice(handler) {
+        this.rateLimitNotice = typeof handler === 'function' ? handler : null;
+    }
+
+    // Keep the server's 429 reason and tell the player once per bot session.
+    // Retries and backoff stay exactly as they were.
+    noteRateLimit(err) {
+        if (err?.status !== 429) return;
+        if (hasAndyAPIKey() || this.rateLimitNotified) return;
+        console.warn(`Andy API rate limit: ${err.serverMessage || err.message}`);
+        if (this.rateLimitNotice) {
+            try {
+                if (this.rateLimitNotice(ANDY_ANONYMOUS_NOTICE) === false) return;
+            } catch (noticeError) {
+                console.warn('Could not send the Andy key notice in game:', noticeError?.message || noticeError);
+            }
+        }
+        this.rateLimitNotified = true;
     }
 
     async sendRequest(turns, systemMessage) {
@@ -47,6 +114,7 @@ export class Andy {
                     return await this.sendRequest(turns.slice(1), systemMessage);
                 }
                 console.log(err);
+                this.noteRateLimit(err);
                 const retryable = err.status === 429 || (err.status >= 500 && err.status < 600) || !err.status;
                 if (retryable && attempt < maxAttempts) {
                     const delayMs = Math.min(1000 * 2 ** (attempt - 1), 10000);
@@ -158,22 +226,34 @@ export class Andy {
         return await request;
     }
 
-    async send(endpoint, body) {
+    async send(endpoint, body, { signal } = {}) {
         const url = new URL(endpoint, this.base_url);
         const headers = { 'Content-Type': 'application/json' };
-        const apiKey = hasKey('ANDY_API_KEY') ? getKey('ANDY_API_KEY') : null;
-        if (apiKey && apiKey !== 'optional') {
+        const apiKey = andyAPIKey();
+        if (apiKey) {
             headers['Authorization'] = `Bearer ${apiKey}`;
         }
         const request = new Request(url, {
             method: 'POST',
             headers,
-            body: JSON.stringify(body)
+            body: JSON.stringify(body),
+            signal
         });
         const res = await fetch(request);
         if (!res.ok) {
-            const err = new Error(`Andy API status: ${res.status}`);
+            let code = '';
+            let serverMessage = '';
+            try {
+                const payload = await res.json();
+                code = payload?.error?.code || '';
+                serverMessage = payload?.error?.message || '';
+            } catch {
+                // A non-JSON error still carries its HTTP status.
+            }
+            const err = new Error(serverMessage ? `Andy API status: ${res.status}: ${serverMessage}` : `Andy API status: ${res.status}`);
             err.status = res.status;
+            err.code = code;
+            err.serverMessage = serverMessage;
             throw err;
         }
         return await res.json();
