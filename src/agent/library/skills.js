@@ -184,9 +184,21 @@ export async function smeltItem(bot, itemName, num=1) {
         // Try to place furnace
         let hasFurnace = world.getInventoryCounts(bot)['furnace'] > 0;
         if (hasFurnace) {
+            // Without a spot, or with a furnace that didn't go down, there is nothing to smelt in.
             let pos = world.getNearestFreeSpace(bot, 1, furnaceRange);
-            await placeBlock(bot, 'furnace', pos.x, pos.y, pos.z);
+            if (!pos) {
+                log(bot, `Could not find a free space to place a furnace for ${itemName}.`);
+                return false;
+            }
+            if (!await placeBlock(bot, 'furnace', pos.x, pos.y, pos.z)) {
+                log(bot, `Could not place a furnace for ${itemName}.`);
+                return false;
+            }
             furnaceBlock = world.getNearestBlock(bot, 'furnace', furnaceRange);
+            if (!furnaceBlock) {
+                log(bot, `Could not find the furnace placed for ${itemName}.`);
+                return false;
+            }
             placedFurnace = true;
         }
     }
