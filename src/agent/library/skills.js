@@ -448,7 +448,7 @@ export async function collectBlockResult(bot, blockType, num=1, exclude=null) {
     assertActionOwner(bot);
     const movements = new pf.Movements(bot);
     movements.dontCreateFlow = true;
-    const result = await collectBlocks(bot, blockType, num, {
+    const result = await collectBlocks(bot, mc.normalizeMinecraftName(blockType), num, {
         find: predicate => world.getNearestBlocksWhere(bot, block => predicate(block) &&
             (!block.position || movements.safeToBreak(block) || block.name === 'obsidian'), 64, 128)
             .filter(block => predicate(block) && (movements.safeToBreak(block) || block.name === 'obsidian')),
@@ -659,6 +659,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
      * await skills.placeBlock(bot, "oak_log", p.x + 2, p.y, p.x);
      * await skills.placeBlock(bot, "torch", p.x + 1, p.y, p.x, 'side');
      **/
+    blockType = mc.normalizeMinecraftName(blockType);
     const target_dest = new Vec3(Math.floor(x), Math.floor(y), Math.floor(z));
 
     if (blockType === 'air') {
@@ -779,22 +780,23 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         dirs.push(dir_map['bottom']);
         log(bot, `Unknown placeOn value "${placeOn}". Defaulting to bottom.`);
     }
+    const preferredDirs = new Set(dirs);
     dirs.push(...Object.values(dir_map).filter(d => !dirs.includes(d)));
     // A torch stands on a floor or hangs on a wall, never under a ceiling.
     if (item_name.endsWith('torch')) dirs = dirs.filter(d => d.y !== 1);
 
-    // The first side, in the order of preference, that a block can be built off. A block that does something
-    // when clicked (a chest, a door) comes after the rest, since building off it takes a sneak.
+    // Favor the requested face first. Within each group of faces, use plain supports before clickable ones.
     let clickableSide = null;
-    for (let d of dirs) {
+    for (const d of dirs) {
+        if (clickableSide && !preferredDirs.has(d) && clickableSide.preferred) break;
         const block = bot.blockAt(target_dest.plus(d));
-        if (empty_blocks.includes(block.name)) continue;
+        if (!block || empty_blocks.includes(block.name)) continue;
         const side = { buildOffBlock: block, faceVec: new Vec3(-d.x, -d.y, -d.z) }; // invert
         if (!mc.actsWhenClicked(block.name)) {
             ({ buildOffBlock, faceVec } = side);
             break;
         }
-        clickableSide ??= side;
+        clickableSide ??= { ...side, preferred: preferredDirs.has(d) };
     }
     if (!buildOffBlock && clickableSide) ({ buildOffBlock, faceVec } = clickableSide);
     if (!buildOffBlock) {

@@ -54,9 +54,15 @@ test('a block built off stone is placed without sneaking', async () => {
     assert.equal(controls.sneak, false);
 });
 
-test('a block goes against plain stone before a chest, even when the chest is the preferred side', async () => {
+test('a preferred clickable face wins over a plain fallback face', async () => {
     const { bot, clicks } = builder(dest, 'cobblestone', { '0,-1,0': 'chest', '1,0,0': 'stone' });
     assert.equal(await placeBlock(bot, 'cobblestone', dest.x, dest.y, dest.z), true);
+    assert.deepEqual(clicks, [{ on: 'chest', face: [0, 1, 0], sneaking: true }]);
+});
+
+test('a plain side wins over a clickable side within the requested group', async () => {
+    const { bot, clicks } = builder(dest, 'cobblestone', { '0,0,-1': 'chest', '1,0,0': 'stone' });
+    assert.equal(await placeBlock(bot, 'cobblestone', dest.x, dest.y, dest.z, 'side'), true);
     assert.deepEqual(clicks, [{ on: 'stone', face: [-1, 0, 0], sneaking: false }]);
 });
 

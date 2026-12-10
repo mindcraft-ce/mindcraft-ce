@@ -260,8 +260,14 @@ export function actsWhenClicked(blockName) {
     return ACTS_WHEN_CLICKED.has(blockName) || ACTS_WHEN_CLICKED_ENDINGS.some(ending => blockName.endsWith(ending));
 }
 
+// The game's own names carry a `minecraft:` namespace, which models often write. The data is keyed by the
+// bare name, so the namespace is dropped before a lookup.
+export function normalizeMinecraftName(name) {
+    return typeof name === 'string' && name.startsWith('minecraft:') ? name.slice('minecraft:'.length) : name;
+}
+
 export function getItemId(itemName) {
-    let item = mcdata.itemsByName[itemName];
+    let item = mcdata.itemsByName[normalizeMinecraftName(itemName)];
     if (item) {
         return item.id;
     }
@@ -277,7 +283,7 @@ export function getItemName(itemId) {
 }
 
 export function getBlockId(blockName) {
-    let block = mcdata.blocksByName[blockName];
+    let block = mcdata.blocksByName[normalizeMinecraftName(blockName)];
     if (block) {
         return block.id;
     }
