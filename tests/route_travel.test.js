@@ -690,3 +690,88 @@ test('fetchRoute uses the profile service URL and token, and aborts with the act
     controller.abort(Object.assign(new Error('Action cancelled'), { code: 'interrupted' }));
     await assert.rejects(pending, { code: 'interrupted' });
 });
+
+// ---- arrival is checked against the asked destination ----
+/** The real fetchRoute (and its checks) over a canned service answer. */
+function servedBy(answer) {
+    let n = 0;
+    return (agent, from, to, opts) => fetchRoute(agent, from, to,
+        { ...opts, fetchImpl: async () => ({ ok: true, json: async () => answer(++n, from) }) });
+}
+
+/** A complete answer for a request to x=100 whose final waypoint is stale, at x=50. */
+const staleAnswer = ({ known = true, kind = 'target' } = {}) => ({
+    status: 'complete', distance: 50, remaining: 0, bridges: [], detours: [],
+    target: { x: 100, z: 0, y: known ? 70 : null, known }, waypoints: [{ x: 50, y: 70, z: 0, kind }],
+});
+
+test('a complete route ending at x=50 for a request at x=100 is rejected, not walked or reported', async () => {
+    for (const answer of [staleAnswer(), staleAnswer({ known: false }), staleAnswer({ kind: 'bend' }),
+        { ...completePlan({ x: 50, z: 0 }) }]) {
+        const agent = makeAgent();
+        const deps = makeDeps(agent, { fetchRoute: servedBy(() => answer) });
+        assert.equal(await run(agent, { x: 100, y: 70, z: 0 }, deps), null); // plain pathfinding, as for a bad service
+        assert.equal(deps.goCalls.length, 0);
+    }
+});
+
+test('a stale route after some legs hands the rest to plain pathfinding', async () => {
+    const agent = makeAgent();
+    const first = { ...completePlan({ x: 100, z: 0 }), distance: 100,
+        waypoints: [{ x: 40, y: 70, z: 0, kind: 'bend' }, { x: 100, y: 70, z: 0, kind: 'target' }] };
+    const deps = makeDeps(agent, { fetchRoute: servedBy(n => n === 1 ? first : staleAnswer()) });
+    assert.equal(await run(agent, { x: 100, y: 70, z: 0 }, deps), null);
+    assert.equal(deps.goCalls.length, 1);
+});
+
+test('reaching a final waypoint short of the target is not arrival: the bot walks on to the target', async () => {
+    const agent = makeAgent();
+    const deps = makeDeps(agent, { fetchRoute: async () => staleAnswer() }); // past fetchRoute's checks
+    const result = await run(agent, { x: 100, y: 70, z: 0 }, deps);
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(deps.goCalls.map(c => c.x), [50, 100]);
+    assert.equal(agent.bot.entity.position.x, 100);
+});
+
+test('a bot that stays short of the target is told so, never that it arrived', async () => {
+    const agent = makeAgent();
+    const deps = makeDeps(agent, {
+        fetchRoute: async () => staleAnswer(),
+        goTo: async (bot, x) => { if (x !== 50) return false; bot.entity.position.x = x; return true; },
+    });
+    const result = await run(agent, { x: 100, y: 70, z: 0 }, deps);
+    assert.equal(result.status, 'blocked');
+    assert.equal(result.code, 'not_reached');
+    assert.doesNotMatch(result.text, /You have reached/);
+    assert.match(result.text, /About 50 blocks to go/);
+});
+
+test('a complete route with nothing to walk and no height is not arrival when the bot is far off', async () => {
+    const agent = makeAgent();
+    const deps = makeDeps(agent, { fetchRoute: servedBy(() => ({ status: 'complete', waypoints: [] })) });
+    const result = await run(agent, { x: 100, y: null, z: 0 }, deps);
+    assert.equal(result.code, 'not_reached');
+    assert.doesNotMatch(result.text, /You have reached/);
+});
+
+test('unknown height: a final waypoint at a cell position, and a same-cell answer, are accepted', async () => {
+    const unknown = { status: 'complete', distance: 100, remaining: 0, target: { x: 100, z: 0, y: null, known: false } };
+    // the target waypoint sits a few blocks off: the bot still ends on the asked x,z
+    let agent = makeAgent();
+    let deps = makeDeps(agent, { fetchRoute: servedBy(() => ({ ...unknown, waypoints: [{ x: 96, y: 70, z: 3, kind: 'target' }] })) });
+    let result = await run(agent, { x: 100, y: 70, z: 0 }, deps);
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(deps.goCalls.at(-1), { x: 100, y: 70, z: 0, closeness: 2 });
+    // standing in the target's cell with nothing left to walk, and no height asked
+    agent = makeAgent({ x: 96, z: 0 });
+    deps = makeDeps(agent, { fetchRoute: servedBy(() => ({ ...unknown, waypoints: [] })) });
+    result = await run(agent, { x: 100, y: null, z: 0 }, deps);
+    assert.equal(result.status, 'ok');
+    assert.equal(deps.goCalls.length, 0);
+});
+
+test('fractional coordinates match the floored ones the service answers with', async () => {
+    const agent = makeAgent();
+    const data = await servedBy(() => completePlan({ x: 100, z: -8 }))(agent, { x: 0, z: 0 }, { x: 100.7, z: -7.2 });
+    assert.equal(data.status, 'complete');
+});

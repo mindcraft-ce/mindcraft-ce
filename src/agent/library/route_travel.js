@@ -22,6 +22,7 @@ export const FAR_FALLBACK_DISTANCE = 96;  // when chunk-loaded state is unknown,
 export const ROUTE_TIMEOUT_MS = 4000;     // the service is bounded to 1.5 s of search
 export const WAYPOINT_REACHED = 3;        // horizontal blocks: closer than this counts as already there
 export const LEG_CLOSENESS = 2;           // closeness for intermediate legs
+export const TARGET_SLACK = 6;            // how far a 'target' waypoint may sit from the asked x,z (unknown height: a cell position)
 export const MAX_LEGS = 80;
 export const MAX_CONSECUTIVE_FAILS = 2;
 export const FRONTIER_WAIT_MS = 2500;     // let chunk data catch up before replanning at the edge of the map
@@ -143,6 +144,21 @@ export function shouldRoute(agent, target) {
 }
 
 // ---- service access ----
+/** What is wrong with a route answer for a request to `to` (null when nothing is). */
+function routeFault(data, to) {
+    if (!data.status || !Array.isArray(data.waypoints)
+        || !data.waypoints.every(w => Number.isFinite(w?.x) && Number.isFinite(w?.z))) return 'malformed route';
+    const x = Math.floor(to.x), z = Math.floor(to.z); // what was sent, and what the service echoes
+    const t = data.target;
+    if (Number.isFinite(t?.x) && Number.isFinite(t?.z) && (t.x !== x || t.z !== z)) return 'route is for another target';
+    if (data.waypoints.some(w => w.kind === 'target' && hdist(w.x, w.z, x, z) > TARGET_SLACK)) return 'route ends away from the target';
+    // with a known height, a complete route ends exactly on the target
+    const last = data.waypoints.at(-1);
+    if (data.status === 'complete' && t?.known && Number.isFinite(t.y) && last
+        && (last.kind !== 'target' || last.x !== x || last.z !== z)) return 'route ends away from the target';
+    return null;
+}
+
 export async function fetchRoute(agent, from, to, { fetchImpl = globalThis.fetch, timeoutMs = ROUTE_TIMEOUT_MS, shore = null, shoreFrom = null,
     signal = actionSignal(agent?.bot) } = {}) {
     const q = new URLSearchParams({ x: String(Math.floor(from.x)), z: String(Math.floor(from.z)),
@@ -156,7 +172,8 @@ export async function fetchRoute(agent, from, to, { fetchImpl = globalThis.fetch
     if (!response.ok) throw new Error(`route HTTP ${response.status}`);
     const data = await response.json();
     if (data.unavailable) throw new Error(`route unavailable: ${data.unavailable}`);
-    if (!data.status || !Array.isArray(data.waypoints)) throw new Error('malformed route');
+    const fault = routeFault(data, to);
+    if (fault) throw new Error(fault);
     return data;
 }
 
@@ -570,7 +587,10 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
 
     try {
         claimUnstuck(trip);
-        for (let leg = 0; leg < MAX_LEGS; leg++) {
+        // horizontal distance from the destination that was asked for, whatever the route says
+        const targetDistance = () => hdist(bot.entity.position.x, bot.entity.position.z, target.x, target.z);
+        let leg = 0;
+        for (; leg < MAX_LEGS; leg++) {
             if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
             const pos = bot.entity.position;
             const rem = hdist(pos.x, pos.z, target.x, target.z);
@@ -753,6 +773,8 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
             }
 
             if (isFinal && ok) {
+                // `ok` is about the waypoint: if that is not the target, walk to the target itself below
+                if (targetDistance() > closeness + 1) break;
                 finished = true;
                 const report = trip.report();
                 logTrip(trip, `walked to (${round(target.x)},${round(target.z)}): ${report}`);
@@ -781,12 +803,13 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
             if (debug) console.log(`[route] checks done reason=${reason ?? '-'}`);
             if (reason) return handBack(trip, 'partial', 'handback', reason);
         }
-        // fell out of the loop: either the cell is reached (break) or the leg cap
-        const pos = bot.entity.position;
-        if (hdist(pos.x, pos.z, target.x, target.z) <= Math.max(closeness, WAYPOINT_REACHED) + 4 || plan?.status === 'complete') {
+        // out of the loop: the route has nothing left to walk (break), or the leg cap
+        const cellRange = Math.max(closeness, WAYPOINT_REACHED) + 4;
+        if (targetDistance() <= cellRange || plan?.status === 'complete') {
             const y = Number.isFinite(target.y) ? target.y : (plan?.target?.y ?? null);
-            let ok = y === null;
-            while (!ok) {
+            // with no height to walk to, arriving means standing within the target's cell
+            let ok = y === null && targetDistance() <= cellRange;
+            while (!ok && y !== null) {
                 if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
                 const stopWatch = startWatcher(trip);
                 try {
@@ -806,6 +829,7 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
                 return finish(trip, 'ok', `You have reached (${round(target.x)}, ${y === null ? '?' : round(y)}, ${round(target.z)}). Trip: ${trip.report()}.`);
             }
         }
+        if (leg < MAX_LEGS) return handBack(trip, 'blocked', 'not_reached', trip.alert ?? 'the walk ended short of the target');
         return handBack(trip, 'partial', 'leg_limit', `the trip has taken ${MAX_LEGS} legs without arriving`);
     } catch (error) {
         if (!finished && trip.legs > 0) logTrip(trip, `trip towards (${round(target.x)},${round(target.z)}) was cut short: ${trip.report()}`);
