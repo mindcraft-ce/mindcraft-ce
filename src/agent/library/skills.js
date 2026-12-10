@@ -1119,6 +1119,10 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         log(bot, `Could not find ${username}.`);
         return false;
     }
+    if (player.id === bot.entity.id || player.username === bot.username) {
+        log(bot, `You cannot give items to yourself.`);
+        return false;
+    }
     const available = inventoryCount(bot, itemType);
     if (available === 0) {
         log(bot, `You do not have any ${itemType} to give ${username}.`);
@@ -1186,7 +1190,7 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
     };
     let received = 0;
     const onCollect = (collector, collected) => {
-        if (collector?.username !== username) return; // the bot picking up its own stack is not a gift
+        if (collector?.username !== player.username) return; // count only the resolved recipient
         const id = collected?.id;
         if (id == null) return;
         let count = dropped.get(id);
