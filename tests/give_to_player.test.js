@@ -67,6 +67,21 @@ test('the target player collecting the tossed stack returns true with the exact 
     assert.doesNotMatch(bot.output, /still on the ground|never received/);
 });
 
+test('case-insensitive recipient lookup still credits the actual pickup', async () => {
+    const { bot, player } = makeBot();
+    bot.onToss = (bot, entity) => bot.emit('playerCollect', player, entity);
+    assert.equal(await giveToPlayer(bot, 'dirt', 'smoketester', 3, { collectTimeoutMs: 30, pollMs: 10 }), true);
+    assert.equal(bot.tossed.length, 1);
+});
+
+test('case-insensitive lookup rejects gifts to the bot itself', async () => {
+    const { bot } = makeBot();
+    bot.players.andy = { username: 'andy', entity: bot.entity };
+    assert.equal(await giveToPlayer(bot, 'dirt', 'ANDY', 3), false);
+    assert.match(bot.output, /cannot give items to yourself/i);
+    assert.equal(bot.tossed.length, 0);
+});
+
 test('the bot picking its own stack back up is not counted as a gift', async () => {
     const { bot } = makeBot();
     bot.onToss = (bot, entity) => bot.emit('playerCollect', bot.entity, entity);
