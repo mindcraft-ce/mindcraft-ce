@@ -4,8 +4,8 @@
 // floor at y 1, eye height 1.62) and looks east (+x) toward the thing being tested.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixtureWorld } from './helpers/fixture_world.js';
-import { buildStopsSightTable, createSight, viewDirection, screenOf, screenWidthDegrees, inView, boxInView } from '../src/agent/perception/sight.js';
+import { fixtureWorld } from '../helpers/fixture_world.js';
+import { buildStopsSightTable, createSight, viewDirection, screenOf, screenWidthDegrees, inView, boxInView } from '../../src/agent/perception/sight.js';
 
 const EYE = { x: 0.5, y: 2.62, z: 0.5 };
 

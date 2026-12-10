@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
-import { localImportsOf } from './helpers/local_imports.js';
+import { localImportsOf } from '../helpers/local_imports.js';
 
 const DIR = 'src/agent/perception';
 const MAY_IMPORT = ['src/agent/perception/', 'src/agent/edition/'];

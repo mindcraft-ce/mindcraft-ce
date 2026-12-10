@@ -80,8 +80,8 @@ Edition, so a change in the game's data is met in that one file.
 - **A search has a time budget** (`searchBudgetMs`, 200 ms). A search cut short answers with the nearest it
   found in the part it scanned, counts it (`stats().searchesCut`), and says so in the log at most once a minute.
 
-Tests are `tests/perception_rules.test.js`, `perception_sight.test.js`, `perception_service.test.js` and
-`edition.test.js`, on small worlds built by hand (`tests/helpers/fixture_world.js`);
-`perception_imports.test.js` fails when a file here imports anything but the edition seam.
+Its unit tests are in `tests/perception/`, and the edition seam's in `tests/edition/`, on small worlds built by
+hand (`tests/helpers/fixture_world.js`); `perception_imports.test.js` fails when a file here imports anything but
+the edition seam. `npm test` runs every `tests/**/*.test.js`.
 `node tests/live/perception_smoke.js` runs perception on a real 1.21.11 server: it needs
 `MC_TEST_SERVER_JAR`, and makes no model calls.

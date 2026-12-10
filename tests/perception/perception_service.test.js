@@ -4,9 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import Vec3 from 'vec3';
-import { fixtureWorld, stubBot, NO_BUDGETS } from './helpers/fixture_world.js';
-import { createPerception, describeDirection, soundSubject } from '../src/agent/perception/perception.js';
-import { sightRules } from '../src/agent/perception/rules.js';
+import { fixtureWorld, stubBot, NO_BUDGETS } from '../helpers/fixture_world.js';
+import { createPerception, describeDirection, soundSubject } from '../../src/agent/perception/perception.js';
+import { sightRules } from '../../src/agent/perception/rules.js';
 
 // Strict, but seeing all around: these scenes put things on every side of the bot to test something other
 // than the view. The narrowed view, strict's own, has tests of its own.

@@ -8,9 +8,9 @@ import { Vec3 } from 'vec3';
 import minecraftData from 'minecraft-data';
 import registryFactory from 'prismarine-registry';
 import chunkFactory from 'prismarine-chunk';
-import { editionOf, registerEdition } from '../src/agent/edition/index.js';
-import { javaEdition } from '../src/agent/edition/java.js';
-import { lazyStateTable, scanSection } from '../src/agent/perception/block_scan.js';
+import { editionOf, registerEdition } from '../../src/agent/edition/index.js';
+import { javaEdition } from '../../src/agent/edition/java.js';
+import { lazyStateTable, scanSection } from '../../src/agent/perception/block_scan.js';
 
 const GAME_VERSION = '1.21.11';
 

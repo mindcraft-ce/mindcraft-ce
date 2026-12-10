@@ -51,7 +51,7 @@
         "start": "node main.js",
         "reinstall": "npm run clean:modules && npm ci",
         "clean:modules": "node -e \"const fs=require('fs');if(fs.existsSync('node_modules'))fs.rmSync('node_modules',{recursive:true,force:true});\"",
-        "test": "node --test tests/*.test.js",
+        "test": "node --test \"tests/**/*.test.js\"",
         "test:live:mining": "node tests/live/mining_scenarios.js"
     },
     "devDependencies": {

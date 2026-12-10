@@ -1,7 +1,7 @@
 // The rules of sight: the strict values, the changes they take, and the ones they refuse.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SIGHT_RULES, sightRules, sightRuleFault } from '../src/agent/perception/rules.js';
+import { SIGHT_RULES, sightRules, sightRuleFault } from '../../src/agent/perception/rules.js';
 
 test('with nothing changed, the rules are the strict ones: a survival player\'s own eyes and ears', () => {
     const rules = sightRules();
