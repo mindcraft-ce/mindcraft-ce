@@ -56,11 +56,13 @@ async function everyRequest(agent) {
     const seen = new SeenReporter(agent, { intervalMs: 600000, resyncMs: 0 });
     const feed = new Feed(agent, { seen });
     feed.attach(agent.bot);
-    feed.stop();
-    agent.bot.emit('chunkColumnLoad', { x: 0, z: 0 });
-    await new Promise(resolve => setTimeout(resolve, 30));
-    await seen.flush();
-    seen.stop();
+    try {
+        agent.bot.emit('chunkColumnLoad', { x: 0, z: 0 });
+        await new Promise(resolve => setImmediate(resolve));
+        await seen.flush();
+    } finally {
+        feed.stop();
+    }
     const paths = requests.map(r => new URL(r.url).pathname);
     for (const path of ['/perception', '/position', '/recall', '/chunk_raw', '/seen'])
         assert.ok(paths.includes(path), `${path} was requested`);
