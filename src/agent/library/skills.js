@@ -834,16 +834,25 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         dirs.push(dir_map['bottom']);
         log(bot, `Unknown placeOn value "${placeOn}". Defaulting to bottom.`);
     }
+    const preferredDirs = new Set(dirs);
     dirs.push(...Object.values(dir_map).filter(d => !dirs.includes(d)));
+    // A torch stands on a floor or hangs on a wall, never under a ceiling.
+    if (item_name.endsWith('torch')) dirs = dirs.filter(d => d.y !== 1);
 
-    for (let d of dirs) {
+    // Favor the requested face first. Within each group of faces, use plain supports before clickable ones.
+    let clickableSide = null;
+    for (const d of dirs) {
+        if (clickableSide && !preferredDirs.has(d) && clickableSide.preferred) break;
         const block = bot.blockAt(target_dest.plus(d));
-        if (!empty_blocks.includes(block.name)) {
-            buildOffBlock = block;
-            faceVec = new Vec3(-d.x, -d.y, -d.z); // invert
+        if (!block || empty_blocks.includes(block.name)) continue;
+        const side = { buildOffBlock: block, faceVec: new Vec3(-d.x, -d.y, -d.z) }; // invert
+        if (!mc.actsWhenClicked(block.name)) {
+            ({ buildOffBlock, faceVec } = side);
             break;
         }
+        clickableSide ??= { ...side, preferred: preferredDirs.has(d) };
     }
+    if (!buildOffBlock && clickableSide) ({ buildOffBlock, faceVec } = clickableSide);
     if (!buildOffBlock) {
         log(bot, `Cannot place ${blockType} at ${targetBlock.position}: nothing to place on.`);
         return false;
@@ -884,7 +893,22 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         else {
             await bot.equip(block_item, 'hand');
             await bot.lookAt(buildOffBlock.position.offset(0.5, 0.5, 0.5));
-            await bot.placeBlock(buildOffBlock, faceVec);
+            // A click on a chest, a table, a door or a bed uses it rather than building off it, so the bot
+            // sneaks for that click, as a player would. The sneak it had before is put back after: a bot
+            // may be sneaking for a reason of its own.
+            const wasSneaking = Boolean(bot.getControlState?.('sneak'));
+            const sneak = !wasSneaking && mc.actsWhenClicked(buildOffBlock.name);
+            try {
+                if (sneak) {
+                    bot.setControlState('sneak', true);
+                    // The sneak reaches the server with the next tick; the click must come after it.
+                    if (bot.waitForTicks) await bot.waitForTicks(1);
+                    else await new Promise(resolve => setTimeout(resolve, 50));
+                }
+                await bot.placeBlock(buildOffBlock, faceVec);
+            } finally {
+                if (sneak) bot.setControlState('sneak', false);
+            }
             log(bot, `Placed ${blockType} at ${target_dest}.`);
             await new Promise(resolve => setTimeout(resolve, 200));
             return true;
