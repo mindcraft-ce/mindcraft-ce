@@ -127,7 +127,13 @@ export async function craftRecipe(bot, itemName, num=1) {
 
     //Equip any armor the bot may have crafted.
     //There is probablly a more efficient method than checking the entire inventory but this is all mineflayer-armor-manager provides. :P
-    bot.armorManager.equipAll(); 
+    // It is awaited so the next action doesn't start while the bot is still moving armor around. The craft
+    // has already succeeded, so armor that fails to go on is only reported.
+    try {
+        await bot.armorManager.equipAll();
+    } catch (err) {
+        log(bot, `Could not put on armor: ${err.message}`);
+    }
 
     return true;
 }
