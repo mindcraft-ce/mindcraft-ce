@@ -1499,12 +1499,17 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
         return true;
     }
     
+    // Snow drops nothing without a shovel, but it breaks by hand in a moment, and snowy ground is full of it: a
+    // walk that stopped for snow ended at the first snow layer in its way. So snow is dug whatever is in hand. Only
+    // snow: another block the tool can't harvest still stops the walk, however quickly it would break, since
+    // digging it wastes it (diamond ore with a gold pickaxe breaks in about a second and drops nothing).
+    const SNOW = new Set(['snow', 'snow_block', 'powder_snow']);
     const checkDigProgress = () => {
         if (bot.interrupt_code) return;
         if (bot.targetDigBlock) {
             const targetBlock = bot.targetDigBlock;
             const itemId = bot.heldItem ? bot.heldItem.type : null;
-            if (!targetBlock.canHarvest(itemId)) {
+            if (!targetBlock.canHarvest(itemId) && !SNOW.has(targetBlock.name)) {
                 log(bot, `Pathfinding stopped: Cannot break ${targetBlock.name} with current tools.`);
                 bot.pathfinder.stop();
                 bot.stopDigging();
