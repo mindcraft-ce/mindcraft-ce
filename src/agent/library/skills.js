@@ -1605,6 +1605,9 @@ export async function goToPlayer(bot, username, distance=3) {
 }
 
 
+// How long followPlayer waits for a player who is online but out of view to come into view.
+const FOLLOW_WAIT_MS = 15000;
+
 export async function followPlayer(bot, username, distance=4) {
     assertActionOwner(bot);
     /**
@@ -1615,9 +1618,20 @@ export async function followPlayer(bot, username, distance=4) {
      * @example
      * await skills.followPlayer(bot, "player");
      **/
-    let player = world.getPlayerEntity(bot, username)
-    if (!player)
+    // Give an online player time to come into the bot's view.
+    let player = world.getPlayerEntity(bot, username);
+    for (let waited = 0; !player && world.getPlayerEntry(bot, username) && waited < FOLLOW_WAIT_MS && !bot.interrupt_code; waited += 500) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        player = world.getPlayerEntity(bot, username);
+    }
+    assertActionOwner(bot);
+    if (!player) {
+        if (world.getPlayerEntry(bot, username))
+            log(bot, `${username} is too far away to see. Ask them to come closer, or go to their coordinates.`);
+        else
+            log(bot, `${username} is not online.`);
         return false;
+    }
 
     const move = new pf.Movements(bot);
     move.digCost = 10;
