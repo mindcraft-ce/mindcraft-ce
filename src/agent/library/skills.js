@@ -448,7 +448,7 @@ export async function collectBlockResult(bot, blockType, num=1, exclude=null) {
     assertActionOwner(bot);
     const movements = new pf.Movements(bot);
     movements.dontCreateFlow = true;
-    const result = await collectBlocks(bot, blockType, num, {
+    const result = await collectBlocks(bot, mc.normalizeMinecraftName(blockType), num, {
         find: predicate => world.getNearestBlocksWhere(bot, block => predicate(block) &&
             (!block.position || movements.safeToBreak(block) || block.name === 'obsidian'), 64, 128)
             .filter(block => predicate(block) && (movements.safeToBreak(block) || block.name === 'obsidian')),
@@ -659,6 +659,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
      * await skills.placeBlock(bot, "oak_log", p.x + 2, p.y, p.x);
      * await skills.placeBlock(bot, "torch", p.x + 1, p.y, p.x, 'side');
      **/
+    blockType = mc.normalizeMinecraftName(blockType);
     const target_dest = new Vec3(Math.floor(x), Math.floor(y), Math.floor(z));
 
     if (blockType === 'air') {

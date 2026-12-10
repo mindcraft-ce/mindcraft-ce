@@ -75,3 +75,42 @@ test('a search for no names at all finds nothing and does not complain', async (
     const { bot } = botBesideALog(mc);
     assert.deepEqual(world.getNearestBlocks(bot, [], 16, 1), []);
 });
+
+test('legacy and native commands dispatch canonical collection and placement names', async t => {
+    await loadGameData();
+    const { executeCommand, getCommand } = await import('../src/agent/commands/index.js');
+    const { executeTool } = await import('../src/agent/commands/tool_registry.js');
+    const agent = { blocked_actions: [] };
+    const names = [];
+    for (const command of ['collectBlocks', 'placeHere']) {
+        const action = getCommand('!' + command);
+        const oldPerform = action.perform;
+        t.after(() => { action.perform = oldPerform; });
+        action.perform = (_agent, name) => {
+            names.push(name);
+            return true;
+        };
+        const args = command === 'collectBlocks' ? { type: 'minecraft:oak_log', num: 1 } : { type: 'minecraft:oak_log' };
+        await executeTool(agent, command, args);
+        await executeCommand(agent, command === 'collectBlocks'
+            ? '!collectBlocks("minecraft:oak_log", 1)' : '!placeHere("minecraft:oak_log")');
+    }
+    assert.deepEqual(names, Array(4).fill('oak_log'));
+});
+
+test('coordinate placement uses the canonical name for inventory lookup', async () => {
+    await loadGameData();
+    const { placeBlock } = await import('../src/agent/library/skills.js');
+    const inventoryLookups = [];
+    const bot = {
+        modes: { isOn: mode => mode === 'cheat' },
+        restrict_to_inventory: true,
+        inventory: { findInventoryItem: name => {
+            inventoryLookups.push(name);
+            return name === 'oak_log' ? {} : null;
+        } },
+        chat: () => {},
+    };
+    assert.equal(await placeBlock(bot, 'minecraft:oak_log', 0, 64, 0), true);
+    assert.deepEqual(inventoryLookups, ['oak_log']);
+});
