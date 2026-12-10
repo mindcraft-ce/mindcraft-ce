@@ -242,6 +242,9 @@ export class Feed {
         const now = this.now();
         for (const [key, entry] of [...this.dirty]) {
             if (now - entry.last >= DEBOUNCE_MS || now - entry.first >= MAX_DELAY_MS) {
+                // A chunk sent less than REFORWARD_MS ago keeps its change pending here, and is sent
+                // on the first tick after that, so the map still gets the change.
+                if (now - (this.lastSent.get(key) ?? -Infinity) < REFORWARD_MS) continue;
                 this.dirty.delete(key);
                 this._enqueue(entry.cx, entry.cz, entry.dimension);
             }

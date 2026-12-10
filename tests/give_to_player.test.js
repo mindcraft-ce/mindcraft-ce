@@ -67,6 +67,21 @@ test('the target player collecting the tossed stack returns true with the exact 
     assert.doesNotMatch(bot.output, /still on the ground|never received/);
 });
 
+test('case-insensitive recipient lookup still credits the actual pickup', async () => {
+    const { bot, player } = makeBot();
+    bot.onToss = (bot, entity) => bot.emit('playerCollect', player, entity);
+    assert.equal(await giveToPlayer(bot, 'dirt', 'smoketester', 3, { collectTimeoutMs: 30, pollMs: 10 }), true);
+    assert.equal(bot.tossed.length, 1);
+});
+
+test('case-insensitive lookup rejects gifts to the bot itself', async () => {
+    const { bot } = makeBot();
+    bot.players.andy = { username: 'andy', entity: bot.entity };
+    assert.equal(await giveToPlayer(bot, 'dirt', 'ANDY', 3), false);
+    assert.match(bot.output, /cannot give items to yourself/i);
+    assert.equal(bot.tossed.length, 0);
+});
+
 test('the bot picking its own stack back up is not counted as a gift', async () => {
     const { bot } = makeBot();
     bot.onToss = (bot, entity) => bot.emit('playerCollect', bot.entity, entity);
@@ -145,4 +160,31 @@ test('the bot tosses only from where every level toss lands within reach of a pl
         assert.equal(giveStandingPlan(distance).action, 'backoff', `${distance} blocks off`);
     }
     assert.deepEqual(giveStandingPlan(1.65), { action: 'backoff', distance: 2.9 });
+});
+
+test('a successful floored goal outside the actual toss window leaves inventory untouched', async () => {
+    const { bot } = makeBot({ playerPos: new Vec3(3.7, 64, 0) });
+    const registryFactory = (await import('prismarine-registry')).default;
+    const { setSettings } = await import('../src/agent/settings.js');
+    const { initBot } = await import('../src/utils/mcdata.js');
+    setSettings({ minecraft_version: '1.21.6', host: '127.0.0.1', port: 1, auth: 'offline' });
+    const gameData = initBot('GameData');
+    gameData.on('error', () => {});
+    gameData.emit('login');
+    gameData.end();
+    bot.registry = registryFactory('1.21.6');
+    bot.pathfinder = {
+        getPathFromTo: function* () { yield { result: { status: 'success', path: [] } }; },
+        setMovements() {},
+        goto: async goal => assert.equal(goal.isEnd(bot.entity.position.floored()), true),
+    };
+    assert.equal(await giveToPlayer(bot, 'dirt', 'SmokeTester', 3), false);
+    assert.equal(bot.tossed.length, 0);
+});
+
+test('a recipient who leaves while the bot aims gets no discarded stack', async () => {
+    const { bot } = makeBot();
+    bot.lookAt = async () => { delete bot.players.SmokeTester; };
+    assert.equal(await giveToPlayer(bot, 'dirt', 'SmokeTester', 3), false);
+    assert.equal(bot.tossed.length, 0);
 });
