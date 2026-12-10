@@ -36,7 +36,8 @@ function diggingBot(blockName, heldName = null) {
         stopDigging: () => {},
         pathfinder: {
             *getPathFromTo() { yield { result: { status: 'success', path: [] } }; },
-            setMovements() {},
+            setMovements(movements) { calls.movements = movements; },
+            bestHarvestTool: () => null,
             stop() { calls.stopped = true; },
             goto() {
                 bot.targetDigBlock = block;
@@ -103,4 +104,23 @@ test('snow can\'t be harvested by hand but breaks quickly, which is why the chec
     assert.ok(snow.digTime(null, false, false, false, [], {}) <= 2000);
     assert.ok(!stone.canHarvest(null));
     assert.ok(stone.digTime(null, false, false, false, [], {}) > 2000);
+});
+
+test('route planning leaves out what the walk would stop digging, so it goes round stone it has no pickaxe for', async () => {
+    // The walk is stopped at a block it can't harvest and would take long to break. A plan that digs through one
+    // is stopped at its first block, and planned the same way on every try after: the bot never gets past.
+    const { bot, calls } = diggingBot('snow');
+    await goToPosition(bot, 5, 64, 0, 1);
+    const Block = prismarineBlock(bot.registry);
+    const at = name => Object.assign(Block.fromStateId(bot.registry.blocksByName[name].defaultState, 0), { position: new Vec3(1, 64, 0) });
+    assert.equal(calls.movements.exclusionBreak(at('stone')), 100, 'stone by hand is left out');
+    assert.equal(calls.movements.exclusionBreak(at('snow')), 0, 'snow by hand is dug');
+    assert.equal(calls.movements.exclusionBreak(at('dirt')), 0, 'and dirt, which a hand harvests');
+
+    // With a gold pickaxe, diamond ore is left out too: the walk would stop at it, quick to break as it is.
+    const gold = diggingBot('snow', 'golden_pickaxe');
+    gold.bot.pathfinder.bestHarvestTool = () => gold.bot.heldItem;
+    await goToPosition(gold.bot, 5, 64, 0, 1);
+    assert.equal(gold.calls.movements.exclusionBreak(at('diamond_ore')), 100, 'diamond ore with a gold pickaxe is left out');
+    assert.equal(gold.calls.movements.exclusionBreak(at('stone')), 0, 'stone with one is dug');
 });
