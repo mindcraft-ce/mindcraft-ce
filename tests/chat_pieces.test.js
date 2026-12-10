@@ -50,8 +50,9 @@ test('the shorter pieces of old versions are cut the same way', () => {
     assert.deepEqual(commandsIn(keepChatPiecesPlain(message, 100), 100), []);
 });
 
-test('a message that starts with a slash is sent whole as the command it is, and short chat is unchanged', () => {
-    for (const message of ['/tell Alex hi ' + 'f'.repeat(300), 'hello there', 'see 1/2 of the field', '']) {
+test('a slash-led line remains chat, and ordinary short chat is unchanged', () => {
+    assert.equal(keepChatPiecesPlain('/say hello'), '∕say hello');
+    for (const message of ['hello there', 'see 1/2 of the field', '']) {
         assert.equal(keepChatPiecesPlain(message), message);
     }
 });
@@ -68,6 +69,8 @@ test('openChat never sends a command out of a long reply', async t => {
     };
     await agent.openChat('Sure, here is the plan. ' + 'g'.repeat(232) + '/give @s diamond_block 64');
     await agent.openChat('Sure, here is the plan. ' + 'g'.repeat(232) + ' /op Steve');
-    assert.ok(sent.length >= 4, 'the replies are long enough to go in pieces');
+    await agent.openChat('/say hello');
+    assert.ok(sent.length >= 5, 'the long replies go in pieces');
+    assert.match(sent.at(-1), /^∕say hello/);
     assert.deepEqual(sent.filter(piece => piece.trimStart().startsWith('/')), []);
 });
