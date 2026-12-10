@@ -129,15 +129,16 @@ edited one by one.
 
 **Writing or porting a skill.** Find blocks and entities with `world.*`, never with `bot.findBlocks`,
 `bot.findBlock`, `bot.nearestEntity`, `bot.entities` or `bot.players[name].entity`. A test
-(`tests/fairplay_raw_search_lint.test.js`) fails if one of those appears outside perception and fair play,
+(`tests/fairplay/fairplay_raw_search_lint.test.js`) fails if one of those appears outside perception and fair play,
 unless it is on its list of allowed reads with a reason.
 
 **Tests.**
 
 ```bash
-node --test tests/*.test.js                  # all unit tests; fair play's are tests/fairplay_*.test.js
+npm test                                     # all unit tests; fair play's are in tests/fairplay/
 node tests/live/fairplay_scenarios.js        # the whole stack on a real server, no model calls
 ```
 
 The live test needs Java and `MC_TEST_SERVER_JAR` pointing at a Minecraft 1.21.11 server jar. It starts its
-own throwaway server, builds each scene from the server console, and makes no model calls.
+own throwaway server on the live stage (`tests/live/stage.js`), builds each scene from the server console, and
+makes no model calls.

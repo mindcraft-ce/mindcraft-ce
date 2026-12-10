@@ -6,8 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import settings from '../settings.js';
-import { resolvePolicy } from '../src/agent/fairplay/policy.js';
+import settings from '../../settings.js';
+import { resolvePolicy } from '../../src/agent/fairplay/policy.js';
 
 const spec = JSON.parse(readFileSync('src/mindcraft/public/settings_spec.json', 'utf8'));
 const KEYS = ['fair_play', 'fair_play_custom'];

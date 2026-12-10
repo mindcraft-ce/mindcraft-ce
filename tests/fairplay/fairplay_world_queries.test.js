@@ -3,10 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Vec3 from 'vec3';
-import * as world from '../src/agent/library/world.js';
-import { setWorldQueries } from '../src/agent/library/world_queries.js';
-import { fairQueries, registerFairPlay } from '../src/agent/fairplay/fair_queries.js';
-import { resolvePolicy, blockCategory, allowsRawBlock } from '../src/agent/fairplay/policy.js';
+import * as world from '../../src/agent/library/world.js';
+import { setWorldQueries } from '../../src/agent/library/world_queries.js';
+import { fairQueries, registerFairPlay } from '../../src/agent/fairplay/fair_queries.js';
+import { resolvePolicy, blockCategory, allowsRawBlock } from '../../src/agent/fairplay/policy.js';
 
 // A raw world with things the bot can see (a log in the open) and things it can't (a buried diamond,
 // a chest in a sealed room, a zombie and a player behind a wall).

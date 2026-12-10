@@ -1,7 +1,7 @@
 // Live fair-play scenarios against a real server (no model calls, free to run).
 //   node tests/live/fairplay_scenarios.js [--port=55922] [--mindserver-port=8093]
-// Needs a Minecraft Java 1.21.11 server jar: set MC_TEST_SERVER_JAR, and MC_TEST_JAVA when Java isn't
-// where the fixture looks for it.
+// Needs a Minecraft Java server jar: set MC_TEST_SERVER_JAR, MC_TEST_VERSION when it isn't 1.21.11, and
+// MC_TEST_JAVA when Java isn't where the fixture looks for it. It runs on the stage (stage.js).
 //
 // The unit tests check each rule on hand-built worlds. These check the whole thing put together the way
 // a real agent runs it: fair play installed by its normal hook, CE's real skills and modes, real chunk
@@ -15,19 +15,18 @@
 // reply that asks for two diamond ore, to check the setting itself, from settings to the command.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Vec3 from 'vec3';
 import { io } from 'socket.io-client';
 import rootSettings from '../../settings.js';
 import { setSettings } from '../../src/agent/settings.js';
-import { vanillaFixture, delay, waitFor } from './vanilla_fixture.js';
+import { openStage, delay, waitFor } from './stage.js';
 
 const port = Number(process.argv.find(a => a.startsWith('--port='))?.split('=')[1] || 55922);
 const mindPort = Number(process.argv.find(a => a.startsWith('--mindserver-port='))?.split('=')[1] || 8093);
 const NAME = 'FairPlayer', AGENT = 'FairAgent';
-const GAME_VERSION = '1.21.11';
 const results = [];
 const step = async (name, fn) => {
     const started = Date.now();
@@ -37,10 +36,11 @@ const step = async (name, fn) => {
     console.log(JSON.stringify(result));
 };
 
-const server = await vanillaFixture(port);
+const stage = await openStage({ port });
+const scratch = mkdtempSync(path.join(tmpdir(), 'fairplay-scenarios-')); // the whole agent's profile and replies
 let bot, child, socket, agentLog = '';
 try {
-    setSettings({ ...rootSettings, host: '127.0.0.1', port, minecraft_version: GAME_VERSION, auth: 'offline', fair_play: 'strict' });
+    setSettings({ ...rootSettings, ...stage.settings, fair_play: 'strict' });
     const { initBot } = await import('../../src/utils/mcdata.js');
     const { ActionManager } = await import('../../src/agent/action_manager.js');
     const { initModes } = await import('../../src/agent/modes.js');
@@ -51,8 +51,8 @@ try {
 
     bot = initBot(NAME);
     bot.on('error', error => console.error('Bot error:', error.message));
-    await once(bot, 'spawn');
-    const cmd = server.command;
+    await stage.join(bot);
+    const cmd = stage.cmd;
 
     // The parts of a CE agent that skills, modes and fair play use, without a model behind them.
     const agent = {
@@ -75,8 +75,7 @@ try {
 
     // A stone platform in the air, the bot in the middle facing east, with a pickaxe and some dirt. The land
     // is kept loaded, so the console can rebuild it while no bot is on the server.
-    await cmd('forceload add -16 -16 16 16');
-    await delay(1000);
+    await stage.keepLoaded(-16, -16, 16, 16);
     await cmd('fill -14 69 -14 14 69 14 stone');
     await cmd('fill -14 70 -14 14 82 14 air');
     await cmd(`tp ${NAME} 0.5 70 0.5 -90 0`);
@@ -160,7 +159,7 @@ try {
         await cmd('time set midnight');
         await cmd(`tp ${NAME} 0.5 70 -2.5 180 0`);
         await cmd('fill -3 70 -6 3 73 -6 stone'); // a wall to the north
-        await cmd('summon zombie 0.5 70 -8.5 {NoAI:1b}');
+        await stage.summonStill('zombie', 0.5, 70, -8.5);
         await delay(1500);
         assert.equal(Object.values(bot.entities).filter(e => e.name === 'zombie').length, 1, 'the raw bot knows about the zombie');
         const start = bot.entity.position.clone();
@@ -191,18 +190,18 @@ try {
         await cmd('setblock 7 72 0 diamond_ore');       // inside the lump
         await cmd('setblock -6 70 0 diamond_ore');      // in the open, west
         await cmd('setworldspawn 0 70 0');
-        assert.ok(!server.log.includes('That position is not loaded'), 'the scene was rebuilt');
+        assert.ok(!stage.log.includes('That position is not loaded'), 'the scene was rebuilt');
         // The model's replies, recorded: one call to collect two diamond ore, then plain words.
-        const transcript = path.join(server.dir, 'replies.json');
+        const transcript = path.join(scratch, 'replies.json');
         const said = { role: 'task', text: 'That is all the diamond ore I can see.' };
         writeFileSync(transcript, JSON.stringify([
             { role: 'task', calls: [{ id: 'call-1', name: 'collectBlocks', arguments: { type: 'diamond_ore', num: 2 } }] },
             said, said, said, said,
         ]));
-        const profilePath = path.join(server.dir, 'profile.json');
+        const profilePath = path.join(scratch, 'profile.json');
         writeFileSync(profilePath, JSON.stringify({ name: AGENT, model: { api: 'replay', model: transcript }, embedding: false, use_function_calling: true }));
         child = spawn(process.execPath, ['main.js', '--profiles', profilePath], { env: { ...process.env, SETTINGS_JSON: JSON.stringify({
-            host: '127.0.0.1', port, mindserver_port: mindPort, minecraft_version: GAME_VERSION, auth: 'offline', init_message: '',
+            ...stage.settings, mindserver_port: mindPort, init_message: '',
             num_examples: 0, load_memory: false, fair_play: 'strict',
         }) }, stdio: ['pipe', 'pipe', 'pipe'] });
         child.stdout.on('data', data => { agentLog += data; });
@@ -225,9 +224,7 @@ try {
         assert.match(outcome ?? '', /Broke 1\/2 diamond_ore/, turns.join(' | '));
         await waitFor(() => state?.inventory?.counts?.diamond >= 1, 10000, () => JSON.stringify(state?.inventory?.counts));
         // The server says whether the diamond inside the lump is still there.
-        const passedBefore = (server.log.match(/Test passed/g) || []).length;
-        await cmd('execute if block 7 72 0 minecraft:diamond_ore');
-        await waitFor(() => (server.log.match(/Test passed/g) || []).length > passedBefore, 5000, () => server.log.slice(-600));
+        assert.ok(await stage.isBlock(7, 72, 0, 'diamond_ore'), 'the diamond inside the lump is still there');
         assert.equal(state.inventory.counts.diamond, 1);
         return { diamonds: state.inventory.counts.diamond, outcome };
     });
@@ -244,5 +241,6 @@ try {
     if (socket) await delay(2500);
     socket?.disconnect();
     child?.kill('SIGTERM');
-    await server.stop();
+    await stage.stop();
+    rmSync(scratch, { recursive: true, force: true });
 }
