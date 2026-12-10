@@ -94,4 +94,9 @@ test('lines said close together reach chat at most once every two seconds', asyn
     bot.lastDamageTime = Date.now();
     await updateEvery(t, bot, 300, 1);
     assert.deepEqual(chat, ["I'm on fire!", "I'm dying!"]);
+
+    t.mock.timers.tick(2000);
+    bot.blockAt = () => ({ name: 'fire' });
+    await updateEvery(t, bot, 300, 1);
+    assert.deepEqual(chat, ["I'm on fire!", "I'm dying!"], 'switching lines does not reset the repeat limit');
 });
