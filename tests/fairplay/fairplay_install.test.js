@@ -4,12 +4,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Vec3 from 'vec3';
-import { initModes } from '../src/agent/modes.js';
-import * as world from '../src/agent/library/world.js';
-import { setWorldQueries } from '../src/agent/library/world_queries.js';
-import { installFairPlay } from '../src/agent/fairplay/install.js';
-import { withSearchHint, SEARCH_HINT_NO_MEMORY } from '../src/agent/fairplay/commands.js';
-import { fixtureWorld, stubBot, NO_BUDGETS } from './helpers/fixture_world.js';
+import { initModes } from '../../src/agent/modes.js';
+import * as world from '../../src/agent/library/world.js';
+import { setWorldQueries } from '../../src/agent/library/world_queries.js';
+import { installFairPlay } from '../../src/agent/fairplay/install.js';
+import { withSearchHint, SEARCH_HINT_NO_MEMORY } from '../../src/agent/fairplay/commands.js';
+import { fixtureWorld, stubBot, NO_BUDGETS } from '../helpers/fixture_world.js';
 
 const STRICT = { fair_play: 'strict', host: 'localhost', port: 1 };
 const at = (x, y, z) => new Vec3(x, y, z);
