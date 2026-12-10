@@ -143,8 +143,18 @@ export function getNearestBlocks(bot, block_types=null, distance=8, count=10000)
     else {
         if (!Array.isArray(block_types))
             block_types = [block_types];
+        // A name the game doesn't know is skipped, so a list can name blocks that only some versions have.
+        // When none of the names is known, the search could never find anything: say which names those
+        // were instead, so a misspelled block reads as one rather than as a block that isn't nearby.
+        const unknown = [];
         for(let block_type of block_types) {
-            block_ids.push(mc.getBlockId(block_type));
+            const id = mc.getBlockId(block_type);
+            if (id === null) unknown.push(block_type);
+            else block_ids.push(id);
+        }
+        if (block_ids.length === 0) {
+            if (unknown.length === 0) return [];
+            throw new Error(`Unknown block name${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}. Use the block's own name, such as "oak_log".`);
         }
     }
     return getNearestBlocksWhere(bot, block_ids, distance, count);  
@@ -458,9 +468,8 @@ export function shouldPlaceTorch(bot) {
     if (!bot.modes.isOn('torch_placing') || bot.interrupt_code) return false;
     const pos = getPosition(bot);
     // TODO: check light level instead of nearby torches, block.light is broken
-    let nearest_torch = getNearestBlock(bot, 'torch', 6);
-    if (!nearest_torch)
-        nearest_torch = getNearestBlock(bot, 'wall_torch', 6);
+    // One search for a torch on the ground or on a wall.
+    let nearest_torch = getNearestBlock(bot, ['torch', 'wall_torch'], 6);
     if (!nearest_torch) {
         const block = bot.blockAt(pos);
         let has_torch = bot.inventory.findInventoryItem('torch');
