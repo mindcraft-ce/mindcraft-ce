@@ -48,3 +48,21 @@ test('a free bed is slept in by its head', async () => {
     assert.equal(await goToBed(bot), true);
     assert.deepEqual(slept, [new Vec3(3, 64, 0).toString()]);
 });
+
+test('occupied bed feet cannot crowd a free bed out of the search', async () => {
+    const occupied = Array.from({length: 32}, (_, i) =>
+        javaBed(2 + i % 8 * 2, true).map(block => ({
+            ...block, position: block.position.offset(0, 0, Math.floor(i / 8) * 2),
+        }))).flat();
+    const { bot, slept } = botAmong([...occupied, ...javaBed(25, false)]);
+    assert.equal(await goToBed(bot), true);
+    assert.deepEqual(slept, [new Vec3(26, 64, 0).toString()]);
+});
+
+test('a bed taken while walking is skipped at arrival', async () => {
+    const { bot, slept } = botAmong(javaBed(5, false));
+    bot.blockAt = () => javaBed(5, true)[1];
+    assert.equal(await goToBed(bot), false);
+    assert.deepEqual(slept, []);
+    assert.match(bot.output, /no longer available/);
+});

@@ -1771,24 +1771,27 @@ export async function goToBed(bot) {
      * @example
      * await skills.goToBed(bot);
      **/
-    // The game marks a bed taken on its head half only, so the foot of a taken bed looks free. The search
-    // finds the bed halves not marked taken, and the bot sleeps in the nearest head among them: a foot
-    // found without its head belongs to a bed someone is in.
-    const beds = bot.findBlocks({
-        matching: (block) => {
-            if (!block.name.endsWith('_bed')) return false; // not includes('bed'), which also matches bedrock
-            return (block.getProperties?.() ?? {}).occupied !== true;
-        },
-        maxDistance: 32,
-        count: 32
-    }).filter(position => (bot.blockAt(position)?.getProperties?.() ?? {}).part !== 'foot');
-    if (beds.length === 0) {
+    // Occupancy is recorded on the head half. Discard foot halves before limiting the search.
+    const freeBed = block => {
+        if (!block?.name.endsWith('_bed')) return false;
+        const { part, occupied } = block.getProperties?.() ?? {};
+        return part !== 'foot' && occupied !== true;
+    };
+    const [loc] = bot.findBlocks({ matching: freeBed, maxDistance: 32, count: 1 });
+    if (!loc) {
         log(bot, `Could not find a bed to sleep in.`);
         return false;
     }
-    let loc = beds[0];
-    await goToPosition(bot, loc.x, loc.y, loc.z);
+    if (!await goToPosition(bot, loc.x, loc.y, loc.z)) {
+        log(bot, `Could not reach the bed.`);
+        return false;
+    }
+    assertActionOwner(bot);
     const bed = bot.blockAt(loc);
+    if (!freeBed(bed)) {
+        log(bot, `The bed is no longer available.`);
+        return false;
+    }
     await bot.sleep(bed);
     log(bot, `You are in bed.`);
     bot.modes.pause('unstuck');
