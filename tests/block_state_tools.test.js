@@ -200,3 +200,10 @@ test('cheat placement with explicit states sets both halves of a door or bed', a
     const half=await executeTool(agent,'placeBlockAt',{type:'oak_door',x:1,y:64,z:2,properties:{facing:'east'}});
     assert.equal(half.status,'failed');assert.match(half.text,/other half/);
 });
+
+test('inspectBlocks accepts a namespaced block type like placeBlockAt does', async () => {
+    const {agent}=fixture();
+    const batch=JSON.parse(await executeTool(agent,'inspectBlocks',{x:1,y:64,z:2,radius:0,type:'minecraft:oak_stairs'}));
+    assert.equal(batch.total,1);
+    await assert.rejects(executeTool(agent,'inspectBlocks',{x:1,y:64,z:2,radius:0,type:'oak stairs'}),/exact block type/);
+});
