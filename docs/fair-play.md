@@ -117,7 +117,7 @@ place in the code, so flipping one changes that rule and nothing else.
 
 | Switch | Strict value | Other values |
 |---|---|---|
-| `sight` | `"rays"` | `"open_face"` (a block counts as seen if any side touches a see-through cell), `"all"` (no limit) |
+| `sight` | `"rays"` | `"open_face"` (a block on screen counts as seen if any side touches a see-through cell), `"all"` (no limit) |
 | `ores_through_walls` | `false` | `true` |
 | `containers_through_walls` | `false` | `true` (chests, barrels, furnaces, hoppers) |
 | `stations_through_walls` | `false` | `true` (crafting tables, beds, doors, anvils) |

@@ -374,6 +374,18 @@ test('a narrow view: what is behind the bot is unknown until it turns', () => {
     assert.ok(perception.screenNow(), 'a screen while the view is narrow');
 });
 
+test('a narrow view with open_face sight: an exposed ore behind the bot is unknown until it turns', () => {
+    const rules = sightRules({ sight: 'open_face' }); // the narrowed view, 70, as strict has it
+    const { bot, perception, world } = setup(w => w.set('diamond_ore', 0, 1, 5), { rules });
+    // The stub bot faces north (yaw 0); the ore stands in the open 5 blocks south, right behind it.
+    assert.equal(perception.blockAt(at(0, 1, 5)), null);
+    assert.equal(perception.findBlocks({ matching: diamond(world), maxDistance: 16 }).length, 0);
+    bot.entity.yaw = Math.PI; // turn round to face it
+    bot.entity.pitch = -0.3;
+    assert.equal(perception.blockAt(at(0, 1, 5))?.name, 'diamond_ore');
+    assert.equal(perception.findBlocks({ matching: diamond(world), maxDistance: 16 }).length, 1);
+});
+
 test('a narrow view: a point just behind the bot is touched, not seen', () => {
     const { bot, perception } = setup(() => {}, { rules: NARROW });
     // The bot stands at the origin facing north; the cell just south of it is within touch.
@@ -456,6 +468,7 @@ test('open_face sight sees ore in a sealed cave; ray sight does not', () => {
     const rays = setup(build);
     assert.equal(rays.perception.blockAt(at(11, 2, 0)), null);
     const openFace = setup(build, { rules: sightRules({ sight: 'open_face' }) });
+    openFace.bot.entity.yaw = -Math.PI / 2; // facing east, toward the cave, which a narrowed view needs
     assert.equal(openFace.perception.blockAt(at(11, 2, 0)).name, 'diamond_ore');
 });
 

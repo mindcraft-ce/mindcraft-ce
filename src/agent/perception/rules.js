@@ -7,8 +7,8 @@
 
 export const SIGHT_RULES = Object.freeze({
     sight: 'rays',                    // which blocks count as seen: 'rays' (a straight line from the eye reaches
-                                      // one), 'open_face' (any block in range that touches a cell sight passes through),
-                                      // 'all' (every loaded block)
+                                      // one), 'open_face' (any block in range and on screen that touches a cell sight
+                                      // passes through), 'all' (every loaded block)
     players_through_walls: 'nametag', // 'nametag': a standing player's name tag shows through walls when it is on
                                       // screen. Any other value: a player is seen only as a mob is
     fov_degrees: 70,                  // the game's field-of-view number: the screen's height in degrees, 30 to
