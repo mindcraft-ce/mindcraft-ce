@@ -498,6 +498,13 @@ test('E2: hearing gives what and roughly where, never coordinates, and only with
     assert.equal(perception.heard().length, 0, 'old sounds fade');
 });
 
+test('before the bot is in the world, it has heard nothing, and asking does not fail', () => {
+    const { bot, perception } = setup(() => {});
+    bot.entity = null; // as mineflayer's bot is between login and spawn
+    assert.deepEqual(perception.heard(), []);
+    assert.deepEqual(perception.entities(), []);
+});
+
 test('a listener is told of each sound as it arrives, with direction and band only, never a position', () => {
     const now = clock();
     const { perception } = setup(() => {}, { now });
