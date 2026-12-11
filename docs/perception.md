@@ -21,7 +21,7 @@ Whoever makes a perception gives it the rules to see under (`rules.js`, `sightRu
 | Rule | Strict value | Other values |
 |---|---|---|
 | `sight` | `"rays"`: a straight line from the eye reaches the block | `"open_face"` (any block on screen that touches a cell sight passes through), `"all"` (every loaded block) |
-| `players_through_walls` | `"nametag"`: a standing player's name tag shows through walls when on screen | `true`, `false` |
+| `players_through_walls` | `"nametag"`: a standing player's name tag shows through walls when on screen | `true`, `false`: perception sees a player only as it sees a mob. `true` is left to the caller: fair play's searches find a player through walls under it |
 | `fov_degrees` | `70`: a 16:9 screen 70° tall, about 102° across | `30` to `110`, or `360` for all around |
 | `sight_distance` | `"server"`: whatever is loaded | a number of blocks |
 | `entity_distance` | `64` | blocks |

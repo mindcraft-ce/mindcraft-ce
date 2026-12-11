@@ -358,6 +358,16 @@ test('E3: name tags show standing players through walls within 64 blocks, but no
     assert.deepEqual(perception.entities().map(e => e.username), ['Alex']);
 });
 
+test('under players_through_walls true or false, perception sees a player only as it sees a mob', () => {
+    // Knowing players through walls is left to the caller (fair play's searches); perception applies only 'nametag'.
+    const standing = { id: 9, type: 'player', username: 'Alex', position: at(10.5, 1, 0.5), height: 1.8, eyeHeight: 1.62 };
+    for (const value of [true, false]) {
+        const { perception } = setup(w => w.fill('stone', [4, 1, -6], [4, 6, 6]),
+            { entities: [standing], rules: sightRules({ fov_degrees: 360, players_through_walls: value }) });
+        assert.deepEqual(perception.entities(), [], String(value));
+    }
+});
+
 const NARROW = sightRules({ fov_degrees: 70 });
 
 test('a narrow view: what is behind the bot is unknown until it turns', () => {
