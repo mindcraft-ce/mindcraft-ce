@@ -148,7 +148,9 @@ function couldPass(block, test) {
  *   says whether it remembers open space there; `observeBlock(pos, name, 'observed', stateId)` is told of
  *   a block in view; `observeCell(pos, name)` is told that a remembered cell now holds something else; and
  *   `hidesState(name)`, if it is there, says whether a block remembered by name alone must not claim its
- *   default state (a crop's default is a seedling).
+ *   default state (a crop's default is a seedling); and `keepsState(name)`, if it is there, says whether it
+ *   keeps the state each block of that name was seen in, so a search may find one in a state other than
+ *   the block's resting one.
  *   Without a memory the bot only knows what it touches and sees now
  * @param {function} [options.getStateId] - (x, y, z) => state id or null; defaults to a fast live reader
  * @param {function} [options.getColumn] - (chunkX, chunkZ) => chunk column or null; defaults to the bot's world
@@ -429,11 +431,17 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
             const names = byType ? ids.map(id => bot.registry.blocks[id]?.name).filter(Boolean) : null;
             // Memory holds every block the bot has seen, so it is asked for the nearest few that could
             // match; for a predicate, "could match" is judged per block name on a stand-in block with no
-            // place in the world, as mayMatch judges a state. Each remembered block is then shown to the
-            // predicate where it really is.
+            // place in the world, as mayMatch judges a state (couldPass). Each remembered block is then shown
+            // to the predicate where it really is.
+            //
+            // The stand-in is the block at rest: a crop just planted, a furnace unlit. Where memory keeps the
+            // state each one was seen in, a predicate that turns the resting block away may still take one
+            // of those, so such a name could match when any of its states could.
             const couldMatch = name => {
                 const block = standIn({ name, x: ox, y: oy, z: oz, lastSeen: 0 });
-                return Boolean(block) && couldPass(block, accepts);
+                if (!block) return false;
+                if (couldPass(block, accepts)) return true;
+                return Boolean(memory.keepsState?.(name)) && edition.stateIdsOf(bot.registry.blocksByName[name]).some(mayMatch);
             };
             const entries = memory.recall({ names, point: { x: ox, y: oy, z: oz }, maxDistance, count: count + found.length,
                 accepts: couldMatch });

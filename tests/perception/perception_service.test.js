@@ -43,6 +43,7 @@ function plainMemory(now) {
         observeBlock: (pos, name, provenance, stateId) => note(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z), name, stateId),
         observeCell: (pos, name) => note(pos.x, pos.y, pos.z, name),
         hidesState: name => name === 'wheat',
+        keepsState: () => true, // each block is kept in the state it was shown in
         /** For a test: a block known by its name alone, as one noticed in passing would be. */
         noteByName: (x, y, z, name) => note(x, y, z, name),
     };
@@ -189,6 +190,21 @@ test('memory: a predicate that turns away the cell the bot stands on still finds
     const here = bot.entity.position.floored().toString();
     const matching = block => block.name === 'chest' && (!block.position || block.position.toString() !== here);
     assert.deepEqual(perception.findBlocks({ matching, maxDistance: 32, count: 3 }).map(p => [p.x, p.y, p.z]), [[6, 1, 0]]);
+});
+
+test('memory: a search that asks about a state finds the blocks remembered in that state, out of view', () => {
+    // Wheat at rest is a seedling. Memory keeps the state each crop was seen in, so a search for ripe wheat
+    // finds the ripe one behind the wall, and not the young one beside it.
+    const { world, bot, perception } = setup(w => {
+        w.set('wheat', 6, 1, 0, { age: 7 });
+        w.set('wheat', 8, 1, 0, { age: 2 });
+        w.fill('stone', [4, 1, 3], [10, 5, 8]);
+    });
+    const ripe = block => block.name === 'wheat' && Number(block.getProperties().age) === 7;
+    assert.deepEqual(perception.findBlocks({ matching: ripe, maxDistance: 32, count: 3 }).map(p => p.x), [6], 'in view');
+    bot.moveTo(7.5, 1, 10.5); // behind the wall: both crops are only remembered now
+    assert.ok(perception.blockAt(at(6, 1, 0)).rememberedAt !== undefined, 'only remembered');
+    assert.deepEqual(perception.findBlocks({ matching: ripe, maxDistance: 32, count: 3 }).map(p => p.x), [6]);
 });
 
 test('memory never peeks at the live world: a crop that grew out of sight is remembered as it was', () => {
