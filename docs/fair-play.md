@@ -58,7 +58,8 @@ Details that matter:
   and the buried ones stay where they are.
 - The modes react to a mob only when the bot sees it: self-defense, hunting, cowardice and the idle stare.
 - "Could not find any sand" now means "can't see any". An empty-handed search says so, so the model
-  explores instead of giving up.
+  explores instead of giving up. A result that only sounds like one (an item not in the chest the bot
+  opened, no free space for a crafting table) gets no such sentence: looking round can't help there.
 - A command given a player's name finds them by their name tag, as above.
 
 ## What Strict Filters, and What It Doesn't
