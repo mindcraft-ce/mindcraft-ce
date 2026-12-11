@@ -140,6 +140,12 @@ test('an empty-handed search is explained once: not found means not seen', async
     assert.equal(empty.message, 'Could not find any sand in 64 blocks.' + SEARCH_HINT_NO_MEMORY, 'the action runner adds the sentence');
     assert.equal(withSearchHint({ text: 'There is no furnace nearby and you have no furnace.' }).text.endsWith(SEARCH_HINT_NO_MEMORY), true);
     assert.equal(withSearchHint({ text: 'Collected 3 oak_log.' }).text, 'Collected 3 oak_log.');
+    // Not a search of the world: what a chest holds, room beside the bot, a block it just placed.
+    for (const text of ['Could not find any iron_ingot in the chest.', 'Could not find a free space to place a furnace for iron_ingot.',
+        'Could not find the crafting table placed for stick.', 'Could not find the far shore within range. Face the water and try again.'])
+        assert.equal(withSearchHint({ text }).text, text, text);
+    assert.equal(withSearchHint({ text: 'Opened the chest.\nCould not find any iron_ingot in the chest.\nCould not find a door to use.' }).text
+        .endsWith(SEARCH_HINT_NO_MEMORY), true, 'a search among the lines still gets it');
     const once = withSearchHint(withSearchHint({ text: 'Could not find a chest nearby.' }));
     assert.equal(once.text.split(SEARCH_HINT_NO_MEMORY).length, 2, 'the sentence is not added twice');
     bot.emit('end');
