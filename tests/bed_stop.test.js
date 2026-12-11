@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import Vec3 from 'vec3';
 import { ActionManager } from '../src/agent/action_manager.js';
 import { goToBed } from '../src/agent/library/skills.js';
+import { guardBotActions } from '../src/agent/action_context.js';
 
 // A bot beside a bed, in a world where the night never ends. `events` records how it gets in and out.
 function botBesideABed() {
@@ -66,4 +67,85 @@ test('a sleep that ends with the morning reports success and does not wake the b
     assert.equal(result.status, 'ok');
     assert.match(result.message, /You have woken up\./);
     assert.deepEqual(events, ['sleep']);
+});
+
+// As mineflayer does it: bot.sleep() clicks the bed and waits for the server to say the bot is asleep, and every
+// sleep still waiting resolves on that one message. Getting up is a request too: the bot stays in bed until the
+// server answers it. The bot is guarded the way every real bot is once it spawns, and `events` also records
+// the modes a sleep pauses once it is in bed.
+function botWaitingForTheServer() {
+    const { bot, events } = botBesideABed();
+    bot.sleep = () => { events.push('sleep'); return new Promise(resolve => bot.once('sleep', resolve)); };
+    bot.wake = async () => { if (!bot.isSleeping) throw new Error('already awake'); events.push('wake'); };
+    bot.modes.pause = name => events.push(`pause ${name}`);
+    const server = {
+        putsToBed: () => { bot.isSleeping = true; bot.emit('sleep'); },
+        getsUp: () => { bot.isSleeping = false; },
+    };
+    guardBotActions(bot);
+    return { bot, events, server };
+}
+
+const ticks = () => new Promise(resolve => setTimeout(resolve, 50));
+
+test('a sleep stopped before the server answers does not wake a newer sleep', async () => {
+    const { bot, events, server } = botWaitingForTheServer();
+    const actions = manager(bot);
+    const first = actions.runAction('sleep', () => goToBed(bot));
+    await until(() => events.length === 1);
+    await actions.stop();
+    assert.equal((await first).status, 'cancelled');
+    const second = actions.runAction('sleep', () => goToBed(bot));
+    try {
+        await until(() => events.length === 2);
+        assert.deepEqual(events, ['sleep', 'sleep']);
+        server.putsToBed(); // answers both: the stopped sleep's late answer, and the newer sleep's
+        await ticks();
+        assert.deepEqual(events, ['sleep', 'sleep', 'pause unstuck'], 'the stopped sleep left the newer one in bed');
+        assert.equal(actions.executing, true, 'the newer sleep is still going');
+        await actions.stop();
+        assert.deepEqual(events, ['sleep', 'sleep', 'pause unstuck', 'wake'], 'the newer sleep gets up when it is stopped itself');
+        assert.equal((await second).status, 'cancelled');
+    } finally {
+        server.getsUp();
+    }
+});
+
+test('a sleep stopped before the server answers gets up when the answer comes late', async () => {
+    const { bot, events, server } = botWaitingForTheServer();
+    const actions = manager(bot);
+    const first = actions.runAction('sleep', () => goToBed(bot));
+    await until(() => events.length === 1);
+    await actions.stop();
+    assert.equal((await first).status, 'cancelled');
+    let release;
+    const next = actions.runAction('wait', () => new Promise(resolve => { release = resolve; }));
+    try {
+        await until(() => actions.executing);
+        server.putsToBed(); // the stopped sleep's answer, after the next action began
+        await ticks();
+        assert.deepEqual(events, ['sleep', 'wake'], 'the bed the stopped sleep got into is left once, and the next action keeps its modes');
+    } finally {
+        release?.();
+        await next;
+        server.getsUp();
+    }
+});
+
+test('a stop that lands as the server answers gets the bot up once', async () => {
+    const { bot, events, server } = botWaitingForTheServer();
+    const actions = manager(bot);
+    const running = actions.runAction('sleep', () => goToBed(bot));
+    try {
+        await until(() => events.length === 1);
+        server.putsToBed();
+        const stopping = actions.stop(); // before the sleep has heard the answer
+        assert.deepEqual(events, ['sleep', 'wake'], 'up as the action is let go');
+        await stopping;
+        assert.equal((await running).status, 'cancelled');
+        await ticks();
+        assert.deepEqual(events, ['sleep', 'wake'], 'and only once');
+    } finally {
+        server.getsUp();
+    }
 });
