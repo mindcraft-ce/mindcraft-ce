@@ -43,9 +43,6 @@ export function sectionsInRange(origin, radius, minY, maxY) {
     return out.sort((a, b) => a.minDistSq - b.minDistSq);
 }
 
-// One position object reused for every read, so scanning a section allocates nothing.
-const local = { x: 0, y: 0, z: 0 };
-
 /**
  * Calls `visit(x, y, z, stateId)` for every cell of one section whose block state is wanted.
  *
@@ -63,6 +60,9 @@ export function scanSection(edition, column, cx, sy, cz, minY, wanted, visit) {
     const summary = edition.sectionSummary(column, sy, minY);
     if (summary?.states && !summary.states.some(wanted)) return;
     const baseX = cx * 16, baseY = sy * 16, baseZ = cz * 16;
+    // One position object for every read of this section, so its 4096 reads allocate nothing. It belongs to
+    // this scan alone: `visit` may start another search, which reads with a position of its own.
+    const local = { x: 0, y: 0, z: 0 };
     for (let ly = 0; ly < 16; ly++) {
         local.y = baseY + ly;
         for (let lz = 0; lz < 16; lz++) {
