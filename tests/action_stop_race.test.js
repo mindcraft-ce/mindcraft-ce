@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { ActionManager } from '../src/agent/action_manager.js';
+import { guardBotActions } from '../src/agent/action_context.js';
 
 function manager() {
     const bot = Object.assign(new EventEmitter(), { output: '', interrupt_code: false });
@@ -14,6 +15,26 @@ function manager() {
 }
 const forever = () => new Promise(() => {});
 const ticks = async n => { for (let i = 0; i < n; i++) await Promise.resolve(); };
+
+for (const name of ['look', '_placeBlockWithOptions']) {
+    test(`${name} rejects a late call from a cancelled action`, async () => {
+        let release, error, calls = 0;
+        const bot = Object.assign(new EventEmitter(), { [name]: () => { calls++; return Promise.resolve(); } });
+        const agent = { bot, clearBotLogs() {}, requestInterrupt() {} };
+        guardBotActions(bot);
+        const actions = new ActionManager(agent);
+        const pending = actions.runAction('old', async () => {
+            await new Promise(resolve => { release = resolve; });
+            try { await bot[name](); } catch (e) { error = e; }
+        });
+        while (!release) await new Promise(resolve => setImmediate(resolve));
+        await actions.stop();
+        assert.equal((await pending).status, 'cancelled');
+        await actions.runAction('new', () => bot[name]());
+        release(); await new Promise(resolve => setImmediate(resolve));
+        assert.equal(calls, 1); assert.equal(error?.code, 'interrupted');
+    });
+}
 
 test('a stop while a new action is stopping the old one cancels the new one too', async () => {
     const actions = manager();
