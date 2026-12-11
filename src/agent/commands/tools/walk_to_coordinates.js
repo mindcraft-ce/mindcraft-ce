@@ -31,6 +31,31 @@ export function feetBlock(position) {
     return new Vec3(Math.floor(position.x), Math.floor(position.y + 0.25), Math.floor(position.z));
 }
 
+// Walk to a goal as a player on foot would: no digging, placing, towering,
+// parkour or sprinting, though doors open. The movement settings in place before
+// come back however the walk ends. Resolves with what the pathfinder returns;
+// rejects with its error, a 'stuck' error from the progress watch, or a timeout.
+export async function walkOnFoot(bot, goal, timeoutMs) {
+    const previous=bot.pathfinder.movements;
+    const movements=new pf.Movements(bot);
+    movements.canDig=false; movements.allow1by1towers=false; movements.allowParkour=false;
+    movements.allowSprinting=false; movements.scafoldingBlocks=[]; movements.canOpenDoors=true;
+    let cleaned=false, monitor;
+    const cleanup=()=>{
+        if (cleaned) return; cleaned=true;
+        monitor?.stop();
+        bot.pathfinder.setGoal(null);
+        if (previous) bot.pathfinder.setMovements(previous);
+    };
+    const unregister=onActionCleanup(bot,cleanup);
+    try {
+        assertActionOwner(bot);
+        bot.pathfinder.setMovements(movements);
+        monitor=watchWalkingProgress(bot);
+        return await cancellable(bot,()=>Promise.race([bot.pathfinder.goto(goal),monitor.promise]),timeoutMs,cleanup);
+    } finally { cleanup(); unregister(); }
+}
+
 function nearbyObstacles(bot, target) {
     const p=bot.entity.position, dx=target.x-p.x, dz=target.z-p.z;
     const offsets = Math.abs(dx)>=Math.abs(dz)
@@ -63,29 +88,14 @@ class WalkToCoordinates extends BaseTool {
             if (!bot.blockAt(goalPos)) return toolResult('failed',`Destination is not loaded: ${JSON.stringify(point(goalPos))}.`,'unloaded');
             if (bot.physics?.gravity === 0) return toolResult('blocked','Bot is flying; land before testing a route on foot.','flying');
             const start=point(bot.entity.position), goal=new pf.goals.GoalNear(goalPos.x,goalPos.y,goalPos.z,closeness);
-            const previous=bot.pathfinder.movements;
-            const movements=new pf.Movements(bot);
-            movements.canDig=false; movements.allow1by1towers=false; movements.allowParkour=false;
-            movements.allowSprinting=false; movements.scafoldingBlocks=[]; movements.canOpenDoors=true;
-            let cleaned=false, monitor;
-            const cleanup=()=>{
-                if (cleaned) return; cleaned=true;
-                monitor?.stop();
-                bot.pathfinder.setGoal(null);
-                if (previous) bot.pathfinder.setMovements(previous);
-            };
-            const unregister=onActionCleanup(bot,cleanup);
             let failure;
             try {
-                assertActionOwner(bot);
-                bot.pathfinder.setMovements(movements);
-                monitor=watchWalkingProgress(bot);
-                await cancellable(bot,()=>Promise.race([bot.pathfinder.goto(goal),monitor.promise]),timeoutMs,cleanup);
+                await walkOnFoot(bot,goal,timeoutMs);
                 assertActionOwner(bot);
             } catch (error) {
                 assertActionOwner(bot);
                 failure=error;
-            } finally { cleanup(); unregister(); }
+            }
             const actual=point(bot.entity.position), targetBlock=point(goalPos);
             const reached=goal.isEnd(feetBlock(bot.entity.position));
             const evidence={start,actual,target:targetBlock,closeness,reached};
