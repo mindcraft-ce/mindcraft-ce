@@ -373,9 +373,10 @@ export class Prompter {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(seconds * 1000)]);
         let abort;
         let text, calls;
+        const vision = visionSettings(this.profile, settings);
         try {
             [text, calls] = await this.usage.run(role, () => Promise.race([
-                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal,role, nativeVision:visionSettings(this.profile, settings).nativeVision, buildingTools:visionSettings(this.profile, settings).buildingTools, maxContextImages:visionSettings(this.profile, settings).maxContextImages, maxContextBuildingInspections:this.profile.max_context_building_inspections ?? settings.max_context_building_inspections ?? 2}),
+                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections}),
                 new Promise((_, reject) => {
                     abort = () => reject(signal.reason);
                     signal.addEventListener('abort', abort, {once:true});
@@ -386,7 +387,7 @@ export class Prompter {
             signal.removeEventListener('abort', abort);
             this.pendingControllers.delete(controller);
         }
-        await this._saveLog(prompt, (visionSettings(this.profile, settings).buildingTools ? compactBuildingInspections(structuredClone(messages), 0, {summaries:true}) : messages), JSON.stringify({ text, calls }), 'tools');
+        await this._saveLog(prompt, (vision.buildingTools ? compactBuildingInspections(structuredClone(messages), 0, {summaries:true}) : messages), JSON.stringify({ text, calls }), 'tools');
         return [text.includes('</think>') ? text.split('</think>').pop() : text, calls];
     }
 

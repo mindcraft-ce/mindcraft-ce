@@ -96,7 +96,7 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
     if (buildingTools) compactBuildingInspections(history, maxContextBuildingInspections);
     // Only the explicitly configured Qwen tool-image format is supported. References
     // remain on the in-memory history; base64 exists only in this request copy.
-    let remaining = Math.max(0, Math.min(8, Number.isInteger(maxContextImages) ? maxContextImages : 4));
+    let remaining = maxContextImages;
     let bytesRemaining = 8 * 1024 * 1024;
     for (const turn of nativeVision ? [...history].reverse() : []) {
         const attachments = turn.attachments || [];
