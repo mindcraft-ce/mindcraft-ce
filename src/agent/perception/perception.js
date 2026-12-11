@@ -36,7 +36,7 @@
 // Perception tells the memory of each block it is asked about and sees. Looking around to fill a memory
 // is the memory's own work.
 import Vec3 from 'vec3';
-import { buildStopsSightTable, createSight, inView, screenOf } from './sight.js';
+import { boxInView, buildStopsSightTable, createSight, inView, screenOf } from './sight.js';
 import { lazyStateTable, scanSection, sectionsInRange } from './block_scan.js';
 import { editionOf } from '../edition/index.js';
 
@@ -285,8 +285,10 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
         }
         let seen;
         if (rules.sight === 'open_face') {
+            // No line to the block, but it must still be on screen: some of the cell, as a block seen in part.
             seen = sight.hasOpenFace(x, y, z)
-                && Math.hypot(x + 0.5 - eyeNow.x, y + 0.5 - eyeNow.y, z + 0.5 - eyeNow.z) <= blockSightDistance;
+                && Math.hypot(x + 0.5 - eyeNow.x, y + 0.5 - eyeNow.y, z + 0.5 - eyeNow.z) <= blockSightDistance
+                && (!narrowView || boxInView(eyeNow, x, y, z, x + 1, y + 1, z + 1, viewOpts) !== 'none');
         } else if (sight.blocksSight(x, y, z)) {
             // A solid block with no open side can't be seen from anywhere: six lookups, no rays.
             seen = sight.hasOpenFace(x, y, z) && Boolean(sight.canSeeBlock(eyeNow, x, y, z, viewOpts));
