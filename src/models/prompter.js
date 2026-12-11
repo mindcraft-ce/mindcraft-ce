@@ -406,12 +406,17 @@ export class Prompter {
 
     async requestVision(messages, systemMessage, imageBuffer, role = 'task') {
         const epoch = this.cancelEpoch, roleEpoch = this.roleEpochs.get(role) || 0;
+        const seconds = this.profile.request_timeout_seconds ?? settings.request_timeout_seconds ?? 120;
+        if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('request_timeout_seconds must be positive');
         const controller = new AbortController();
         controller.role = role;
         this.pendingControllers.add(controller);
-        const signal = controller.signal;
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(seconds * 1000)]);
         let abort;
-        const request = Promise.resolve().then(() => this.usage.run(role, () => this.vision_model.sendVisionRequest(messages, systemMessage, imageBuffer, signal)));
+        const request = Promise.resolve().then(() => this.usage.run(role, () => {
+            signal.throwIfAborted();
+            return this.vision_model.sendVisionRequest(messages, systemMessage, imageBuffer, signal);
+        }));
         request.catch(() => {});
         let result;
         try {

@@ -24,8 +24,9 @@ function validateOrientation(targetX, targetY, targetZ, yaw, pitch) {
 async function capture(agent, targetX, targetY, targetZ, yaw, pitch, requestedPosition) {
     const bot = agent.bot, interpreter = agent.vision_interpreter, camera = interpreter?.camera;
     if (!camera) {
-        const error = new Error(`Camera unavailable${interpreter?.cameraError ? ': ' + interpreter.cameraError.message : ''}.`);
-        if (interpreter?.cameraError?.code) error.code = interpreter.cameraError.code;
+        const cameraError = interpreter?.cameraError;
+        const error = new Error(cameraError ? `Camera unavailable: ${cameraError.message}` : 'Camera unavailable.');
+        if (cameraError?.code) error.code = cameraError.code;
         throw error;
     }
     validateOrientation(targetX, targetY, targetZ, yaw, pitch);

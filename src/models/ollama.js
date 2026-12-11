@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { strictFormat } from '../utils/text.js';
 
 export class Ollama {
@@ -22,6 +23,7 @@ export class Ollama {
         let finalRes = null;
 
         while (attempt < maxAttempts) {
+            signal?.throwIfAborted();
             attempt++;
             console.log(`Awaiting ${this.constructor.prefix} response... (model: ${model}, attempt: ${attempt})`);
             let res;
@@ -37,6 +39,7 @@ export class Ollama {
                 }
                 res = apiResponse.message.content;
             } catch (err) {
+                signal?.throwIfAborted();
                 if (err.message.toLowerCase().includes('context length') && turns.length > 1) {
                     console.log('Context length exceeded, trying again with shorter context.');
                     return await this.sendRequest(turns.slice(1), systemMessage, imageBuffer, signal);
@@ -46,7 +49,7 @@ export class Ollama {
                 if (retryable && attempt < maxAttempts) {
                     const delayMs = Math.min(1000 * 2 ** (attempt - 1), 10000);
                     console.log(`Ollama request failed (${err.status ?? 'network error'}), retrying in ${delayMs}ms...`);
-                    await new Promise(resolve => setTimeout(resolve, delayMs));
+                    await delay(delayMs, undefined, { signal });
                     continue;
                 }
                 res = 'My brain disconnected, try again.';

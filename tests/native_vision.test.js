@@ -16,6 +16,7 @@ import { Vec3 } from 'vec3';
 import ChunkColumn from 'prismarine-chunk';
 import { assertSupportedViewerVersion, resolveViewerVersion } from '../src/agent/vision/camera.js';
 import { Prompter } from '../src/models/prompter.js';
+import { Ollama } from '../src/models/ollama.js';
 
 class QwenMock { static prefix = 'qwen'; }
 const image = (file) => ({type:'image',mimeType:'image/jpeg',path:file});
@@ -356,4 +357,46 @@ test('real Prompter cancellation consumes a late vision rejection', async t => {
     await new Promise(resolve=>setImmediate(resolve));
     assert.deepEqual(unhandled,[]);
     assert.equal(saved.some(args=>JSON.stringify(args).includes('late provider failure')),false);
+});
+
+test('separate vision respects the configured request timeout', {timeout: 1000}, async t => {
+    const watchdog = setTimeout(() => {}, 1000);
+    t.after(() => clearTimeout(watchdog));
+    let providerSignal;
+    const prompter = Object.assign(Object.create(Prompter.prototype), {
+        profile: {request_timeout_seconds: 0.05},
+        cancelEpoch: 0,
+        roleEpochs: new Map(),
+        pendingControllers: new Set(),
+        usage: {run: (_role, callback) => callback()},
+        vision_model: {
+            sendVisionRequest(_messages, _system, _image, signal) {
+                providerSignal = signal;
+                return new Promise(() => {});
+            },
+        },
+    });
+
+    await assert.rejects(prompter.requestVision([], 'Describe this scene.', Buffer.alloc(0)), {name: 'TimeoutError'});
+    assert.equal(providerSignal.aborted, true);
+    assert.equal(prompter.pendingControllers.size, 0);
+});
+
+test('cancelled Ollama vision requests stop during retry backoff', {timeout: 1000}, async () => {
+    const model = new Ollama('vision-test');
+    const firstAttempt = Promise.withResolvers();
+    const controller = new AbortController();
+    let attempts = 0;
+    model.send = async () => {
+        attempts++;
+        firstAttempt.resolve();
+        throw Object.assign(new Error('Service unavailable'), {status: 503});
+    };
+
+    const request = model.sendVisionRequest([], 'Describe this scene.', Buffer.alloc(0), controller.signal);
+    await firstAttempt.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    await assert.rejects(request, {name: 'AbortError'});
+    assert.equal(attempts, 1);
 });
