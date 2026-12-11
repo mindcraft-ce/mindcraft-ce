@@ -7,9 +7,9 @@ import { Prompter } from '../src/models/prompter.js';
 import { setSettings } from '../src/agent/settings.js';
 import { clearPerceptionCache } from '../src/agent/topography/service.js';
 
-// The topography guide ($TOPO_GUIDE) is in the default templates and the map block
-// ($TOPOGRAPHY) follows the conversation with the rest of the bot's state. Both render
-// when the layer is on, and leave prompts untouched when `cartography_enabled: false`.
+// The topography prompt hooks ($TOPOGRAPHY / $TOPO_GUIDE) must be present in the
+// default templates, render when the layer is on, and leave prompts untouched
+// (identical to CE develop) when `cartography_enabled: false`.
 
 const root = process.cwd();
 const temporary = mkdtempSync(path.join(tmpdir(), 'mindcraft-prompts-'));
@@ -33,7 +33,7 @@ function make(profile = {}) {
     clearPerceptionCache();
     const agent = {
         name: 'TestBot', history: { memory: 'old-memory' }, blocked_actions: [],
-        bot: { entity: { position: { x: 0, y: 64, z: 0 } }, game: { dimension: 'overworld' }, inventory: {} },
+        bot: { entity: { position: { x: 0, y: 64, z: 0 } }, game: { dimension: 'overworld' } },
     };
     return new Prompter(agent, { name: 'TestBot', model: 'ollama/test', cooldown: 0, ...profile });
 }
@@ -47,25 +47,23 @@ async function render(prompter, template) {
 }
 const STRAY = /\$[A-Z][A-Z_]{2,}/;
 
-test('default prompts carry the guide, and leave the map block to the state after the conversation', () => {
+test('default prompts carry both topography placeholders', () => {
     const p = make();
     for (const key of ['conversing', 'coding'])
-        assert.ok(!p.profile[key].includes('$TOPOGRAPHY'), `${key} template names $TOPOGRAPHY`);
+        assert.ok(p.profile[key].includes('$TOPOGRAPHY'), `${key} template lacks $TOPOGRAPHY`);
     assert.ok(p.profile.conversing.includes('$TOPO_GUIDE'));
 });
 
-test('topography on: the state renders the block and the prompt the compass guide', async () => {
+test('topography on: prompts render the block and the compass guide', async () => {
     const p = make({ cartography_enabled: true });
     const out = await render(p, p.profile.conversing);
-    assert.doesNotMatch(out, /TOPOGRAPHY 16x16 chunks/);
+    assert.match(out, /TOPOGRAPHY 16x16 chunks/);
     assert.match(out, /North is -Z/);
     assert.match(out, /use !overview/);
     assert.doesNotMatch(out, STRAY);
     const coding = await render(p, p.profile.coding);
+    assert.match(coding, /TOPOGRAPHY 16x16 chunks/);
     assert.doesNotMatch(coding, STRAY);
-    const state = (await p.withState([{ role: 'user', content: 'hi' }], ['$TOPOGRAPHY'])).at(-1);
-    assert.equal(state.role, 'user');
-    assert.match(state.content, /TOPOGRAPHY 16x16 chunks/);
 });
 
 test('topography off: prompts render exactly as CE develop (no terrain text)', async () => {

@@ -24,7 +24,12 @@ const __dirname = path.dirname(__filename);
 // kept out of every system prompt and sent after the conversation, as its latest message (withState). The
 // system prompt and the conversation before them then stay the same from one request to the next, and a
 // provider that reuses the unchanged start of a request from its cache can reuse all of it.
+// A request sends the blocks its template names, and no others, so a profile that leaves one out still goes
+// without it. Only where they are sent changes.
 const STATE_BLOCKS = ['$STATS', '$TOPOGRAPHY', '$INVENTORY'];
+// The native tool path has always sent the stats and inventory after the conversation, whatever its
+// template names.
+const TOOL_STATE_BLOCKS = ['$STATS', '$INVENTORY'];
 const STATE_HEADING = 'CURRENT STATE (fresh, takes precedence over older observations):';
 
 export class Prompter {
@@ -320,8 +325,13 @@ export class Prompter {
         return prompt;
     }
 
-    // Fills a template as a system prompt. The default templates leave out the per-turn blocks; a profile's
-    // own template may still name them, and they are dropped from it here, since withState sends them.
+    // The per-turn blocks a template names: the ones to send with it, after the conversation.
+    stateBlocksIn(template) {
+        return STATE_BLOCKS.filter(block => (template || '').includes(block));
+    }
+
+    // Fills a template as a system prompt. The per-turn blocks it names are dropped from it here; withState
+    // sends them after the conversation instead.
     async renderSystemPrompt(template, messages, examples = null) {
         let prompt = template || '';
         for (const block of STATE_BLOCKS) prompt = prompt.replaceAll(block, '');
@@ -330,8 +340,8 @@ export class Prompter {
 
     // Returns the messages with the bot's current state added after them, as the latest message. `blocks`
     // picks which of the per-turn blocks to send. Before the bot is in the world there is no state to send.
-    async withState(messages, blocks = STATE_BLOCKS) {
-        if (!this.agent.bot?.entity?.position || !this.agent.bot?.inventory) return messages;
+    async withState(messages, blocks) {
+        if (!blocks.length || !this.agent.bot?.entity?.position || !this.agent.bot?.inventory) return messages;
         const parts = [];
         for (const block of blocks) {
             const text = (await this.replaceStrings(block, [])).trim();
@@ -367,7 +377,8 @@ export class Prompter {
         if (source === 'brain' && this.model_selection.enabled) prompt += '\nTask model choices: ' + JSON.stringify(
             (this.model_selection.models || []).filter(m => m.enabled !== false).map(m => ({id:m.id,notes:m.notes,scores:m.scores})));
         return await this.requestTools(messages, prompt, tools, response_format,
-            source === 'brain' ? this.brain_model : source === 'rp' ? this.rp_model : this.chat_model, source);
+            source === 'brain' ? this.brain_model : source === 'rp' ? this.rp_model : this.chat_model, source,
+            { stateBlocks: this.stateBlocksIn(this.profile[key]) });
     }
 
     selectTaskModel(id) {
@@ -383,12 +394,13 @@ export class Prompter {
         return this.task_models.get(id);
     }
 
-    async requestTools(messages, prompt, tools = [], response_format = null, model = this.chat_model, role = 'task') {
+    // `stateBlocks`: the per-turn blocks the prompt's template named, sent with the stats and inventory.
+    async requestTools(messages, prompt, tools = [], response_format = null, model = this.chat_model, role = 'task',
+        { stateBlocks = [] } = {}) {
         const epoch = this.cancelEpoch, roleEpoch = this.roleEpochs.get(role) || 0;
         await this.checkCooldown();
-        // The RP voice only rewords chat, so it gets no map of the land.
         const requestMessages = await this.withState(messages,
-            role === 'rp' ? STATE_BLOCKS.filter(block => block !== '$TOPOGRAPHY') : STATE_BLOCKS);
+            STATE_BLOCKS.filter(block => TOOL_STATE_BLOCKS.includes(block) || stateBlocks.includes(block)));
         if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0)) throw new Error('Request cancelled');
         const seconds = this.profile.request_timeout_seconds ?? settings.request_timeout_seconds ?? 120;
         if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('request_timeout_seconds must be positive');
@@ -477,7 +489,7 @@ export class Prompter {
             }
 
             const prompt = await this.renderSystemPrompt(this.profile.conversing, messages, this.convo_examples);
-            const request = await this.withState(messages);
+            const request = await this.withState(messages, this.stateBlocksIn(this.profile.conversing));
             let generation;
 
             try {
@@ -526,7 +538,7 @@ export class Prompter {
         let prompt, request, resp;
         try {
             prompt = await this.renderSystemPrompt(this.profile.coding, messages, this.coding_examples);
-            request = await this.withState(messages);
+            request = await this.withState(messages, this.stateBlocksIn(this.profile.coding));
             resp = await this.usage.run('coding', () => this.code_model.sendRequest(request, prompt));
         }
         finally { this.awaiting_coding = false; }

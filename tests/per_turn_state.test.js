@@ -10,7 +10,8 @@ import { clearPerceptionCache } from '../src/agent/topography/service.js';
 
 // The stats, the inventory and the map block change on every turn. They are sent after the conversation, as
 // its latest message, so the system prompt stays the same from turn to turn and a provider can reuse the
-// unchanged start of a request from its cache. Every prompt mode still gets them.
+// unchanged start of a request from its cache. Every prompt mode still gets the blocks its template names,
+// and only those.
 
 const root = process.cwd();
 const temporary = mkdtempSync(path.join(tmpdir(), 'mindcraft-per-turn-state-'));
@@ -145,7 +146,8 @@ test('brain and task agents: the state follows the conversation', async () => {
     // The task agent's system prompt is its template, filled in once, ahead of its objective.
     const task = async () => {
         const header = await prompter.renderSystemPrompt(prompter.profile.task_agent, []);
-        await prompter.requestTools(conversation, `${header}\nObjective: come here`, [], null, prompter.task_model);
+        await prompter.requestTools(conversation, `${header}\nObjective: come here`, [], null, prompter.task_model, 'task',
+            { stateBlocks: prompter.stateBlocksIn(prompter.profile.task_agent) });
     };
     const [taskFirst, taskSecond] = await twoTurns(agent, sent, task);
     assertStateAfterConversation(taskFirst, taskSecond);
@@ -163,6 +165,42 @@ test('a profile template that still names the per-turn blocks sends them once, a
     const [first, second] = await twoTurns(agent, sent, () => prompter.promptConvo(conversation));
     assertStateAfterConversation(first, second);
     assert.match(second.system, /^You are TestBot\./);
+});
+
+test('a profile that leaves out the per-turn blocks is sent none of them', async () => {
+    const conversing = 'You are $NAME.\nConversation Begin:';
+    const { prompter, agent, sent } = make({ use_function_calling: false, conversing });
+    await twoTurns(agent, sent, () => prompter.promptConvo(conversation));
+    for (const request of sent) {
+        assert.deepEqual(request.messages, conversation, 'no state message is added');
+        assert.equal(request.system, 'You are TestBot.\nConversation Begin:');
+    }
+});
+
+test('a profile that names only some of the blocks is sent only those', async () => {
+    const coding = 'You are $NAME.\n$STATS\nConversation:';
+    const { prompter, agent, sent } = make({ use_function_calling: false, coding });
+    const [, second] = await twoTurns(agent, sent, () => prompter.promptCoding(conversation));
+    const state = second.messages.at(-1).content;
+    assert.match(state, /STATS health 5/);
+    assert.doesNotMatch(state, /INVENTORY/);
+    assert.doesNotMatch(state, MAP_BLOCK);
+});
+
+test('the native tool path still sends the stats and inventory a template leaves out, as on develop', async () => {
+    const { prompter, agent, sent } = make({ use_function_calling: true, conversing: 'You are $NAME.' });
+    const [, second] = await twoTurns(agent, sent, () => prompter.promptTools(conversation, []));
+    const state = second.messages.at(-1).content;
+    assert.match(state, /STATS health 5/);
+    assert.match(state, /INVENTORY diamond: 3/);
+    assert.doesNotMatch(state, MAP_BLOCK, 'the map only comes when the template names it');
+});
+
+test('the code agents\' requests get the stats and inventory, but no map, as on develop', async () => {
+    const { prompter, agent, sent } = make({ use_function_calling: true });
+    const [first, second] = await twoTurns(agent, sent,
+        () => prompter.requestTools(conversation, 'Write code.', [], null, prompter.code_model));
+    assertStateAfterConversation(first, second, { map: false });
 });
 
 test('without a bot in the world, no state is added', async () => {

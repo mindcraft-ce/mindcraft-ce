@@ -32,10 +32,11 @@ export class TaskAgent {
                 ||this.agent.prompter.task_model||this.agent.prompter.chat_model;
             const template=this.agent.prompter.profile.task_agent||'';
             const header=template?await this.agent.prompter.renderSystemPrompt(template,[]):'';
+            this.stateBlocks=template?this.agent.prompter.stateBlocksIn(template):[];
             const prompt=`${header}\n${systemPrompt}\nUse native tools. Call taskDone when the assigned objective is verified complete, or taskBlocked with a specific blocker.\nObjective: ${description}`;
             return await this.runLoop([{role:'user',content:description}],prompt,false);
         } finally {
-            this.is_running=false;this.currentTaskDescription=null;this.currentStep=0;
+            this.is_running=false;this.currentTaskDescription=null;this.currentStep=0;this.stateBlocks=[];
         }
     }
     async runLoop(history,prompt=null,conversation=true,shouldInterrupt=()=>false,maxSteps=settings.agent_max_steps??50) {
@@ -65,7 +66,7 @@ export class TaskAgent {
                 narrator.startThinking();
                 const [text,calls]=conversation
                     ?await this.agent.prompter.promptTools(history,definitions)
-                    :await this.agent.prompter.requestTools(history,prompt,definitions,null,this.model||this.agent.prompter.task_model||this.agent.prompter.chat_model);
+                    :await this.agent.prompter.requestTools(history,prompt,definitions,null,this.model||this.agent.prompter.task_model||this.agent.prompter.chat_model,'task',{stateBlocks:this.stateBlocks||[]});
                 narrator.endThinking();
                 if(this.cancelJob||shouldInterrupt()) break;
                 history.push(toolCallMessage(text,calls));
