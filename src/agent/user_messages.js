@@ -14,7 +14,7 @@ const resource = call => {
 };
 const placement = call => ['placeHere', 'placeBlockAt'].includes(call?.name);
 const torch = call => /torch/.test(call?.arguments?.type || '');
-const movement = call => ['goToCoordinates','goToPlayer','goToRememberedPlace','moveAway','searchForBlock','searchForEntity','followPlayer'].includes(call?.name);
+const movement = call => ['goToCoordinates','walkToCoordinates','goToPlayer','goToRememberedPlace','moveAway','searchForBlock','searchForEntity','followPlayer'].includes(call?.name);
 
 export function actionMessage(call, {complete = false, result} = {}) {
     const name = call?.name;

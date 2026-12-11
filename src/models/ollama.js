@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { strictFormat } from '../utils/text.js';
 
 export class Ollama {
@@ -10,7 +11,7 @@ export class Ollama {
         this.embedding_endpoint = '/api/embed';
     }
 
-    async sendRequest(turns, systemMessage, imageBuffer = null) {
+    async sendRequest(turns, systemMessage, imageBuffer = null, signal) {
         let model = this.model_name || 'sweaterdog/andy-4:micro-q8_0';
         let messages = strictFormat(turns.map(turn => ({ ...turn })));
         messages.unshift({ role: 'system', content: systemMessage });
@@ -22,6 +23,7 @@ export class Ollama {
         let finalRes = null;
 
         while (attempt < maxAttempts) {
+            signal?.throwIfAborted();
             attempt++;
             console.log(`Awaiting ${this.constructor.prefix} response... (model: ${model}, attempt: ${attempt})`);
             let res;
@@ -31,22 +33,23 @@ export class Ollama {
                     messages: messages,
                     stream: false,
                     ...(this.params || {})
-                });
+                }, {signal});
                 if (typeof apiResponse?.message?.content !== 'string') {
                     throw new Error('Ollama returned no chat message.');
                 }
                 res = apiResponse.message.content;
             } catch (err) {
+                signal?.throwIfAborted();
                 if (err.message.toLowerCase().includes('context length') && turns.length > 1) {
                     console.log('Context length exceeded, trying again with shorter context.');
-                    return await this.sendRequest(turns.slice(1), systemMessage, imageBuffer);
+                    return await this.sendRequest(turns.slice(1), systemMessage, imageBuffer, signal);
                 }
                 console.log(err);
                 const retryable = err.status === 429 || (err.status >= 500 && err.status < 600) || !err.status;
                 if (retryable && attempt < maxAttempts) {
                     const delayMs = Math.min(1000 * 2 ** (attempt - 1), 10000);
                     console.log(`Ollama request failed (${err.status ?? 'network error'}), retrying in ${delayMs}ms...`);
-                    await new Promise(resolve => setTimeout(resolve, delayMs));
+                    await delay(delayMs, undefined, { signal });
                     continue;
                 }
                 res = 'My brain disconnected, try again.';
@@ -101,7 +104,7 @@ export class Ollama {
         return await res.json();
     }
 
-    async sendVisionRequest(messages, systemMessage, imageBuffer) {
-        return await this.sendRequest(messages, systemMessage, imageBuffer);
+    async sendVisionRequest(messages, systemMessage, imageBuffer, signal) {
+        return await this.sendRequest(messages, systemMessage, imageBuffer, signal);
     }
 }

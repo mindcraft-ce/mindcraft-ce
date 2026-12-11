@@ -17,6 +17,24 @@ function create(profile = {}, settings = {}) {
     return new Prompter(agent, {name: 'TestBot', model: 'ollama/test', cooldown: 0, ...profile});
 }
 
+test('Brain sees available vision tool descriptions and no unavailable alternatives', async () => {
+    const prompter=create({native_vision:true},{allow_vision:true});
+    prompter.agent.prompter=prompter;
+    prompter.replaceStrings=prompt=>Promise.resolve(prompt);
+    prompter.requestTools=(_messages,prompt)=>Promise.resolve(prompt);
+    let prompt=await prompter.handleRequest('brain');
+    assert.match(prompt,/Available Task vision tool descriptions:/);
+    assert.match(prompt,/observePlayer/);
+    assert.match(prompt,/observePosition/);
+    assert.doesNotMatch(prompt,/lookAtPlayer/);
+    prompter.agent.blocked_actions=['!observePlayer'];
+    prompt=await prompter.handleRequest('brain');
+    assert.match(prompt,/Available Task vision tool descriptions:/);
+    assert.doesNotMatch(prompt,/observePlayer/);
+    prompter.profile.native_vision=false;
+    assert.doesNotMatch(await prompter.handleRequest('brain'),/Available Task vision tool descriptions:/);
+});
+
 test('explicit legacy opt-out preserves develop prompts', () => {
     const prompter = create({use_function_calling:false});
     const defaults = JSON.parse(readFileSync(new URL('../profiles/defaults/_default.json', import.meta.url)));
@@ -93,4 +111,20 @@ test('cancellation during cooldown prevents a late provider request from startin
     const pending=prompter.requestTools([], 'system',[],null,model,'task');
     prompter.cancelPending('task');release();
     await assert.rejects(pending,/cancelled/);assert.equal(calls,0);
+});
+test('a reply to a player survives a newer prompt, and a reply to a bot does not',async()=>{
+    const prompter=create({use_function_calling:false});
+    prompter.replaceStrings=prompt=>Promise.resolve(prompt);
+    const later=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    const answering=(first,second)=>{let calls=0;return {sendRequest:async()=>{calls++;if(calls===1){await later(30);return first;}return second;}};};
+    prompter.chat_model=answering('Reply to the player','Newer reply');
+    const toPlayer=prompter.promptConvo([{role:'user',content:'hello'}],true);
+    await later(5);
+    const newer=prompter.promptConvo([{role:'user',content:'hello'}]);
+    assert.equal(await toPlayer,'Reply to the player');assert.equal(await newer,'Newer reply');
+    prompter.chat_model=answering('Reply to the bot','Newer reply');
+    const toBot=prompter.promptConvo([{role:'user',content:'hello'}]);
+    await later(5);
+    const newerStill=prompter.promptConvo([{role:'user',content:'hello'}]);
+    assert.equal(await toBot,'');assert.equal(await newerStill,'Newer reply');
 });

@@ -2,6 +2,7 @@ import { executorCodeAgentResponseFormat } from './responseFormat.js';
 import { listAugments } from './code.js';
 import { createLogger } from '../../utils/logger.js';
 import settings from '../settings.js';
+import { visionSettings } from '../vision/vision_settings.js';
 import * as skills from '../library/skills.js';
 import * as world from '../library/world.js';
 import { Vec3 } from 'vec3';
@@ -50,6 +51,10 @@ export class ExecutorCodeAgent {
 
             try {
                 const result = await this._executeCode(response.function_body);
+                if (visionSettings(this.agent.prompter.profile, settings).buildingTools && result?.status && !['ok', 'partial'].includes(result.status)) {
+                    log.warn('Execution stopped:', result.text);
+                    return result;
+                }
                 log.info('Execution succeeded.');
                 return result || 'Code executed successfully.';
             } catch (error) {
@@ -113,6 +118,11 @@ export class ExecutorCodeAgent {
             { timeout: settings.code_timeout_mins }
         );
 
+        // The action manager captures exceptions and returns a structured
+        // failure. Preserve it instead of reporting the error text as success.
+        // Do not retry here: the code may already have changed the world.
+        if (visionSettings(this.agent.prompter.profile, settings).buildingTools && code_return.status && !['ok', 'partial'].includes(code_return.status))
+            return code_return;
         if (code_return.interrupted && !code_return.timedout)
             return 'Code execution was interrupted.';
 

@@ -1,9 +1,8 @@
 # Agent system verification — 2026-11-01
 
-Environment: WSL2, Node 22.23.3, Java 21, Minecraft Java 1.21.11,
-Mineflayer 4.39.0 and pinned dependency patches. All gameplay tests used separate
-vanilla worlds and test accounts. The existing local server/world on 55917 was
-preserved. No repository pushes or ACP changes were made.
+Tested with Node 22.23.3, Java 21, Minecraft Java 1.21.11, Mineflayer 4.39.0
+and the pinned dependency patches. Gameplay tests used separate vanilla worlds
+and test accounts.
 
 ## Automated regression coverage
 
@@ -45,9 +44,6 @@ are not raw dig timers. The pure calculation test verifies 9.4 seconds for an
 unenchanted diamond pick on obsidian, across 1.21.1, 1.21.4 and 1.21.11 data, plus
 harvest restrictions and water/airborne/enchantment effects.
 
-Local result artifact:
-`server_data/verification-1793598751890/results.json`.
-
 The tests reproduced three independent problems and verified their fixes:
 
 1. Tool-tier material tags were used as mining-speed categories: obsidian was
@@ -72,7 +68,6 @@ Stationary healthy digging no longer triggers the old fixed unstuck/reconnect lo
 - 65 seconds idle after completion produce zero additional inference requests.
 - Plain `stop` cancels obsidian work and sends `Stopped.` with exactly one join.
 
-Local artifact: `server_data/agent-verification-1793599030522/results.json`.
 Gathering/crafting took 23.6 seconds; the idle interval is additional.
 
 `node tests/live/agent_scenarios.js --live-model` also passed using the existing
@@ -82,8 +77,7 @@ and retained the table plus eight planks. The latest passing run took 31.3 secon
 An extra undocumented `taskDone` argument was rejected and corrected by the model;
 the prompt was subsequently clarified to avoid teaching that argument.
 
-Local artifact: `server_data/agent-verification-1793598755195/results.json`.
-Earlier failed runs were retained. They exposed the goal-bookkeeping continuation
+Earlier runs exposed the goal-bookkeeping continuation
 gap, invalid tool-category grants, overhead reach failure and an overly literal
 test assertion for completion wording; the corresponding fixes have regressions.
 
@@ -109,7 +103,7 @@ the implemented structure is supervisory Brain plus optional typed decisions.
 
 ## Follow-up: player narration and automatic torch behavior
 
-The player's live session exposed a gap in the initial Brain-oriented gameplay
+Live gameplay exposed a gap in the initial Brain-oriented gameplay
 checks: the default single-agent loop was not marked running during inference.
 That allowed automatic idle torch placement to run before the model's explicit
 placement. The existing block was then reported as failure. Separately, narration
@@ -138,8 +132,6 @@ with Brain disabled, delayed recorded model turns and automatic torches enabled:
 - Teleporting to an unlit spot after completion triggered normal automatic torch
   placement with no additional inference, confirming that behavior still resumes.
 
-Local artifact: `server_data/agent-verification-1793604528929/results.json`.
 The existing Brain/Task/RP scenario also passed again after these fixes, including
 crafting, 65 seconds without idle inference, and stopping a live dig without
-reconnecting: `server_data/agent-verification-1793604704391/results.json`.
-These follow-up checks did not restart or alter the player's running session.
+reconnecting.

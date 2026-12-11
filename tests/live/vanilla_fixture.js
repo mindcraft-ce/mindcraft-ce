@@ -11,7 +11,7 @@ export async function waitFor(check,timeout=30000,detail=()=> '') {
     }
 }
 export async function vanillaFixture(port=55918) {
-    const dir=path.resolve(`server_data/agent-verification-${Date.now()}`);
+    const dir=path.resolve(`server_data/agent-verification-${Date.now()}-${port}`);
     const jar=path.resolve(process.env.MC_TEST_SERVER_JAR||'server_data/local-test/server.jar');
     if(!existsSync(jar)) throw new Error('Set MC_TEST_SERVER_JAR to a Minecraft Java 1.21.11 server jar');
     mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,'eula.txt'),'eula=true\n');

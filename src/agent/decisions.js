@@ -19,9 +19,10 @@ export function encodeDecision(provider,model,state,questions) {
     }]))};
 }
 export function decodeDecision(provider,response,questions) {
-    if(typeof response.output==='string'&&!response.answers) response=JSON.parse(response.output);
-    const raw=provider==='openai'?Object.fromEntries((response.answers||[]).map(a=>[a.name,a])):response.answers;
-    if(!raw||typeof raw!=='object') throw new Error('Decision response has no answers');
+    if(response&&typeof response.output==='string'&&!response.answers) response=JSON.parse(response.output);
+    if(provider==='openai'&&!Array.isArray(response?.answers)) throw new Error('Decision response has no answers');
+    const raw=provider==='openai'?Object.fromEntries(response.answers.map(a=>[a.name,a])):response?.answers;
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)) throw new Error('Decision response has no answers');
     const answers={};
     for(const [name,q] of Object.entries(questions)) {
         const a=raw[name];if(!a||a.type==='refusal') continue;

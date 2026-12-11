@@ -284,7 +284,7 @@ test('cartography_enabled false removes the block, docs, and commands', async ()
     assert.doesNotMatch(docs, /!topography:/);
     assert.doesNotMatch(docs, /!area_composition:/);
     assert.doesNotMatch(docs, /!shoreline:/);
-    assert.doesNotMatch(docs, /!recall:/);
+    assert.doesNotMatch(docs, /!mapRecall:/);
 
     const enabledDocs = getCommandDocs({ blocked_actions: [], prompter: { profile: {} } });
     assert.match(enabledDocs, /!topography:/);

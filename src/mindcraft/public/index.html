@@ -93,6 +93,17 @@
             text-overflow: ellipsis;
             white-space: nowrap;
         }
+        .setting-wrapper.has-description {
+            flex-wrap: wrap;
+        }
+        .setting-wrapper.has-description label {
+            flex-basis: auto;
+            white-space: normal;
+        }
+        .setting-description {
+            flex-basis: 100%;
+            color: #ddd;
+        }
         .setting-wrapper input[type="text"],
         .setting-wrapper input[type="number"] {
             flex: 1 1 0;
@@ -545,6 +556,20 @@
                 buildSettingsForm();
             });
 
+        function appendSetting(wrapper, label, input, cfg) {
+            label.htmlFor = input.id;
+            wrapper.append(label, input);
+            if (!cfg.show_description) return;
+
+            wrapper.classList.add('has-description');
+            const description = document.createElement('small');
+            description.className = 'setting-description';
+            description.id = `${input.id}-description`;
+            description.textContent = cfg.description;
+            input.setAttribute('aria-describedby', description.id);
+            wrapper.appendChild(description);
+        }
+
         function buildSettingsForm() {
             const form = document.getElementById('settingsForm');
             form.innerHTML = '';
@@ -558,7 +583,7 @@
                 const wrapper = document.createElement('div');
                 wrapper.className = 'setting-wrapper';
                 const label = document.createElement('label');
-                label.textContent = key;
+                label.textContent = cfg.label ?? key;
                 label.title = cfg.description || '';
                 let input;
                 switch (cfg.type) {
@@ -579,8 +604,7 @@
                 }
                 input.title = cfg.description || '';
                 input.id = `setting-${key}`;
-                wrapper.appendChild(label);
-                wrapper.appendChild(input);
+                appendSetting(wrapper, label, input, cfg);
                 form.appendChild(wrapper);
             });
         }
@@ -792,14 +816,14 @@
                 const wrapper = document.createElement('div');
                 wrapper.className = 'setting-wrapper';
                 const label = document.createElement('label');
-                label.textContent = key;
+                label.textContent = cfg.label ?? key;
                 label.title = cfg.description || '';
                 let input;
                 switch (cfg.type) {
                     case 'boolean':
                         input = document.createElement('input');
                         input.type = 'checkbox';
-                        input.checked = Boolean(settings[key]);
+                        input.checked = key === 'andy_data_sharing' ? settings[key] === true : Boolean(settings[key]);
                         break;
                     case 'number':
                         input = document.createElement('input');
@@ -815,8 +839,7 @@
                 input.id = `agent-setting-${key}`;
                 input.addEventListener('input', onAgentSettingsChanged);
                 if (input.type === 'checkbox') input.addEventListener('change', onAgentSettingsChanged);
-                wrapper.appendChild(label);
-                wrapper.appendChild(input);
+                appendSetting(wrapper, label, input, cfg);
                 agentSettingsForm.appendChild(wrapper);
             });
             onAgentSettingsChanged();
