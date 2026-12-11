@@ -5,6 +5,7 @@ import { Vec3 } from 'vec3';
 import { executeTool, getToolDefinitions } from '../src/agent/commands/tool_registry.js';
 import { TaskAgent } from '../src/agent/agents/task.js';
 import { setSettings } from '../src/agent/settings.js';
+import { placementMatches } from '../src/agent/library/skills.js';
 
 test.beforeEach(() => setSettings({building_tools:true}));
 
@@ -131,4 +132,23 @@ test('terrain and mixed construction tasks retain inspection tools with terrain 
         assert.match(inspectBlocks.function.description, /never use.*terrain/i);
         assert.match(inspectBuilding.function.description, /not for terrain/i);
     }
+});
+
+test('a block placed against a wall verifies as its wall variant', async () => {
+    const data=mcData('1.21.4');
+    for (const [item,wall] of [['torch','wall_torch'],['soul_torch','soul_wall_torch'],['redstone_torch','redstone_wall_torch'],
+        ['oak_sign','oak_wall_sign'],['oak_hanging_sign','oak_wall_hanging_sign'],['white_banner','white_wall_banner'],
+        ['skeleton_skull','skeleton_wall_skull'],['player_head','player_wall_head'],['tube_coral_fan','tube_coral_wall_fan']]) {
+        assert.ok(data.blocksByName[wall],wall);
+        assert.equal(placementMatches(wall,item),true,`${wall} for ${item}`);
+        assert.equal(placementMatches(item,wall),false,`${item} for ${wall}`);
+    }
+    assert.equal(placementMatches('oak_sign','birch_sign'),false);
+    assert.equal(placementMatches(undefined,'torch'),false);
+    // Cheat mode turns a soul torch on a wall into soul_wall_torch with /setblock.
+    let current={name:'air',getProperties:()=>({})};
+    const bot={registry:data,modes:{isOn:()=>true},output:'',blockAt:()=>current,
+        chat:message=>{assert.match(message,/soul_wall_torch\[facing=south\]/); current={name:'soul_wall_torch',getProperties:()=>({facing:'south'})};}};
+    const result=await executeTool({bot,actions:{runAction:async (_label,fn)=>await fn()}},'placeBlockAt',{type:'soul_torch',x:1,y:64,z:2,placeOn:'north'});
+    assert.equal(result.status,'ok',result.text);
 });

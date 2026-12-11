@@ -691,10 +691,14 @@ export async function breakBlockAt(bot, x, y, z) {
 }
 
 
+// A torch, sign, banner, head or coral fan placed against a wall becomes its
+// wall variant: oak_sign -> oak_wall_sign, soul_torch -> soul_wall_torch,
+// oak_hanging_sign -> oak_wall_hanging_sign, tube_coral_fan -> tube_coral_wall_fan.
+const wallVariant = name => name?.replace(/(^|_)(torch|hanging_sign|sign|banner|skull|head|fan)$/, '$1wall_$2');
+
 export const placementMatches = (actual, expected) => actual === expected ||
     (actual === 'grass_block' && expected === 'dirt') ||
-    (actual === 'wall_torch' && expected === 'torch') ||
-    (actual === 'redstone_wall_torch' && expected === 'redstone_torch');
+    (actual != null && actual !== expected && actual === wallVariant(expected));
 
 export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontCheat=false, desiredProperties={}) {
     assertActionOwner(bot);
