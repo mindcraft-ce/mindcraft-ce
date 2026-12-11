@@ -7,16 +7,10 @@ placement, and non-destructive physical walking. Either switch can be enabled
 independently, globally in `settings.js` or per bot profile. Native function
 calling is required to use these tools.
 
-With both switches off, native tool names, descriptions, schemas, legacy vision,
-capture quality (100), screenshot naming and retention, model request structure,
-and agent scheduling/routing retain the upstream behavior. With building tools
-off, `placeBlockAt` uses the unchanged upstream implementation. With them on,
-it verifies server-observed placement and accepts explicit states. The renderer's
-missing global THREE binding and staircase visibility are renderer fixes shared
-with legacy captures; they do not introduce image input or cleanup in legacy mode.
-
-The switches do not enable code execution. `allow_insecure_coding` remains an
-independent opt-in; inspection, placement and walking work without it.
+With both switches off, tools, legacy vision, screenshots and model requests
+work as they did before these features. Two renderer fixes reach legacy
+screenshots too: staircases are drawn, and the entity renderer gets the global
+`THREE` it expects. Neither switch needs `allow_insecure_coding`.
 
 Set `allow_vision: true` and `native_vision: true` in `settings.js` to enable native vision tools globally. `max_context_images`, `vision_image_width`, `vision_image_height`, and `vision_image_quality` also have global defaults there; a bot profile can override each value. A profile may override `native_vision`; an explicit `false` disables native vision for that bot. When native vision is active and its camera starts, native tool calling hides legacy `lookAtPlayer` and `lookAtPosition`; otherwise they remain listed. If `allow_vision` is false, neither path can analyze images. Native function calling is also required. A model must explicitly declare its tool-image capability; the provider name alone does not imply that a particular model can understand images. For example, the following profile enables the tools when the global `native_vision` setting is off and `allow_vision` is on:
 
@@ -53,7 +47,7 @@ Images default to 800×512 JPEG quality 85; dimensions are clamped to 128–1600
 
 For a live check, connect a bot with this profile to a local server and ask it to look around or look in a player's direction. Verify the call to `observePosition` or `observePlayer`, the screenshot in its directory, and a response based on that image. Test `observeFrom` separately with an accessible loaded coordinate and verify the actual position. Automatic tests can be run with `node --test tests/native_vision.test.js tests/native_tools.test.js tests/feature_flags.test.js`.
 
-The implementation keeps provider serialization in `src/models/_tool_request.js`, new native tools in `src/agent/commands/tools/native_vision.js`, and reuses the existing action manager and camera. When syncing upstream, review those integration points, `TaskAgent`'s tool history, model factory capability propagation, and camera changes together. Alibaba's [function-calling documentation](https://www.alibabacloud.com/help/en/model-studio/qwen-function-calling) describes image arrays in tool messages; model and endpoint support must still be checked against the deployment in use.
+The implementation keeps provider serialization in `src/models/_tool_request.js`, new native tools in `src/agent/commands/tools/native_vision.js`, and reuses the existing action manager and camera. Alibaba's [function-calling documentation](https://www.alibabacloud.com/help/en/model-studio/qwen-function-calling) describes image arrays in tool messages; model and endpoint support must still be checked against the deployment in use.
 
 ## Building inspection and context
 
@@ -63,16 +57,15 @@ The implementation keeps provider serialization in `src/models/_tool_request.js`
 
 `max_context_building_inspections` defaults to 2, can be overridden in a bot profile, and is independent of `max_context_images`. Values 0-20 select how many recent full building inspections are included per native tool request; invalid values fall back to 2. During the active tool loop, full grid results remain in the loop's in-memory history. Each model request replaces older results with short historical summaries, without changing tool IDs or message order. Full results included in a request consume input tokens.
 
-`memory.json`, archived conversation history, memory summarization, recent task results, and optional tool-request logs receive only bounded summaries with bounds and up to eight counted states. Full grids are not saved by the inspection mechanism and are not automatically restored for later tasks or after restart. Existing files and archived logs are not modified. These summaries describe past observations and may be stale; reinspect the affected area for exact current structure.
+`memory.json`, archived conversation history, memory summarization, recent task results, and optional tool-request logs receive only bounded summaries with bounds and up to eight counted states. Full grids are not saved by the inspection mechanism and are not automatically restored for later tasks or after restart. These summaries describe past observations and may be stale; reinspect the affected area for exact current structure.
 
 Choose screenshots for appearance, summary for materials, full grid for spatial reasoning, `inspectBlocks` for a type, and `inspectBlock` for one precise state. Verify routes by walking, and inspect the affected local area after repairs.
 
 
 ## Repeatable live image validation
 
-Run `npm ci` on this branch without adding the protocol acknowledgement patch.
-Start a Minecraft Java 1.21.4 server. From a directory containing your private
-`keys.json`, or with `QWEN_API_KEY` in the environment, run:
+Run `npm ci` and start a Minecraft Java 1.21.4 server. From a directory
+containing your private `keys.json`, or with `QWEN_API_KEY` in the environment, run:
 
 ```sh
 node /path/to/checkout/tests/live/native_vision_smoke.js --port=55916 --model=qwen3.8-flash
@@ -90,12 +83,7 @@ The script uses `Prompter.requestTools` with the real Qwen SDK. Immediately
 before forwarding the final request, it verifies `role: tool`, tool call ID,
 an actual JPEG data URL and the SHA-256 of the decoded bytes against the captured
 file. Its JSON summary records only image count, byte count, hash, model and
-response. It never prints an API key, auth token or image Base64. No separate
-vision model is configured, so a passed API result cannot be a text fallback.
-Keep screenshots and local credentials in the ignored bot/runtime directories.
-
-In the December 10, 2026 local validation, both `qwen3.8-flash` and
-`deepseek-v4.1-flash-1017` returned descriptions from real Minecraft screenshots
-after the split and upstream sync. These were real provider calls, separate from
-the automated mock tests. Authenticated Minecraft chat belongs to the separate
-protocol PR and is not established by this offline LAN test.
+response. It never prints an API key, auth token or image Base64. The request goes
+straight to the model, not through the task loop's text-description fallback,
+so a passing result means the model read the image. Keep screenshots and local
+credentials in the ignored bot/runtime directories.
