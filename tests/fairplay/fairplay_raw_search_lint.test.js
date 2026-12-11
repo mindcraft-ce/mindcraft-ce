@@ -46,6 +46,16 @@ const ALLOWED = [
     },
     {
         file: 'src/agent/library/skills.js',
+        line: 'return known === undefined ? null : known === bot.entities[entity.id];',
+        why: 'Tells a mob attackEntity sees from a stand-in for one that just slipped out of view, both found through world.*, so a kill is claimed only for a death the bot watched. It learns nothing about where anything is.',
+    },
+    {
+        file: 'src/agent/library/skills.js',
+        line: 'if (!seen || bot.entities[entity.id]) {',
+        why: 'The same fight: whether the mob the bot was watching is gone, which is how its death shows. Only "is it gone", for a mob already found fairly.',
+    },
+    {
+        file: 'src/agent/library/skills.js',
         line: "for (const entity of Object.values(bot.entities ?? {})) {",
         why: 'Notes the ids of the item stacks already lying about before a stack is tossed to a player, so that only the new one is counted as the gift. It learns nothing about where anything is.',
     },

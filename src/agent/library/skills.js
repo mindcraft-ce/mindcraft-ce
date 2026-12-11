@@ -397,7 +397,8 @@ export async function attackEntity(bot, entity, kill=true) {
      * Attack mob of the given type.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {Entity} entity, the entity to attack.
-     * @returns {Promise<boolean>} true if the entity was attacked, false if interrupted
+     * @returns {Promise<boolean>} true if the entity was attacked, false if interrupted, or if the bot lost
+     *   sight of it before it saw it die
      * @example
      * await skills.attackEntity(bot, entity);
      **/
@@ -414,15 +415,33 @@ export async function attackEntity(bot, entity, kill=true) {
         await bot.attack(entity);
     }
     else {
+        // Whether the bot knows of the mob (null when it doesn't), and if so whether it is the live mob in view
+        // (true) or a stand-in for one that just slipped out of view (false). By id: a provider may hand out a
+        // stand-in.
+        const inView = () => {
+            const known = world.getNearbyEntities(bot, 24).find(e => e.id === entity.id);
+            return known === undefined ? null : known === bot.entities[entity.id];
+        };
+        let seen = inView() === true;
         bot.pvp.attack(entity);
-        while (world.getNearbyEntities(bot, 24).includes(entity)) {
+        for (let now = inView(); now !== null; now = inView()) {
+            seen = now;
             await new Promise(resolve => setTimeout(resolve, 1000));
             if (bot.interrupt_code) {
                 bot.pvp.stop();
                 return false;
             }
         }
-        log(bot, `Successfully killed ${entity.username || entity.name}.`); // a player by name, not as "player"
+        // The fight ends here either way, so the bot doesn't go on chasing a mob it can't see.
+        await bot.pvp.stop();
+        const name = entity.username || entity.name; // a player by name, not as "player"
+        // Killed: the server stopped tracking it while the bot was watching. Still tracked, or gone while out
+        // of view (or out of range), it may well be alive.
+        if (!seen || bot.entities[entity.id]) {
+            log(bot, `Lost sight of ${name}; it may still be alive.`);
+            return false;
+        }
+        log(bot, `Successfully killed ${name}.`);
         await pickupNearbyItems(bot);
         return true;
     }
