@@ -2066,6 +2066,12 @@ export async function tillAndSow(bot, x, y, z, seedType=null) {
             return false;
         }
         await bot.activateBlock(block);
+        // The server turns the ground a moment after the click, and a seed sown before then falls on grass.
+        if (!await blockBecomes(bot, pos, b => b?.name === 'farmland')) {
+            log(bot, `Could not till the block at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}: it did not turn to farmland.`);
+            return false;
+        }
+        block = bot.blockAt(pos);
         log(bot, `Tilled block x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
     }
     
@@ -2079,7 +2085,21 @@ export async function tillAndSow(bot, x, y, z, seedType=null) {
         }
 
         await bot.activateBlock(block);
+        if (!await blockBecomes(bot, pos.offset(0, 1, 0), b => b && b.name !== 'air')) {
+            log(bot, `Could not plant ${seedType} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}: nothing grew there.`);
+            return false;
+        }
         log(bot, `Planted ${seedType} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
+    }
+    return true;
+}
+
+// Waits up to `ms` for the block at `pos` to pass `isDone`, as the server answers a click a moment after it.
+async function blockBecomes(bot, pos, isDone, ms = 1500) {
+    const end = Date.now() + ms;
+    while (!isDone(bot.blockAt(pos))) {
+        if (Date.now() > end) return false;
+        await new Promise(resolve => setTimeout(resolve, 50));
     }
     return true;
 }
