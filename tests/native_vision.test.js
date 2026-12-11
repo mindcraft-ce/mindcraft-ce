@@ -264,6 +264,25 @@ test('a text-only model receives a separate vision model description, not an ima
     assert.equal(result.attachments,undefined);
 });
 
+test('without a vision_model the fallback describes the image with the chat model, as legacy vision does', async t => {
+    setSettings({building_tools:true,allow_vision:true,agent_max_steps:3});
+    const dir=await mkdtemp(path.join(os.tmpdir(),'vision-default-')); t.after(()=>rm(dir,{recursive:true,force:true}));
+    await writeFile(path.join(dir,'test.jpg'),'picture');
+    const run=async chat=>{
+        let count=0, secondHistory;
+        const prompter={profile:{native_vision:true},chat_model:chat,vision_model:chat,
+            promptTools:history=>{if (++count===1) return Promise.resolve(['', [{id:'v',name:'observePosition',arguments:{}}]]);secondHistory=structuredClone(history);return Promise.resolve(['Done',[]]);}};
+        const agent={name:'bot',bot:{entity:{position:{x:0,y:64,z:0},height:1.6,yaw:0,pitch:0},players:{}},prompter,routeResponse:async()=>{},history:{add:async()=>{},save:async()=>{}},
+            vision_interpreter:{fp:dir,camera:{width:800,height:512,capture:()=>Promise.resolve('test')}},
+            actions:{runAction:async (_label,fn)=>await fn()},self_prompter:{handleUserPromptedCmd:()=>{}}};
+        await new TaskAgent(agent).runLoop([{role:'user',content:'look'}]);
+        return secondHistory.find(turn=>turn.role==='tool');
+    };
+    assert.match((await run({sendVisionRequest:()=>Promise.resolve('A lake')})).content,/text fallback\]: A lake/);
+    const none=await run({});
+    assert.match(none.content,/Image saved/);assert.equal(none.attachments,undefined);
+});
+
 test('cancelling a pending separate vision fallback exits before the late result can be recorded', async t => {
     setSettings({building_tools:true,allow_vision:true,agent_max_steps:3});
     const dir=await mkdtemp(path.join(os.tmpdir(),'vision-cancel-')); t.after(()=>rm(dir,{recursive:true,force:true}));

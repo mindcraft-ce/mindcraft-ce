@@ -113,14 +113,16 @@ export class TaskAgent {
                     const currentModel = conversation ? this.agent.prompter.chat_model : (this.model || this.agent.prompter.task_model || this.agent.prompter.chat_model);
                     if (visionSettings(this.agent.prompter.profile, settings).nativeVision && result.attachments?.length && !supportsToolImages(currentModel)) {
                         const vision = this.agent.prompter.vision_model;
-                        if (this.agent.prompter.profile?.vision_model && vision?.sendVisionRequest) {
+                        // The same vision model the legacy look commands use: vision_model,
+                        // or the chat model when the profile names none.
+                        if (vision?.sendVisionRequest) {
                             try {
                                 const image = await readFile(result.attachments[0].path);
                                 if(this.cancelJob||shouldInterrupt()) break;
                                 const description = await this._requestVision(vision, [], 'Describe this first-person Minecraft screenshot accurately.', image);
                                 result = {...result, text: `${result.text}\n[Separate vision model text fallback]: ${description}`, attachments: []};
                             } catch (error) { result = {...result, text:`${result.text}\n[Vision fallback failed: ${error.message}]`, attachments: []}; }
-                        } else result = {...result, text:`${result.text}\n[Image saved; this model has no configured native vision or separate vision model.]`, attachments: []};
+                        } else result = {...result, text:`${result.text}\n[Image saved; this model has no configured native vision and no vision model can describe it.]`, attachments: []};
                     }
                     if(this.cancelJob||shouldInterrupt()) break;
                     const content=toolResultText(result);
