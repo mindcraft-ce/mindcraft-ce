@@ -59,7 +59,7 @@ The implementation keeps provider serialization in `src/models/_tool_request.js`
 
 `inspectBuilding` accepts `detail`: `grid` (default, complete layers) or `summary` (bounds and palette counts/states, no positions). In grid mode each layer is Y, rows advance Z and space-separated base36 palette IDs advance X. Air and unloaded entries remain distinct.
 
-`inspectBlocks` accepts optional `limit` (1?729, default 729) and `offset` (default 0). It reports the total matches among loaded cells, unloaded count, `truncated` and `nextOffset`; an offset skips matches in deterministic scan order. The world can change between calls. Narrow the region or continue with `nextOffset` when needed.
+`inspectBlocks` accepts optional `limit` (1–729, default 729) and `offset` (default 0). It reports the total matches among loaded cells, unloaded count, `truncated` and `nextOffset`; an offset skips matches in deterministic scan order. The world can change between calls. Narrow the region or continue with `nextOffset` when needed.
 
 `max_context_building_inspections` defaults to 2, can be overridden in a bot profile, and is independent of `max_context_images`. Values 0-20 select how many recent full building inspections are included per native tool request; invalid values fall back to 2. During the active tool loop, full grid results remain in the loop's in-memory history. Each model request replaces older results with short historical summaries, without changing tool IDs or message order. Full results included in a request consume input tokens.
 
