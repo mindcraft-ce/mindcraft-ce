@@ -80,8 +80,11 @@ Edition, so a change in the game's data is met in that one file.
   cell through the rules before returning anything.
 - **What depends on the game's data is asked of the edition seam,** never read from game data, chunks or
   packets in this folder.
-- **A search has a time budget** (`searchBudgetMs`, 200 ms). A search cut short answers with the nearest it
-  found in the part it scanned, counts it (`stats().searchesCut`), and says so in the log at most once a minute.
+- **A search has a time budget** (`searchBudgetMs`, 200 ms), a safety net for huge searches. The clock is read
+  before each 16-block section and every 16 matching cells inside one. A search cut short answers with the
+  nearest it found in the part it scanned, counts it (`stats().searchesCut`), and says so in the log at most
+  once a minute. The sections within 8 blocks of the search's centre are always searched in full, so a busy
+  machine can't leave the bot blind to what is beside it.
 
 Its unit tests are in `tests/perception/`, and the edition seam's in `tests/edition/`, on small worlds built by
 hand (`tests/helpers/fixture_world.js`); `perception_imports.test.js` fails when a file here imports anything but
