@@ -126,7 +126,7 @@ export class TaskAgent {
                     }
                     if(this.cancelJob||shouldInterrupt()) break;
                     const content=toolResultText(result);
-                    const snapshot=visionSettings(this.agent.prompter.profile, settings).buildingTools && call.name === 'inspectBuilding' && result.status === 'ok' ? parseBuildingSnapshot(content) : null;
+                    const snapshot=visionSettings(this.agent.prompter.profile, settings).buildingTools && call.name === 'inspectBuilding' && result.status === 'ok' ? parseBuildingSnapshot(content, {summaries:true}) : null;
                     const recordedContent=snapshot ? buildingSnapshotSummary(snapshot) : content;
                     history.push({role:'tool',name:call.name,tool_call_id:call.id,content,
                         ...(visionSettings(this.agent.prompter.profile, settings).nativeVision && result.attachments?.length ? {attachments:result.attachments} : {})});

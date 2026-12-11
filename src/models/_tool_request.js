@@ -70,16 +70,17 @@ export function supportsToolImages(provider) {
 }
 
 // Old saved system messages are historical: never reload their full grid into a new task.
-export function compactBuildingInspections(history, limit = 2) {
+// summaries also shortens detail:'summary' results, for what is kept after the loop.
+export function compactBuildingInspections(history, limit = 2, {summaries = false} = {}) {
     if (!Number.isSafeInteger(limit) || limit < 0 || limit > 20) limit = 2;
     let retained = 0;
     for (const turn of [...history].reverse()) {
         const prefix = turn.role === 'system' && typeof turn.content === 'string' && turn.content.startsWith('inspectBuilding: ') ? 'inspectBuilding: ' : '';
         if (!(turn.role === 'tool' && turn.name === 'inspectBuilding') && !prefix) continue;
         if (typeof turn.content !== 'string') continue;
-        const snapshot = parseBuildingSnapshot(turn.content.slice(prefix.length));
+        const snapshot = parseBuildingSnapshot(turn.content.slice(prefix.length), {summaries});
         if (!snapshot) continue;
-        if (!prefix && retained++ < limit) continue;
+        if (!prefix && snapshot.layers && retained++ < limit) continue;
         turn.content = prefix + buildingSnapshotSummary(snapshot);
     }
     return history;

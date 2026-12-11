@@ -386,7 +386,7 @@ export class Prompter {
             signal.removeEventListener('abort', abort);
             this.pendingControllers.delete(controller);
         }
-        await this._saveLog(prompt, (visionSettings(this.profile, settings).buildingTools ? compactBuildingInspections(structuredClone(messages), 0) : messages), JSON.stringify({ text, calls }), 'tools');
+        await this._saveLog(prompt, (visionSettings(this.profile, settings).buildingTools ? compactBuildingInspections(structuredClone(messages), 0, {summaries:true}) : messages), JSON.stringify({ text, calls }), 'tools');
         return [text.includes('</think>') ? text.split('</think>').pop() : text, calls];
     }
 
