@@ -22,6 +22,14 @@ export function watchWalkingProgress(bot, {stagnantMs=12000, intervalMs=500, now
     return {promise,stop:()=>clearInterval(timer)};
 }
 
+// The block the feet stand in. Standing on a block a little lower than full
+// (farmland, dirt path, soul sand, mud, a chest) leaves the feet just under the
+// next block up; that is the floor the bot reached. A slab or a bottom stair
+// (half height) keeps its own cell.
+export function feetBlock(position) {
+    return new Vec3(Math.floor(position.x), Math.floor(position.y + 0.25), Math.floor(position.z));
+}
+
 function nearbyObstacles(bot, target) {
     const p=bot.entity.position, dx=target.x-p.x, dz=target.z-p.z;
     const offsets = Math.abs(dx)>=Math.abs(dz)
@@ -78,7 +86,7 @@ class WalkToCoordinates extends BaseTool {
                 failure=error;
             } finally { cleanup(); unregister(); }
             const actual=point(bot.entity.position), targetBlock=point(goalPos);
-            const reached=goal.isEnd(bot.entity.position.floored());
+            const reached=goal.isEnd(feetBlock(bot.entity.position));
             const evidence={start,actual,target:targetBlock,closeness,reached};
             if (reached && !failure) return toolResult('ok',`Walk completed without teleporting: ${JSON.stringify(evidence)}`);
             evidence.nearbyBlocks=nearbyObstacles(bot,target);
