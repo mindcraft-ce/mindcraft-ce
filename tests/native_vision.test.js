@@ -260,7 +260,7 @@ test('a text-only model receives a separate vision model description, not an ima
         actions:{runAction:async (_label,fn)=>await fn()},self_prompter:{handleUserPromptedCmd:()=>{}}};
     await new TaskAgent(agent).runLoop([{role:'user',content:'look'}]);
     const result=secondHistory.find(turn=>turn.role==='tool');
-    assert.match(result.content,/Separate vision model text fallback.*A tree/);
+    assert.match(result.content,/Screenshot described in text by the vision model.*A tree/);
     assert.equal(result.attachments,undefined);
 });
 
@@ -278,7 +278,7 @@ test('without a vision_model the fallback describes the image with the chat mode
         await new TaskAgent(agent).runLoop([{role:'user',content:'look'}]);
         return secondHistory.find(turn=>turn.role==='tool');
     };
-    assert.match((await run({sendVisionRequest:()=>Promise.resolve('A lake')})).content,/text fallback\]: A lake/);
+    assert.match((await run({sendVisionRequest:()=>Promise.resolve('A lake')})).content,/by the vision model\]: A lake/);
     const none=await run({});
     assert.match(none.content,/Image saved/);assert.equal(none.attachments,undefined);
 });

@@ -120,7 +120,7 @@ export class TaskAgent {
                                 const image = await readFile(result.attachments[0].path);
                                 if(this.cancelJob||shouldInterrupt()) break;
                                 const description = await this._requestVision(vision, [], 'Describe this first-person Minecraft screenshot accurately.', image);
-                                result = {...result, text: `${result.text}\n[Separate vision model text fallback]: ${description}`, attachments: []};
+                                result = {...result, text: `${result.text}\n[Screenshot described in text by the vision model]: ${description}`, attachments: []};
                             } catch (error) { result = {...result, text:`${result.text}\n[Vision fallback failed: ${error.message}]`, attachments: []}; }
                         } else result = {...result, text:`${result.text}\n[Image saved; this model has no configured native vision and no vision model can describe it.]`, attachments: []};
                     }
