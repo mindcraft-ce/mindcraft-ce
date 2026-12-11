@@ -200,6 +200,8 @@ try {
         ]));
         const profilePath = path.join(scratch, 'profile.json');
         writeFileSync(profilePath, JSON.stringify({ name: AGENT, model: { api: 'replay', model: transcript }, embedding: false, use_function_calling: true }));
+        // This scene's own bot: nothing kept from its last run, so the memory read below is this run's alone.
+        rmSync(`bots/${AGENT}`, { recursive: true, force: true });
         child = spawn(process.execPath, ['main.js', '--profiles', profilePath], { env: { ...process.env, SETTINGS_JSON: JSON.stringify({
             ...stage.settings, mindserver_port: mindPort, init_message: '',
             num_examples: 0, load_memory: false, fair_play: 'strict',
