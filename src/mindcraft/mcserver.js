@@ -195,14 +195,20 @@ export async function getServer(host, port, version) {
         throw new Error(`MC server was found ${serverString}, but its Minecraft version could not be determined.`);
     }
 
-    const isSupported = mc.supportedVersions.some(v =>
-        serverVersion === v || (serverVersion.startsWith(v) && serverVersion.charAt(v.length) === '.')
-    );
+    const isSupported = value => typeof value === 'string' &&
+        mc.supportedVersions.some(v => value === v || value.startsWith(v + '.'));
 
-    if (!isSupported)
+    if (!isSupported(serverVersion))
         throw new Error(`MC server was found ${serverString}, but version is unsupported. Supported versions are: ${mc.supportedVersions.join(', ')}.`);
-    else if (version !== 'auto' && server.version !== version)
-        throw new Error(`MC server was found ${serverString}, but version is incorrect. Expected ${version}, but found ${server.version}. Check the server version in settings.js.`);
+    else if (version !== 'auto' && server.version !== version) {
+        if (isSupported(server.version)) {
+            throw new Error(`MC server was found ${serverString}, but version is incorrect. Expected ${version}, but found ${server.version}. Check the server version in settings.js.`);
+        }
+        const reason = server.version
+            ? 'reports a version this client cannot speak directly, which can happen behind a protocol-translating proxy'
+            : 'does not advertise a Minecraft version';
+        console.warn(`MC server was found ${serverString}, but ${reason}. Using configured version ${version}.`);
+    }
     else
         console.log(`MC server found. ${serverString}`);
 

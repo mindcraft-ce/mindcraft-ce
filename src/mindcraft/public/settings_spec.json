@@ -56,6 +56,13 @@
             "./andy.json"
         ]
     },
+    "andy_data_sharing": {
+        "type": "boolean",
+        "label": "Share Andy requests for training",
+        "description": "Allow Andy to keep this bot session's requests and replies for training. Requests without an Andy API key are always kept. With a key, Andy keeps requests you allow here or through your Andy account settings. Shared requests use less of your allowance.",
+        "show_description": true,
+        "default": false
+    },
     "load_memory": {
         "type": "boolean",
         "description": "Whether to load bot's previous memory",
@@ -85,6 +92,41 @@
         "type": "boolean",
         "description": "Whether to allow vision capabilities",
         "default": false
+    },
+    "building_tools": {
+        "type": "boolean",
+        "description": "Enable building inspections, explicit block-state placement and physical walking verification independently of native vision; profiles may override this.",
+        "default": false
+    },
+    "native_vision": {
+        "type": "boolean",
+        "description": "Enable native vision tools when allow_vision is true; profiles may override this. When active, hides legacy lookAtPlayer and lookAtPosition in native tool calls. Requires a compatible model for native image input.",
+        "default": false
+    },
+    "max_context_building_inspections": {
+        "type": "number",
+        "description": "Full recent building inspections attached per active tool request (integer 0-20); profiles can override this.",
+        "default": 2
+    },
+    "max_context_images": {
+        "type": "number",
+        "description": "Maximum recent images in a native tool conversation (0-8); also controls screenshot retention when native vision is enabled. Profiles can override this.",
+        "default": 4
+    },
+    "vision_image_width": {
+        "type": "number",
+        "description": "Screenshot width in pixels (128-1600); profiles can override this.",
+        "default": 800
+    },
+    "vision_image_height": {
+        "type": "number",
+        "description": "Screenshot height in pixels (128-1024); profiles can override this.",
+        "default": 512
+    },
+    "vision_image_quality": {
+        "type": "number",
+        "description": "Screenshot JPEG quality (1-100); profiles can override this.",
+        "default": 85
     },
     "blocked_actions": {
         "type": "array",
@@ -363,6 +405,16 @@
         "type": "boolean",
         "default": true,
         "description": "Include the far-features line from previously seen ground in the TOPOGRAPHY block."
+    },
+    "topography_routing": {
+        "type": "boolean",
+        "default": true,
+        "description": "Route far !goToCoordinates and !goToRememberedPlace targets over the map. Only applies when cartography_enabled is on."
+    },
+    "topography_handback": {
+        "type": "object",
+        "default": {},
+        "description": "Overrides for the limits at which a routed trip hands back to the model, keyed as HANDBACK in route_travel.js (for example lowHealth, lowFood, playerNear, nightLongTrip). A number replaces the default; null or false turns that check off. Unknown keys are ignored."
     },
     "topography_max_chars": {
         "type": "number",

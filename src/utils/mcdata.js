@@ -224,9 +224,14 @@ export function isHuntable(mob) {
     return animals.includes(mob.name.toLowerCase()) && !mob.metadata[16]; // metadata 16 is not baby
 }
 
+// Mobs the game data types as "mob" or "hostile" that never attack a player who leaves them alone: the
+// golems, the allay, fish and tadpoles, and the neutral mobs that fight back only when provoked.
+const NOT_HOSTILE = new Set(['iron_golem', 'snow_golem', 'copper_golem', 'allay',
+    'cod', 'salmon', 'pufferfish', 'tropical_fish', 'tadpole', 'enderman', 'zombified_piglin']);
+
 export function isHostile(mob) {
     if (!mob || !mob.name) return false;
-    return  (mob.type === 'mob' || mob.type === 'hostile') && mob.name !== 'iron_golem' && mob.name !== 'snow_golem';
+    return (mob.type === 'mob' || mob.type === 'hostile') && !NOT_HOSTILE.has(mob.name);
 }
 
 // blocks that don't work with collectBlock, need to be manually collected
@@ -239,8 +244,35 @@ export function mustCollectManually(blockName) {
     return full_names.includes(blockName.toLowerCase()) || partial_names.some(partial => blockName.toLowerCase().includes(partial));
 }
 
+// Blocks that do something when a player clicks them with a block in hand: open a screen, toggle, turn,
+// take an item, or let the player lie down. A block placed against one of these needs a sneak, or the click
+// uses the block instead and nothing is placed. Named exactly, or by the endings a whole family shares.
+const ACTS_WHEN_CLICKED = new Set(['chest', 'trapped_chest', 'ender_chest', 'barrel', 'shulker_box',
+    'crafting_table', 'smithing_table', 'cartography_table', 'loom', 'stonecutter', 'grindstone',
+    'furnace', 'blast_furnace', 'smoker', 'enchanting_table', 'brewing_stand', 'beacon', 'anvil', 'chipped_anvil',
+    'damaged_anvil', 'hopper', 'dispenser', 'dropper', 'crafter', 'lectern', 'chiseled_bookshelf', 'decorated_pot',
+    'lever', 'repeater', 'comparator', 'daylight_detector', 'note_block', 'jukebox', 'bell', 'cake', 'composter',
+    'respawn_anchor', 'redstone_wire', 'dragon_egg', 'command_block', 'chain_command_block',
+    'repeating_command_block', 'structure_block', 'jigsaw']);
+// Doors and trapdoors open by hand but the iron ones; a block ending in one of these is one of a family.
+const ACTS_WHEN_CLICKED_ENDINGS = ['_shulker_box', '_bed', '_door', '_trapdoor', '_fence_gate', '_button',
+    '_sign', '_hanging_sign', '_shelf', '_candle_cake'];
+const NOT_BY_HAND = new Set(['iron_door', 'iron_trapdoor']);
+
+/** Does a click on this block use it, rather than build off it? */
+export function actsWhenClicked(blockName) {
+    if (!blockName || NOT_BY_HAND.has(blockName)) return false;
+    return ACTS_WHEN_CLICKED.has(blockName) || ACTS_WHEN_CLICKED_ENDINGS.some(ending => blockName.endsWith(ending));
+}
+
+// The game's own names carry a `minecraft:` namespace, which models often write. The data is keyed by the
+// bare name, so the namespace is dropped before a lookup.
+export function normalizeMinecraftName(name) {
+    return typeof name === 'string' && name.startsWith('minecraft:') ? name.slice('minecraft:'.length) : name;
+}
+
 export function getItemId(itemName) {
-    let item = mcdata.itemsByName[itemName];
+    let item = mcdata.itemsByName[normalizeMinecraftName(itemName)];
     if (item) {
         return item.id;
     }
@@ -256,7 +288,7 @@ export function getItemName(itemId) {
 }
 
 export function getBlockId(blockName) {
-    let block = mcdata.blocksByName[blockName];
+    let block = mcdata.blocksByName[normalizeMinecraftName(blockName)];
     if (block) {
         return block.id;
     }

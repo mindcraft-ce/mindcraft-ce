@@ -11,3 +11,14 @@ index 8945452..dab25be 100644
  
      this.mesh = new THREE.Object3D()
      for (const [name, jsonModel] of Object.entries(e.geometry)) {
+diff --git a/node_modules/prismarine-viewer/viewer/lib/models.js b/node_modules/prismarine-viewer/viewer/lib/models.js
+--- a/node_modules/prismarine-viewer/viewer/lib/models.js
++++ b/node_modules/prismarine-viewer/viewer/lib/models.js
+@@ -480,6 +480,6 @@ function matchProperties (block, properties) {
+ function getModelVariants (block, blockStates) {
+   // air, cave_air, void_air and so on...
+-  if (block.name.includes('air')) return []
++  if (block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air') return []
+   const state = blockStates[block.name] ?? blockStates.missing_texture
+   if (!state) return []
+   if (state.variants) {

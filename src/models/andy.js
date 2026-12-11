@@ -1,3 +1,4 @@
+import settings from '../agent/settings.js';
 import { hasKey, getKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
 
@@ -9,10 +10,13 @@ export const ANDY_ANONYMOUS_NOTICE = `Andy is on the free anonymous limit. Get a
 // reducing the request burst during examples/skill initialization.
 const MAX_EMBEDDING_BATCH_SIZE = 64;
 
-/** The configured Andy key, treating the keys.example.json placeholder as absent. */
+/**
+ * The configured Andy key, treating the keys.example.json placeholder as absent. A placeholder left in
+ * keys.json does not hide a key set in the environment.
+ */
 export function andyAPIKey() {
-    const key = hasKey('ANDY_API_KEY') ? getKey('ANDY_API_KEY') : null;
-    return key && key !== 'optional' ? key : null;
+    const real = key => key && key !== 'optional' ? key : null;
+    return real(hasKey('ANDY_API_KEY') ? getKey('ANDY_API_KEY') : null) ?? real(process.env.ANDY_API_KEY);
 }
 
 /** Whether this environment has a real Andy key. */
@@ -81,7 +85,7 @@ export class Andy {
         this.rateLimitNotified = true;
     }
 
-    async sendRequest(turns, systemMessage) {
+    async sendRequest(turns, systemMessage, signal) {
         let model = this.model_name || 'auto';
         let messages = [{ role: 'system', content: systemMessage }].concat(strictFormat(turns));
 
@@ -99,7 +103,7 @@ export class Andy {
                     messages,
                     stream: false,
                     ...(this.params || {})
-                });
+                }, {signal});
                 if (data?.choices?.[0]?.message?.content) {
                     res = data.choices[0].message.content;
                 } else {
@@ -108,7 +112,7 @@ export class Andy {
             } catch (err) {
                 if (err.message.toLowerCase().includes('context length') && turns.length > 1) {
                     console.log('Context length exceeded, trying again with shorter context.');
-                    return await this.sendRequest(turns.slice(1), systemMessage);
+                    return await this.sendRequest(turns.slice(1), systemMessage, signal);
                 }
                 console.log(err);
                 this.noteRateLimit(err);
@@ -146,7 +150,7 @@ export class Andy {
         return finalRes;
     }
     
-    async sendVisionRequest(messages, systemMessage, imageBuffer) {
+    async sendVisionRequest(messages, systemMessage, imageBuffer, signal) {
         const payloadMessages = [
             { role: 'system', content: systemMessage },
             ...strictFormat(messages),
@@ -169,7 +173,7 @@ export class Andy {
             messages: payloadMessages,
             stream: false,
             ...(this.params || {})
-        });
+        }, {signal});
 
         const content = data?.choices?.[0]?.message?.content;
 
@@ -226,6 +230,8 @@ export class Andy {
     async send(endpoint, body, { signal } = {}) {
         const url = new URL(endpoint, this.base_url);
         const headers = { 'Content-Type': 'application/json' };
+        const sharingAllowed = settings.andy_data_sharing === true && url.origin === ANDY_API_URL;
+        if (sharingAllowed) headers['X-Mindcraft-Data-Log'] = 'allowed';
         const apiKey = andyAPIKey();
         if (apiKey) {
             headers['Authorization'] = `Bearer ${apiKey}`;
@@ -234,6 +240,8 @@ export class Andy {
             method: 'POST',
             headers,
             body: JSON.stringify(body),
+            // A custom header would otherwise be forwarded when a request redirects.
+            redirect: sharingAllowed ? 'error' : 'follow',
             signal
         });
         const res = await fetch(request);

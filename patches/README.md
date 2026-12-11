@@ -91,3 +91,8 @@ Modern enchantment components contain registry IDs and levels inside an
 by Mineflayer and prismarine-block, including stored book enchantments. This
 prevents enchanted mining tools from throwing during dig-time calculation and
 allows callers to distinguish Silk Touch from Fortune.
+
+## Prismarine-viewer 1.33.0
+
+Treat only actual air block names as invisible. A substring check for `air`
+also matched every `*_stairs` block, leaving staircases out of screenshots.
