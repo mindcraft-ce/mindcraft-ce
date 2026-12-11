@@ -10,7 +10,7 @@ function controller() {
     const agent = {
         bot: { time: { timeOfDay: 1000 }, emit() {} },
         isIdle: () => true,
-        actions: { resume_func: null, runAction: async label => ({ interrupted: false, success: true, label }) },
+        actions: { resume_func: null, runAction: label => Promise.resolve({ interrupted: false, success: true, label }) },
     };
     const npc = Object.create(NPCContoller.prototype);
     Object.assign(npc, {
@@ -36,7 +36,7 @@ test('a step asked for while one is running does not run alongside it', async ()
 test('a step that throws lets the next one run', async () => {
     const npc = controller();
     let runs = 0;
-    npc.executeGoal = async () => { runs++; if (runs === 1) throw new Error('build failed'); };
+    npc.executeGoal = () => { runs++; return runs === 1 ? Promise.reject(new Error('build failed')) : Promise.resolve(); };
 
     await assert.rejects(npc.executeNext(), /build failed/);
     await npc.executeNext();

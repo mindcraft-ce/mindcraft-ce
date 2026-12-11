@@ -17,15 +17,16 @@ function survivalBot({ lag = 200, seedTakes = true } = {}) {
         game: { gameMode: 'survival' },
         entity: { position: new Vec3(1.5, 64, 3.5) },
         inventory: { items: () => items, slots: items },
-        equip: async item => { held = item.name; },
+        equip: item => { held = item.name; return Promise.resolve(); },
         blockAt: p => ({ name: world.get(key(p)) ?? (p.y < 63 ? 'dirt' : 'air'), position: new Vec3(p.x, p.y, p.z), boundingBox: 'block' }),
         lookAt: async () => {},
-        activateBlock: async block => {
+        activateBlock: block => {
             // What the click does is decided by the ground as the server has it when the click arrives.
             const at = key(block.position), ground = world.get(at), hand = held;
             if (hand.endsWith('_hoe') && ground === 'grass_block') setTimeout(() => world.set(at, 'farmland'), lag);
             if (hand === 'wheat_seeds' && ground === 'farmland' && seedTakes)
                 setTimeout(() => world.set(key(block.position.offset(0, 1, 0)), 'wheat'), lag);
+            return Promise.resolve();
         },
     };
     return { bot, world };
