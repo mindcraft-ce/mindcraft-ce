@@ -10,7 +10,9 @@ export const SIGHT_RULES = Object.freeze({
                                       // one), 'open_face' (any block in range and on screen that touches a cell sight
                                       // passes through), 'all' (every loaded block)
     players_through_walls: 'nametag', // 'nametag': a standing player's name tag shows through walls when it is on
-                                      // screen. Any other value: a player is seen only as a mob is
+                                      // screen. Perception applies only this value: under true or false it sees a
+                                      // player only as it sees a mob. true (known through walls) is left to the
+                                      // caller, as fair play's searches act on it
     fov_degrees: 70,                  // the game's field-of-view number: the screen's height in degrees, 30 to
                                       // 110, or 360 for all around. 70 is Java's default, about 102 across on a
                                       // 16:9 screen
