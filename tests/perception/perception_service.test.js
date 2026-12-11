@@ -266,11 +266,11 @@ test('stop() removes every listener perception added, so respawns do not pile th
     bot._client = new EventEmitter();
     const perception = createPerception({ bot, rules: ALL_AROUND, ...NO_BUDGETS });
     perception.start();
-    const events = ['blockUpdate', 'chunkColumnLoad', 'chunkColumnUnload'];
+    const events = ['blockUpdate', 'chunkColumnLoad', 'chunkColumnUnload', 'entityGone'];
     const packets = ['sound_effect', 'named_sound_effect', 'entity_sound_effect'];
     assert.ok(events.every(e => bot.listenerCount(e) > 0) && packets.every(p => bot._client.listenerCount(p) > 0));
     perception.stop();
-    assert.deepEqual(events.map(e => bot.listenerCount(e)), [0, 0, 0]);
+    assert.deepEqual(events.map(e => bot.listenerCount(e)), [0, 0, 0, 0]);
     assert.deepEqual(packets.map(p => bot._client.listenerCount(p)), [0, 0, 0]);
 });
 
@@ -291,6 +291,28 @@ test('E4: a mob that slips out of view stays known for a moment, then is forgott
     assert.equal(perception.entities().length, 1, 'just slipped out of view');
     now.advance(5000);
     assert.equal(perception.entities().length, 0);
+});
+
+test('sightings are forgotten once too old to matter, and at once when the entity leaves', () => {
+    const now = clock();
+    const zombie = { id: 7, type: 'hostile', name: 'zombie', position: at(8.5, 1, 0.5), height: 1.95 };
+    const cow = { id: 8, type: 'animal', name: 'cow', position: at(-6.5, 1, 0.5), height: 1.4 };
+    const { world, bot, perception } = setup(() => {}, { entities: [zombie, cow], now });
+    assert.equal(perception.entities().length, 2);
+    assert.equal(perception.stats().sightingsKept, 2);
+    // The cow leaves the server's tracking: its sighting and its stand-in go with it.
+    delete bot.entities[8];
+    bot.emit('entityGone', cow);
+    assert.equal(perception.stats().sightingsKept, 1);
+    // The zombie goes behind a wall and stays there. Its sighting lasts a while, then is dropped.
+    world.fill('stone', [4, 1, -3], [4, 6, 3]);
+    now.advance(30_000);
+    perception.entities();
+    assert.equal(perception.stats().sightingsKept, 1, 'still recent');
+    now.advance(31_000);
+    assert.deepEqual(perception.entities(), []);
+    assert.equal(perception.stats().sightingsKept, 0, 'too old to matter');
+    assert.equal(perception.seenWithin(zombie, 120_000), false);
 });
 
 test('a mob that slipped out of view is known where it was last seen, not where it has gone', () => {

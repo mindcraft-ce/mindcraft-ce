@@ -43,6 +43,9 @@ const PLAYER_EYE_HEIGHT = 1.62;
 const NAMETAG_RANGE = 64; // vanilla name tags render through walls up to about this far
 const CROUCH_EYE_HEIGHT = 1.27; // mineflayer sets this on players who are sneaking
 const NAMETAG_ABOVE = 0.5; // the tag floats about this far above the player's head
+// How long a sighting of a mob is kept once it is out of view. Past this it matters to nothing: the stand-in
+// grace is seconds, and seenWithin's callers ask about the last second or so. A longer grace keeps them longer.
+const SIGHTINGS_KEPT_MS = 60_000;
 
 /** 8-way compass direction and a rough distance, the way a player hears a sound. Never coordinates. */
 export function describeDirection(from, to) {
@@ -194,6 +197,8 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
     const nameOfState = stateId => bot.registry.blocksByStateId[stateId]?.name;
 
     const lastSeenEntity = new Map(); // entity id -> { at, x, y, z, yaw, pitch }: when and where last seen
+    const sightingsKeptMs = Math.max(permanenceMs, SIGHTINGS_KEPT_MS);
+    let lastSweep = -Infinity;
     const standIns = new Map(); // entity id -> the stand-in handed out while it is out of view
     const liveBehind = new WeakMap(); // stand-in -> the live entity
     const stillOut = new Set(); // ids handed out as stand-ins in the current entities() pass
@@ -489,11 +494,27 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
 
     // ---- Entities ----
 
+    // Sightings too old to matter are dropped, at most once a second, so the list holds only recent ones
+    // however many mobs come and go while the bot stays in one place.
+    function forgetOldSightings(t) {
+        if (t - lastSweep < 1000) return;
+        lastSweep = t;
+        for (const [id, seen] of lastSeenEntity) if (t - seen.at > sightingsKeptMs) lastSeenEntity.delete(id);
+    }
+
+    // An entity the server no longer tracks (dead, despawned, gone out of range) is forgotten at once.
+    function forgetEntity(entity) {
+        if (entity?.id === undefined) return;
+        lastSeenEntity.delete(entity.id);
+        standIns.delete(entity.id);
+    }
+
     function entities() {
         if (!bot.entity?.position) return [];
         beginLook();
         const here = bot.entity.position;
         const t = now();
+        forgetOldSightings(t);
         const entityView = { ...viewOpts, maxDistance: rules.entity_distance };
         const out = [];
         for (const entity of Object.values(bot.entities)) {
@@ -669,6 +690,7 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
     // Anything that changes the world makes cached sight answers stale.
     const worldEvents = ['blockUpdate', 'chunkColumnLoad', 'chunkColumnUnload'];
     for (const event of worldEvents) bot.on?.(event, invalidate);
+    bot.on?.('entityGone', forgetEntity);
 
     /** Starts listening for the sounds the server sends. */
     function start() {
@@ -681,6 +703,7 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
         stopHearing?.();
         stopHearing = null;
         for (const event of worldEvents) bot.off?.(event, invalidate);
+        bot.off?.('entityGone', forgetEntity);
         liveReader?.dispose();
     }
 
@@ -710,7 +733,8 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
         /**
          * Was this entity in view at some moment within the last `ms`? In view now counts. For hits the
          * combat plugin times on its own: a mob that slips behind a tree mid-swing may still be struck,
-         * one sealed behind a wall may not.
+         * one sealed behind a wall may not. Sightings are kept for a minute (or the stand-in grace, if longer),
+         * so a longer `ms` asks no more than that.
          */
         seenWithin: (entity, ms) => {
             const live = liveOf(entity);
@@ -755,8 +779,11 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
                     : sight.canSeeEntity(eyeNow, entity, all)));
         },
         knowsCell: pos => blockAt(pos) !== null,
-        /** Counts for live runs: `searchesCut` is how many block searches ran out of their time budget. */
-        stats: () => ({ searchesCut }),
+        /**
+         * Counts for live runs: `searchesCut` is how many block searches ran out of their time budget, and
+         * `sightingsKept` how many mobs it holds a recent sighting of.
+         */
+        stats: () => ({ searchesCut, sightingsKept: lastSeenEntity.size }),
         sight,
         // For a memory that does its own looking around with the same eyes: the raw block reader and
         // chunk columns. Nothing that decides what the bot does may use these.
