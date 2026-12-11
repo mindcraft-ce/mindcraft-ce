@@ -1750,6 +1750,13 @@ export async function followPlayer(bot, username, distance=4) {
 
     while (!bot.interrupt_code) {
         await new Promise(resolve => setTimeout(resolve, 500));
+        // The player as the bot knows them now. Under fair play, out of view they are a stand-in left where
+        // they were last seen; back in view, the live player, whom the follow then goes after.
+        const now = world.getPlayerEntity(bot, username);
+        if (now && now !== player) {
+            player = now;
+            bot.pathfinder.setGoal(new pf.goals.GoalFollow(player, distance), true);
+        }
         // in cheat mode, if the distance is too far, teleport to the player
         const distance_from_player = bot.entity.position.distanceTo(player.position);
 

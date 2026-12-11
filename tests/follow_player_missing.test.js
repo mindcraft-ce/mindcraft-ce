@@ -65,3 +65,28 @@ test('a resumable action that succeeds is still resumed on idle', async () => {
     assert.equal((await actions.resumeAction()).success, true);
     assert.equal(runs, 2);
 });
+
+test('a follow begun on where the player was last seen goes after the live player once they are back in view', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+    const registryFactory = (await import('prismarine-registry')).default;
+    const { default: settings } = await import('../settings.js');
+    const bot = loneBot(['Steve']);
+    bot.registry = registryFactory(settings.minecraft_version);
+    const goals = [];
+    bot.pathfinder = { setMovements() {}, setGoal: goal => goals.push(goal) };
+    // Out of view: what the bot knows of Steve is a stand-in, where he was last seen.
+    const lastSeen = { id: 2, type: 'player', username: 'Steve', position: new Vec3(6, 64, 0) };
+    bot.entities[2] = lastSeen;
+    const following = skills.followPlayer(bot, 'Steve');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(goals.at(-1).entity, lastSeen);
+    // He comes back into view, somewhere else.
+    const live = { id: 2, type: 'player', username: 'Steve', position: new Vec3(-8, 64, 3) };
+    bot.entities[2] = live;
+    t.mock.timers.tick(500);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(goals.at(-1).entity, live, 'the follow goes after the live player');
+    bot.interrupt_code = true;
+    t.mock.timers.tick(500);
+    assert.equal(await following, true);
+});
