@@ -683,6 +683,7 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
      * telling even then: a creeper's hiss, an explosion.
      */
     function heard({ withinMs = 10000 } = {}) {
+        if (!bot.entity?.position) return []; // not in the world yet: nothing heard
         const t = now();
         const here = bot.entity.position;
         const inView = entities();
