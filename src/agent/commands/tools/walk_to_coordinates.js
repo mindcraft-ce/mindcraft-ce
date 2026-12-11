@@ -4,6 +4,7 @@ import BaseTool from '../base_tool.js';
 import Property from '../property.js';
 import { assertActionOwner, cancellable, onActionCleanup } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
+import { isAir } from '../../../utils/mcdata.js';
 
 const number = (name, description, required=false) => new Property(name, description, 'number', required);
 const point = p => ({x:Math.round(p.x*100)/100,y:Math.round(p.y*100)/100,z:Math.round(p.z*100)/100});
@@ -40,7 +41,7 @@ function nearbyObstacles(bot, target) {
         const key=pos.toString(); if (seen.has(key)) continue; seen.add(key);
         const block=bot.blockAt(pos);
         if (!block) result.push({position:point(pos),loaded:false});
-        else if (!['air','cave_air','void_air'].includes(block.name))
+        else if (!isAir(block.name))
             result.push({position:point(pos),name:block.name,properties:block.getProperties?.()||{}});
     }
     return result;

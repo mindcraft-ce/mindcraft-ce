@@ -1,7 +1,7 @@
 import { Vec3 } from 'vec3';
 import BaseTool from '../base_tool.js';
 import Property from '../property.js';
-import { normalizeMinecraftName } from '../../../utils/mcdata.js';
+import { isAir, normalizeMinecraftName } from '../../../utils/mcdata.js';
 
 const coordinate = name => new Property(name, `Block ${name.toUpperCase()} coordinate.`, 'integer', true);
 
@@ -57,7 +57,7 @@ class InspectBuilding extends BaseTool {
                     const snapshot = blockSnapshot(agent.bot, new Vec3(x,y,z));
                     let entry, key;
                     if (!snapshot.loaded) { entry=palette[1]; key='unloaded'; }
-                    else if (['air','cave_air','void_air'].includes(snapshot.name)) { entry=palette[0]; key='air'; }
+                    else if (isAir(snapshot.name)) { entry=palette[0]; key='air'; }
                     else {
                         entry={name:snapshot.name, properties:snapshot.properties};
                         key=JSON.stringify(entry);
