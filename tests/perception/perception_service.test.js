@@ -274,6 +274,19 @@ test('stop() removes every listener perception added, so respawns do not pile th
     assert.deepEqual(packets.map(p => bot._client.listenerCount(p)), [0, 0, 0]);
 });
 
+test('a stopped perception cannot be started again; a new one is made instead', () => {
+    const { world } = setup(() => {});
+    const bot = stubBot(world);
+    bot._client = new EventEmitter();
+    const perception = createPerception({ bot, rules: ALL_AROUND, ...NO_BUDGETS });
+    perception.start();
+    perception.stop();
+    // Its listeners for the world's changes are gone, so its sight answers would go stale unseen.
+    assert.throws(() => perception.start(), /stopped for good/);
+    assert.equal(bot.listenerCount('blockUpdate'), 0);
+    assert.equal(bot._client.listenerCount('sound_effect'), 0, 'it does not listen for sounds either');
+});
+
 test('E1: a mob behind a wall is not perceived; one in view is', () => {
     const zombie = { id: 7, type: 'hostile', name: 'zombie', position: at(8.5, 1, 0.5), height: 1.95 };
     const cow = { id: 8, type: 'animal', name: 'cow', position: at(-6.5, 1, 0.5), height: 1.4 };

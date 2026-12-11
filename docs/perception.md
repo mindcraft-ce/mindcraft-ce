@@ -43,7 +43,7 @@ is an error when the rules are made.
 | `entities()` | The mobs and players the bot perceives. One that just slipped out of view stays for 3 seconds, standing where it was last seen |
 | `seesCell`, `seesFace`, `seesEntity`, `seesPoint` | What is in view this instant |
 | `heard(options)`, `onHeard(listener)` | Recent sounds, as "zombie (north-east, close)": a direction and a rough distance, never coordinates |
-| `start()`, `stop()` | Start listening for sounds; end the perception and remove its listeners |
+| `start()`, `stop()` | Start listening for sounds; end the perception for good and remove its listeners. A stopped one can't be started again: make a new one |
 
 **How sight works.** A block is seen when a straight line from the eye reaches one of its faces without
 passing through a full, opaque block. Glass, leaves, water, slabs, stairs, fences and chests are seen
