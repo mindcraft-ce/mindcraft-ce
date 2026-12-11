@@ -84,6 +84,27 @@ export function soundSource(subject) {
     return SOUND_SOURCES.mob;
 }
 
+// Sounds named for something other than a mob the bot could look at: the sounds every hostile mob shares (which
+// say nothing of its kind), things hung up or set down, and what is thrown or shot. Those whose first word is
+// enough are matched by it ("item" covers item frames, "experience" the orb and the bottle).
+const NOT_MOBS_BY_FIRST_WORD = ['player', 'generic', 'item', 'experience', 'arrow', 'fishing', 'firework', 'lightning',
+    'boat', 'minecart'];
+const NOT_MOBS = new Set(['hostile', 'fish', 'painting', 'glow_item_frame', 'armor_stand', 'cushion', 'egg', 'snowball',
+    'ender_pearl', 'ender_eye', 'splash_potion', 'lingering_potion', 'wind_charge', 'dragon_fireball', 'shulker_bullet',
+    'evoker_fangs']);
+// Sounds named differently from the mob that makes them: a spelling of their own, a baby, or one variety of the mob.
+const MOB_OF_SOUND = { puffer_fish: 'pufferfish', ghastling: 'happy_ghast', small_sulfur_cube: 'sulfur_cube',
+    cat_royal: 'cat', chicken_picky: 'chicken', cow_moody: 'cow', pig_big: 'pig', pig_mini: 'pig' };
+const MOB_VARIETIES = ['wolf', 'copper_golem']; // "wolf_angry", "copper_golem_oxidized"
+
+/** The mob, by its entity name, that a sound's subject word stands for, or null when it isn't one. */
+function mobOfSound(word) {
+    if (NOT_MOBS.has(word) || NOT_MOBS_BY_FIRST_WORD.includes(word.split('_')[0])) return null;
+    if (word.startsWith('baby_')) return mobOfSound(word.slice('baby_'.length));
+    if (MOB_OF_SOUND[word]) return MOB_OF_SOUND[word];
+    return MOB_VARIETIES.find(mob => word.startsWith(`${mob}_`)) ?? word;
+}
+
 /**
  * Turns a sound name into what made it, or null for one not worth telling the model about. Mobs by
  * their kind ("minecraft:entity.zombie.ambient" is "zombie"); doors, trapdoors, fence gates and
@@ -100,16 +121,16 @@ export function soundSubject(soundName) {
         return what ? `${what} (${opened[2] === 'open' ? 'opened' : 'closed'})` : null;
     }
     if (/^block\.[a-z_]+\.step$/.test(raw)) return 'footsteps';
-    const name = raw.replace(/_/g, '.');
-    const match = name.match(/^entity\.([a-z]+(?:\.[a-z]+)?)\./);
+    // The mob is the part between the first two dots, underscores and all: "entity.iron_golem.attack" is an
+    // iron golem, and "entity.zombie.break_wooden_door" a zombie. It is told by its entity name, so a mob in
+    // view can be matched to what was heard. A lit TNT's hiss is kept too: it is as much news as a creeper's.
+    const match = raw.match(/^entity\.([a-z_]+)\./);
     if (!match) return null;
-    const subject = match[1].replace(/\.(ambient|hurt|death|step|attack|shoot|primed)$/, '');
-    if (['player', 'generic', 'item', 'experience', 'arrow', 'fishing', 'firework', 'lightning', 'boat', 'minecart'].includes(subject.split('.')[0]))
-        return null;
-    const what = subject.replace(/\./g, '_');
+    const what = mobOfSound(match[1]);
+    if (!what) return null;
     // A creeper's hiss and a bow's twang are told apart from the mob's other noises, as a player hears them.
-    if (/primed/.test(name)) return `${what} (hissing)`;
-    if (/\.shoot$/.test(name)) return `${what} (shooting)`;
+    if (/\.primed$/.test(raw)) return `${what} (hissing)`;
+    if (/\.shoot$/.test(raw)) return `${what} (shooting)`;
     return what;
 }
 
