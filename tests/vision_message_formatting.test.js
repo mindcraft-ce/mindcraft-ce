@@ -36,7 +36,38 @@ test('strictFormat preserves multimodal content arrays when combining consecutiv
         { type: 'text', text: 'Describe the view.' },
         imageBlock,
     ]);
+    assert.notEqual(formatted[0].content, original[1].content, 'caller parts array must not be reused directly');
+    assert.notEqual(formatted[0].content[2], imageBlock, 'part wrapper should be shallow-copied');
+    assert.equal(formatted[0].content[2].source, imageBlock.source, 'nested image payload should not be deep-copied');
     assert.deepEqual(original, snapshot, 'caller turns must not be mutated');
+});
+
+test('strictFormat skips empty or whitespace-only turns when merging into multimodal parts', () => {
+    const imageBlock = {
+        type: 'image',
+        source: { type: 'base64', media_type: 'image/jpeg', data: 'ZmFrZQ==' }
+    };
+    const formatted = strictFormat([
+        { role: 'user', content: '   \n\t  ' },
+        {
+            role: 'user',
+            content: [
+                { type: 'text', text: 'Describe the view.' },
+                imageBlock,
+            ]
+        },
+        { role: 'user', content: '' },
+    ]);
+
+    assert.equal(formatted.length, 1);
+    assert.deepEqual(formatted[0].content, [
+        { type: 'text', text: 'Describe the view.' },
+        imageBlock,
+    ]);
+    assert.ok(
+        !formatted[0].content.some(part => part.type === 'text' && part.text === ''),
+        'empty text blocks must not be emitted'
+    );
 });
 
 test('Claude.sendVisionRequest keeps the image block after a user or system turn', async () => {
@@ -66,6 +97,23 @@ test('Claude.sendVisionRequest keeps the image block after a user or system turn
     assert.ok(Array.isArray(sent.messages[0].content));
     assert.deepEqual(sent.messages[0].content, [
         { type: 'text', text: 'Steve: look ahead' },
+        { type: 'text', text: 'Describe what you see.' },
+        {
+            type: 'image',
+            source: {
+                type: 'base64',
+                media_type: 'image/jpeg',
+                data: Buffer.from('jpeg-bytes').toString('base64'),
+            }
+        }
+    ]);
+
+    await model.sendVisionRequest(
+        [{ role: 'user', content: '   ' }],
+        'Describe what you see.',
+        Buffer.from('jpeg-bytes')
+    );
+    assert.deepEqual(sent.messages[0].content, [
         { type: 'text', text: 'Describe what you see.' },
         {
             type: 'image',

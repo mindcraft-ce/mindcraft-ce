@@ -17,7 +17,7 @@ function appendStopSequence(message, stopSeq) {
         return { ...message, content: message.content + stopSeq };
     }
     if (Array.isArray(message.content)) {
-        const content = message.content.map(part => (part && typeof part === 'object' ? { ...part } : part));
+        const content = [...message.content];
         for (let i = content.length - 1; i >= 0; i--) {
             if ((content[i]?.type === 'input_text' || content[i]?.type === 'text') && typeof content[i].text === 'string') {
                 content[i] = { ...content[i], text: content[i].text + stopSeq };

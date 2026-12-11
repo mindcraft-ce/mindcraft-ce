@@ -41,10 +41,14 @@ function isResponsesPart(part) {
     return typeof part?.type === 'string' && part.type.startsWith('input_');
 }
 
+function isEmptyTextPart(part) {
+    return (part?.type === 'text' || part?.type === 'input_text') && part.text === '';
+}
+
 function cloneTurnContent(content) {
     if (typeof content === 'string') return content.trim();
     if (Array.isArray(content)) {
-        return content.map(part => (part && typeof part === 'object' ? structuredClone(part) : part));
+        return content.map(part => (part && typeof part === 'object' ? { ...part } : part));
     }
     return content;
 }
@@ -55,10 +59,15 @@ function mergeTurnContent(left, right) {
     }
     const combined = [...(Array.isArray(left) ? left : []), ...(Array.isArray(right) ? right : [])];
     const textType = combined.some(isResponsesPart) ? 'input_text' : 'text';
-    const toParts = (value) => Array.isArray(value)
-        ? cloneTurnContent(value)
-        : [{ type: textType, text: String(value) }];
-    return [...toParts(left), ...toParts(right)];
+    const toParts = (value) => {
+        if (Array.isArray(value)) {
+            return cloneTurnContent(value).filter(part => !isEmptyTextPart(part));
+        }
+        const text = String(value ?? '').trim();
+        return text === '' ? [] : [{ type: textType, text }];
+    };
+    const merged = [...toParts(left), ...toParts(right)];
+    return merged.length > 0 ? merged : '';
 }
 
 // ensures stricter turn order and roles:
