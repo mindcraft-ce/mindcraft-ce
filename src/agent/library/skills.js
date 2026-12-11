@@ -933,6 +933,10 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
                     else await new Promise(resolve => setTimeout(resolve, 50));
                 }
                 assertActionOwner(bot);
+                // Mineflayer's public placeBlock takes no options. Its internal
+                // _placeBlockWithOptions is the only way to aim the click at the top
+                // or bottom of the face (half) without turning the bot back toward the
+                // block, which would undo the facing set above (forceLook: 'ignore').
                 if (explicitStairs)
                     await bot._placeBlockWithOptions(buildOffBlock, faceVec, {forceLook:'ignore', half:desiredProperties.half, swingArm:'right'});
                 else await bot.placeBlock(buildOffBlock, faceVec);
