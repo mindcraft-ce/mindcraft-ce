@@ -199,6 +199,12 @@ test('cheat placement with explicit states sets both halves of a door or bed', a
     world.clear();sent.length=0;
     const half=await executeTool(agent,'placeBlockAt',{type:'oak_door',x:1,y:64,z:2,properties:{facing:'east'}});
     assert.equal(half.status,'failed');assert.match(half.text,/other half/);
+    // An other half with the wrong states (an old door facing west) is not verified either.
+    bot.chat=message=>{sent.push(message);const [key,block]=parse(message);
+        world.set(key,key==='1,65,2'?{name:'oak_door',getProperties:()=>({facing:'west',half:'upper'})}:block);};
+    world.clear();sent.length=0;
+    const wrong=await executeTool(agent,'placeBlockAt',{type:'oak_door',x:1,y:64,z:2,properties:{facing:'east'}});
+    assert.equal(wrong.status,'failed');assert.match(wrong.text,/other half.*west/);
 });
 
 test('inspectBlocks accepts a namespaced block type like placeBlockAt does', async () => {

@@ -66,14 +66,18 @@ class PlaceBlockAtTool extends BaseTool {
             if (typeof value !== 'string' || !state || !allowed.includes(value)) throw new Error(`Invalid state ${key}=${value} for ${block}.`);
         }
         const desired = Object.fromEntries(Object.entries(properties));
-        const matches = snapshot => snapshot.loaded && skills.placementMatches(snapshot.name, block) && Object.entries(desired).every(([key,value]) => String(snapshot.properties[key]) === value);
+        const statesMatch = (snapshot, states) => snapshot.loaded && skills.placementMatches(snapshot.name, block) && Object.entries(states).every(([key,value]) => String(snapshot.properties[key]) === value);
+        const matches = snapshot => statesMatch(snapshot, desired);
         const before = blockSnapshot(bot, pos);
         if (!before.loaded) return toolResult('failed', `Chunk not loaded at ${pos}.`, 'unloaded');
         if (matches(before)) return toolResult('ok', `Already matches: ${JSON.stringify(before)}`);
         if (!bot.modes.isOn('cheat') && Object.keys(desired).length && (!type.endsWith('_stairs') || Object.keys(desired).some(k => !['facing', 'half'].includes(k))))
             return toolResult('failed', 'Normal placement supports explicit facing and half only for stairs; other explicit block states are not supported.', 'unsupported_state');
         let partner = null;
-        const partnerMatches = () => !partner || blockSnapshot(bot, partner.pos).name === block;
+        // Both halves must carry the states sent: a wrong facing, or an old door
+        // already standing there, is not the requested door.
+        const partnerMatches = () => !partner ||
+            (statesMatch(blockSnapshot(bot, pos), partner.ownStates) && statesMatch(blockSnapshot(bot, partner.pos), partner.states));
         const actionFn = async () => {
             assertActionOwner(bot);
             if (Object.keys(desired).length && bot.modes.isOn('cheat')) {
