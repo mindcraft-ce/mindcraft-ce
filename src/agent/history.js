@@ -13,6 +13,10 @@ export class History {
         mkdirSync(`./bots/${this.name}/histories`, { recursive: true });
 
         this.turns = [];
+        // Chunks taken out of turns whose summary isn't in memory yet. save() writes them back in front of
+        // turns, so a process that exits while a summary is being written (cleanKill doesn't wait for it)
+        // still keeps them.
+        this.summarizing = [];
 
         // Natural language memory as a summary of recent messages + previous memory
         this.memory = '';
@@ -74,8 +78,13 @@ export class History {
             while (this.turns.length > 0 && this.turns[0].role === 'assistant')
                 chunk.push(this.turns.shift()); // remove until turns starts with system/user message
 
-            await this.summarizeMemories(chunk);
-            await this.appendFullHistory(chunk);
+            this.summarizing.push(chunk);
+            try {
+                await this.summarizeMemories(chunk);
+                await this.appendFullHistory(chunk);
+            } finally {
+                this.summarizing.splice(this.summarizing.indexOf(chunk), 1);
+            }
         }
     }
 
@@ -83,7 +92,7 @@ export class History {
         try {
             const data = {
                 memory: this.memory,
-                turns: this.turns,
+                turns: [...this.summarizing.flat(), ...this.turns],
                 self_prompting_state: this.agent.self_prompter.state,
                 self_prompt: this.agent.self_prompter.isStopped() ? null : this.agent.self_prompter.prompt,
                 taskStart: this.agent.task.taskStartTime,
