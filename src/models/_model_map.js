@@ -92,5 +92,7 @@ export function createModel(profile) {
         throw new Error('Unknown api:', profile.api);
     }
     const model = new apiMap[profile.api](profile.model, profile.url, profile.params);
+    // Capabilities describe this particular configured model, not the adapter.
+    if (profile.capabilities) model.capabilities = profile.capabilities;
     return model;
 }
