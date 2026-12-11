@@ -73,7 +73,7 @@ test('placement validates requested state, sends it, and verifies the server sta
     assert.equal(sent.length,1);
 });
 
-test('explicit state placement honors upstream inventory restrictions and canonical names', async () => {
+test('explicit state placement honors inventory restrictions and canonical names', async () => {
     const {agent,sent}=fixture();
     agent.bot.restrict_to_inventory=true;
     agent.bot.inventory={findInventoryItem:()=>null};
