@@ -5,6 +5,7 @@ import BaseTool from '../base_tool.js';
 import Property from '../property.js';
 import { cancellable, assertActionOwner, onActionCleanup } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
+import { watchWalkingProgress } from './walk_to_coordinates.js';
 
 const number = (name, description, required = false) => new Property(name, description, 'number', required);
 const orientation = [
@@ -68,10 +69,11 @@ class ObserveFrom extends BaseTool {
             const movements = new pf.Movements(bot);
             movements.canDig=false; movements.allow1by1towers=false; movements.allowParkour=false;
             movements.allowSprinting=false; movements.scafoldingBlocks=[]; movements.canOpenDoors=true;
-            let cleaned=false;
+            let cleaned=false, monitor;
             const cleanup=()=>{
                 if(cleaned) return;
                 cleaned=true;
+                monitor?.stop();
                 bot.pathfinder.setGoal(null);
                 if(previous) bot.pathfinder.setMovements(previous);
             };
@@ -81,7 +83,10 @@ class ObserveFrom extends BaseTool {
                 if(bot.interrupt_code) throw new Error('Movement interrupted.');
                 bot.pathfinder.setMovements(movements);
                 let moved;
-                try { moved=await cancellable(bot,()=>bot.pathfinder.goto(new pf.goals.GoalNear(x,y,z,closeness)),timeoutMs,cleanup); }
+                // The unstuck mode leaves this action alone (it may teleport in
+                // cheat mode), so stop a walk that stops moving here instead.
+                monitor=watchWalkingProgress(bot);
+                try { moved=await cancellable(bot,()=>Promise.race([bot.pathfinder.goto(new pf.goals.GoalNear(x,y,z,closeness)),monitor.promise]),timeoutMs,cleanup); }
                 catch(error) {
                     assertActionOwner(bot);
                     const failure=new Error(`Could not reach the viewpoint without digging or placing blocks: ${error.message}. Choose another viewpoint or move separately, then use observePosition.`,{cause:error});

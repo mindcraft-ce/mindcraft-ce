@@ -199,6 +199,18 @@ test('observeFrom does not capture after movement failure or interruption near t
     }
 });
 
+test('observeFrom stops a walk that makes no progress instead of waiting out its timeout',async t=>{
+    setSettings({building_tools:true,allow_vision:true});
+    t.mock.timers.enable({apis:['setInterval','Date']});
+    const f=observeFixture(()=>new Promise(()=>{}));
+    const pending=executeTool(f.agent,'observeFrom',{x:2,y:64,z:3,timeoutMs:120000});
+    for(let i=0;i<20;i++) await new Promise(resolve=>setImmediate(resolve));
+    t.mock.timers.tick(12500);
+    const result=await pending;
+    assert.equal(result.status,'failed');assert.equal(result.code,'stuck');
+    assert.equal(f.captures(),0);assert.equal(f.bot.pathfinder.movements,f.previous);
+});
+
 test('an unreachable viewpoint suggests separate movement and never retries destructively',async()=>{
     setSettings({building_tools:true,allow_vision:true});
     let calls=0;
