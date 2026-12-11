@@ -78,6 +78,11 @@ You can use the API without a key, but anonymous access is limited to 6 requests
 
 Mindcraft CE warns at startup when it is about to use the Andy API anonymously.
 
+#### Share requests for training
+
+**Share Andy requests for training** is off by default. Use the checkbox in MindServer's bot settings or set `"andy_data_sharing": true` in `settings.js` to opt in. This adds the sharing header on requests to the official Andy API and gives those requests the sharing discount. Andy always keeps keyless requests. For keyed requests, Andy follows either this opt-in or the sharing preference you set on the Andy site. [Andy client headers and retention](https://docs.mindcraft-ce.com/andy/mindcraft-clients/)
+
+
 For OpenAI-compatible clients, use:
 
 ```text

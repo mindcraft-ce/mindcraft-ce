@@ -56,6 +56,13 @@
             "./andy.json"
         ]
     },
+    "andy_data_sharing": {
+        "type": "boolean",
+        "label": "Share Andy requests for training",
+        "description": "Allow Andy to keep this bot session's requests and replies for training. Requests without an Andy API key are always kept. With a key, Andy keeps requests you allow here or through your Andy account settings. Shared requests use less of your allowance.",
+        "show_description": true,
+        "default": false
+    },
     "load_memory": {
         "type": "boolean",
         "description": "Whether to load bot's previous memory",

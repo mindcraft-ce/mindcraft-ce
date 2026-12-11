@@ -26,6 +26,9 @@ const settings = {
         // individual profiles override values from the base profile
     ],
 
+    // Share official Andy requests for training. Keyless requests are kept regardless of this setting.
+    "andy_data_sharing": false,
+
     // Individual bot profiles override these defaults. Restart the app after changing settings.
     // Native tools let the model mine, craft and build through predefined actions.
     // Set false for the legacy !command response format; player-entered !commands still work.
