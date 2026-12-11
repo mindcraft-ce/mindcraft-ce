@@ -51,7 +51,8 @@ export function sectionsInRange(origin, radius, minY, maxY) {
  * @param {number} cx @param {number} sy @param {number} cz - section coordinates
  * @param {number} minY - lowest block y of the world, where the column's first section starts
  * @param {(stateId:number) => boolean} wanted
- * @param {(x:number, y:number, z:number, stateId:number) => void} visit
+ * @param {(x:number, y:number, z:number, stateId:number) => boolean|void} visit - returns true to stop the
+ *   scan there, as a search out of time does
  */
 export function scanSection(edition, column, cx, sy, cz, minY, wanted, visit) {
     // The shortcut mineflayer's own search relies on: a section whose palette (the short list of block
@@ -71,7 +72,7 @@ export function scanSection(edition, column, cx, sy, cz, minY, wanted, visit) {
                 local.x = lx;
                 const stateId = edition.readStateId(column, local);
                 // null or undefined: a cell the client doesn't have (only test worlds have holes inside a column).
-                if (stateId != null && wanted(stateId)) visit(baseX + lx, local.y, baseZ + lz, stateId);
+                if (stateId != null && wanted(stateId) && visit(baseX + lx, local.y, baseZ + lz, stateId) === true) return;
             }
         }
     }

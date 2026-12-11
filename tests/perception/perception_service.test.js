@@ -599,6 +599,28 @@ test('W7: doors, chests, footsteps and explosions are heard; a source in view is
     assert.equal(heard['door (opened) east'].news, false);
 });
 
+test('a search runs out of its time budget part way through a section full of matches, not only between sections', () => {
+    let t = 0;
+    const clockReads = () => (t += 30); // every look at the clock takes 30 ms; the budget is 100
+    // Sixty ores in plain view overhead, all in the section above the bot's: the nearest past the few blocks round
+    // the bot that are always looked over.
+    const { world, perception } = setup(w => { for (let x = 1; x <= 12; x++) for (let z = 1; z <= 5; z++) w.set('diamond_ore', x, 17, z); },
+        { options: { searchBudgetMs: 100, clock: clockReads, warn: () => {} } });
+    const found = perception.findBlocks({ matching: diamond(world), maxDistance: 20, count: 100 });
+    assert.equal(perception.stats().searchesCut, 1);
+    assert.ok(found.length > 0 && found.length < 60, `it stopped part way through the section, with ${found.length}`);
+});
+
+test('however busy the machine, the blocks within a few blocks of the bot are always found', () => {
+    let t = 0;
+    const slow = () => (t += 500); // every look at the clock is past a 100 ms budget
+    // The bot stands at a corner of four sections: the ore is in one of them, which may be looked over last.
+    const { world, perception } = setup(w => w.set('diamond_ore', -3, 1, -2),
+        { options: { searchBudgetMs: 100, clock: slow, warn: () => {} } });
+    const found = perception.findBlocks({ matching: diamond(world), maxDistance: 16, count: 5 });
+    assert.deepEqual(found.map(p => [p.x, p.y, p.z]), [[-3, 1, -2]]);
+});
+
 test('a search that runs out of its time budget is counted and noted in the log, at most once a minute', () => {
     const warnings = [];
     let t = 0;
