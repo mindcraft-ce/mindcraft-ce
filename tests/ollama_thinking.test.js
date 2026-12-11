@@ -1,8 +1,12 @@
-// A thinking model's answer is what it leaves outside its reasoning. An empty answer is asked for again,
-// and only the last try falls back to the reasoning, which can hold half-formed commands.
+// A thinking model's answer is what it leaves outside its reasoning. An empty answer is asked for once
+// more, and if it is empty again the request fails plainly: the reasoning is never the answer, as it can
+// name commands the model weighed and turned down.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Ollama } from '../src/models/ollama.js';
+import { containsCommand } from '../src/agent/commands/index.js';
+
+const NO_ANSWER = 'I thought too hard, sorry, try again.';
 
 function ollamaAnswering(t, ...replies) {
     const ollama = new Ollama('test-model', 'http://127.0.0.1:1');
@@ -37,18 +41,27 @@ test('an answer left inside the reasoning is asked for again', async t => {
     assert.equal(sent.length, 2);
 });
 
-test('a model that keeps answering inside its reasoning is answered from the reasoning at last', async t => {
-    const { ollama, sent } = ollamaAnswering(t, { content: '<think>\nHey there! What should we do first?</think>' });
-    assert.equal(await ask(ollama), 'Hey there! What should we do first?');
-    assert.ok(sent.length >= 2, 'the empty answer is asked for again first');
+test('an answer that stays empty is asked for once more, then fails without the reasoning', async t => {
+    const { ollama, sent } = ollamaAnswering(t,
+        { content: '<think>\nI could !attack("zombie"), but no, better to just say hi.</think>' });
+    const answer = await ask(ollama);
+    assert.equal(sent.length, 2);
+    assert.equal(answer, NO_ANSWER);
+    assert.ok(!answer.includes('attack'));
+    assert.equal(containsCommand(answer), null);
 });
 
-test('reasoning sent apart from the answer is the last fallback', async t => {
-    const { ollama } = ollamaAnswering(t, { content: '', thinking: 'I should greet the player.' });
-    assert.equal(await ask(ollama), 'I should greet the player.');
+test('reasoning sent apart from an empty answer is not the answer', async t => {
+    const { ollama, sent } = ollamaAnswering(t,
+        { content: '', thinking: 'Maybe !goToPlayer("steve", 3)? No, I will wait.' });
+    const answer = await ask(ollama);
+    assert.equal(sent.length, 2);
+    assert.equal(answer, NO_ANSWER);
+    assert.equal(containsCommand(answer), null);
 });
 
-test('several reasoning blocks are joined', async t => {
-    const { ollama } = ollamaAnswering(t, { content: '<think>first</think><think>second</think>' });
-    assert.equal(await ask(ollama), 'first\nsecond');
+test('reasoning beside a real answer stays out of it', async t => {
+    const { ollama } = ollamaAnswering(t,
+        { content: '<think>!attack("zombie")? no.</think>Hello there', thinking: '!discard("dirt", 1)' });
+    assert.equal(await ask(ollama), 'Hello there');
 });
