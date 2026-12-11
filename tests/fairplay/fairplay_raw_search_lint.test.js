@@ -79,7 +79,7 @@ function* sourceFiles(dir) {
     }
 }
 
-test('P3: nothing outside the fair-play boundary searches the raw world', () => {
+test('nothing outside the fair-play boundary searches the raw world', () => {
     const found = [];
     const used = new Set();
     for (const file of sourceFiles(ROOT)) {

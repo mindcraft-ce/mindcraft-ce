@@ -108,7 +108,7 @@ test('a bot that is not registered keeps raw behavior even with the fair provide
     setWorldQueries(null);
 });
 
-test('P1: under strict fair play, world.js searches never touch raw blocks or entities', () => {
+test('under strict fair play, world.js searches never touch raw blocks or entities', () => {
     setWorldQueries(fairQueries);
     const { bot, perception, rawCalls, cow } = scene();
     registerFairPlay(bot, { perception, policy: resolvePolicy({ fair_play: 'strict' }) });
@@ -124,7 +124,7 @@ test('P1: under strict fair play, world.js searches never touch raw blocks or en
     setWorldQueries(null);
 });
 
-test('P2: each through-walls switch loosens exactly its own category', () => {
+test('each through-walls switch loosens exactly its own category', () => {
     setWorldQueries(fairQueries);
     const cases = [
         [{ ores_through_walls: true }, ['diamond_ore', 'oak_log', 'stone'], [1, 2]],
