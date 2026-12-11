@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Andy } from '../src/models/andy.js';
+
+test('cancelling an in-flight Andy sendRequest propagates abort without retrying', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    const controller = new AbortController();
+    const reason = new Error('Turn cancelled');
+    let calls = 0;
+    t.mock.method(provider, 'send', (_endpoint, _body, { signal } = {}) => {
+        calls++;
+        controller.abort(reason);
+        assert.equal(signal?.aborted, true);
+        return Promise.reject(signal.reason);
+    });
+    t.mock.method(console, 'log', () => {});
+
+    await assert.rejects(
+        provider.sendRequest([{ role: 'user', content: 'hello' }], 'system', controller.signal),
+        error => error === reason
+    );
+    assert.equal(calls, 1);
+});
+
+test('cancelling Andy sendRequest during retry backoff aborts the wait immediately', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    const controller = new AbortController();
+    const reason = new Error('Cancelled during backoff');
+    let calls = 0;
+    t.mock.method(provider, 'send', () => {
+        calls++;
+        const err = new Error('Andy API status: 503');
+        err.status = 503;
+        setImmediate(() => controller.abort(reason));
+        return Promise.reject(err);
+    });
+    t.mock.method(console, 'log', () => {});
+
+    await assert.rejects(
+        provider.sendRequest([{ role: 'user', content: 'hello' }], 'system', controller.signal),
+        error => error === reason
+    );
+    assert.equal(calls, 1);
+});
+
+test('Andy strips prefilled reasoning that closes with </think> without an opening <think> tag', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    t.mock.method(provider, 'send', () => Promise.resolve({
+        choices: [{ message: { content: 'internal plan !newAction\n</think>\nHello Steve!' } }],
+    }));
+    t.mock.method(console, 'log', () => {});
+
+    const reply = await provider.sendRequest([{ role: 'user', content: 'hi' }], 'system');
+    assert.equal(reply, 'Hello Steve!');
+
+    const visionReply = await provider.sendVisionRequest(
+        [{ role: 'user', content: 'what is ahead?' }],
+        'describe view',
+        Buffer.from('fake-jpeg')
+    );
+    assert.equal(visionReply, 'Hello Steve!');
+});
+
+test('Andy returns the fallback message instead of raw thoughts after five unclosed <think> attempts', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    let calls = 0;
+    t.mock.method(provider, 'send', () => {
+        calls++;
+        return Promise.resolve({
+            choices: [{ message: { content: '<think>still reasoning without closing tag' } }],
+        });
+    });
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'warn', () => {});
+
+    const reply = await provider.sendRequest([{ role: 'user', content: 'hi' }], 'system');
+    assert.equal(calls, 5);
+    assert.equal(reply, 'I thought too hard, sorry, try again.');
+});
+
+test('Andy sendRequest rethrows budget_* errors without retrying or masking them', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    let calls = 0;
+    t.mock.method(provider, 'send', () => {
+        calls++;
+        if (calls === 1) {
+            return Promise.resolve({
+                choices: [{ message: { content: '<think>partial thought' } }],
+            });
+        }
+        return Promise.reject(Object.assign(new Error('Model usage budget reached'), { code: 'budget_exhausted' }));
+    });
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'warn', () => {});
+
+    await assert.rejects(
+        provider.sendRequest([{ role: 'user', content: 'hi' }], 'system'),
+        error => error?.code === 'budget_exhausted'
+    );
+    assert.equal(calls, 2);
+});
