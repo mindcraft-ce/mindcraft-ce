@@ -290,24 +290,19 @@ export function getVillagerProfession(entity) {
     // from 26.1, which added an entry before it. So look for the entry shaped like villager data.
     const villagerData = Object.values(entity.metadata || {})
         .find(value => value && typeof value === 'object' && value.villagerProfession !== undefined);
-    if (entity.metadata && (villagerData || entity.metadata[18])) {
-        // Check if metadata holds an object with villagerProfession property
-        if (villagerData) {
-            const professionId = villagerData.villagerProfession;
-            const level = villagerData.level || 1;
-            const professionName = professions[professionId] || 'Unknown';
-            return `${professionName} L${level}`;
-        }
-        // Fallback for direct profession ID
-        else if (typeof entity.metadata[18] === 'number') {
-            const professionId = entity.metadata[18];
-            return professions[professionId] || 'Unknown';
-        }
+    // It is never a bare number: from 26.1 entry 18 is a count that runs down while a villager shakes its
+    // head, so it is not read as a job.
+    if (villagerData) {
+        const professionId = villagerData.villagerProfession;
+        const level = villagerData.level || 1;
+        const professionName = professions[professionId] || 'Unknown';
+        return `${professionName} L${level}`;
     }
-    
-    // If we can't determine profession but it's an adult villager
+
+    // A server sends only the entries that differ from what a new mob starts with, and a villager starts
+    // with no job, as a novice. So a grown villager the server sent no job for has none.
     if (entity.metadata && entity.metadata[16] !== true) { // Not a baby
-        return 'Adult';
+        return 'Unemployed L1';
     }
     
     return 'Unknown';
