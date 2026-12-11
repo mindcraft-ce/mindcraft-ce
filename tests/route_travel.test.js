@@ -661,7 +661,7 @@ test('a stalled shore leg is ended, then the shore is traced', async () => {
         goTo: async (bot, x, y, z) => {
             legs++;
             if (legs === 1) return new Promise(() => {});   // the pathfinder stalls at the water's edge
-            bot.entity.position.x = x; bot.entity.position.z = z;
+            Object.assign(bot.entity.position, {x, y, z});
             return true;
         },
     });
@@ -774,4 +774,35 @@ test('fractional coordinates match the floored ones the service answers with', a
     const agent = makeAgent();
     const data = await servedBy(() => completePlan({ x: 100, z: -8 }))(agent, { x: 0, z: 0 }, { x: 100.7, z: -7.2 });
     assert.equal(data.status, 'complete');
+});
+
+test('routing preserves cheat-mode teleports to coordinates with a known height', async () => {
+    const agent = makeAgent();
+    agent.bot.modes = {isOn: name => name === 'cheat'};
+    const fetchRoute = stepRoute();
+    assert.equal(await run(agent, {x: 100, y: 70, z: 0}, makeDeps(agent, {fetchRoute})), null);
+    assert.equal(fetchRoute.calls.length, 0);
+});
+
+test('an apparently successful walk on the wrong floor is not arrival', async () => {
+    const agent = makeAgent();
+    const deps = makeDeps(agent, {
+        fetchRoute: servedBy(() => completePlan({x: 100, z: 0})),
+        goTo: async (bot, x, _y, z) => {
+            Object.assign(bot.entity.position, {x, z, y: 64});
+            return true;
+        },
+    });
+    const result = await run(agent, {x: 100, y: 80, z: 0}, deps);
+    assert.equal(result.code, 'not_reached');
+    assert.doesNotMatch(result.text, /You have reached/);
+});
+
+test('a malformed waypoint height falls back to ordinary pathfinding', async () => {
+    const agent = makeAgent();
+    const answer = completePlan({x: 100, z: 0});
+    answer.waypoints[0].y = 'ground';
+    const deps = makeDeps(agent, {fetchRoute: servedBy(() => answer)});
+    assert.equal(await run(agent, {x: 100, y: 70, z: 0}, deps), null);
+    assert.equal(deps.goCalls.length, 0);
 });

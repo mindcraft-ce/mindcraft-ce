@@ -77,7 +77,7 @@ a service that cannot be reached use plain pathfinding as before. While a routed
 `unstuck` mode's job itself (same 20 s threshold, same 3-block move away) and re-plans from there instead of
 being cancelled: at most twice per trip, and a bot stuck again within 10 blocks of an earlier spot is handed
 back to the `unstuck` mode as usual. `!stop`, other modes and death stop a routed trip as they stop any action.
-Set `topography_routing: false` to keep Cartography without routing.
+Cheat-mode commands with a known destination height keep their usual teleport behavior. Set `topography_routing: false` to keep Cartography without routing.
 
 Results and architecture are in the [service README](https://github.com/milkucha/cartography-service).
 

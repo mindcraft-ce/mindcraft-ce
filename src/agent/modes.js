@@ -117,8 +117,9 @@ const modes_list = [
         active: false,
         max_stuck_time: 20,
         update: async function (agent) {
-            // an action that handles its own stuck recovery (such as a routed trip) sets this flag
             if (agent.isIdle() || !agent.actions.executing || agent.actions.handlesStuck) return;
+            // These actions handle their own stuck detection without teleporting.
+            if (['action:walkToCoordinates', 'action:observeFrom'].includes(agent.actions.currentActionLabel)) return;
             const bot = agent.bot;
             agent.actions.progress?.observe(bot);
             if (!agent.actions.progress || agent.actions.progress.healthy(this.max_stuck_time*1000)) return;

@@ -131,6 +131,7 @@ export function shouldRoute(agent, target) {
     };
     if (!routingEnabled(agent)) return no('routing disabled');
     if (!isOverworld(agent)) return no('not overworld');
+    if (Number.isFinite(target?.y) && agent.bot?.modes?.isOn?.('cheat')) return no('cheat mode');
     const pos = agent?.bot?.entity?.position;
     if (!pos || !Number.isFinite(target?.x) || !Number.isFinite(target?.z)) return no('no position or coords');
     if (hdist(pos.x, pos.z, target.x, target.z) < WAYPOINT_REACHED) return no('already there');
@@ -146,8 +147,8 @@ export function shouldRoute(agent, target) {
 // ---- service access ----
 /** What is wrong with a route answer for a request to `to` (null when nothing is). */
 function routeFault(data, to) {
-    if (!data.status || !Array.isArray(data.waypoints)
-        || !data.waypoints.every(w => Number.isFinite(w?.x) && Number.isFinite(w?.z))) return 'malformed route';
+    if (!data?.status || !Array.isArray(data.waypoints)
+        || !data.waypoints.every(w => Number.isFinite(w?.x) && Number.isFinite(w?.y) && Number.isFinite(w?.z))) return 'malformed route';
     const x = Math.floor(to.x), z = Math.floor(to.z); // what was sent, and what the service echoes
     const t = data.target;
     if (Number.isFinite(t?.x) && Number.isFinite(t?.z) && (t.x !== x || t.z !== z)) return 'route is for another target';
@@ -171,7 +172,7 @@ export async function fetchRoute(agent, from, to, { fetchImpl = globalThis.fetch
         { signal: requestSignal(timeoutMs, signal), headers: serviceHeaders({}, agent) });
     if (!response.ok) throw new Error(`route HTTP ${response.status}`);
     const data = await response.json();
-    if (data.unavailable) throw new Error(`route unavailable: ${data.unavailable}`);
+    if (data?.unavailable) throw new Error(`route unavailable: ${data.unavailable}`);
     const fault = routeFault(data, to);
     if (fault) throw new Error(fault);
     return data;
@@ -589,6 +590,7 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
         claimUnstuck(trip);
         // horizontal distance from the destination that was asked for, whatever the route says
         const targetDistance = () => hdist(bot.entity.position.x, bot.entity.position.z, target.x, target.z);
+        const reachedTarget = y => Math.hypot(targetDistance(), bot.entity.position.y - y) <= closeness + 1;
         let leg = 0;
         for (; leg < MAX_LEGS; leg++) {
             if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
@@ -774,11 +776,11 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
 
             if (isFinal && ok) {
                 // `ok` is about the waypoint: if that is not the target, walk to the target itself below
-                if (targetDistance() > closeness + 1) break;
+                if (!reachedTarget(legTargetY)) break;
                 finished = true;
                 const report = trip.report();
                 logTrip(trip, `walked to (${round(target.x)},${round(target.z)}): ${report}`);
-                return finish(trip, 'ok', `You have reached (${round(target.x)}, ${Number.isFinite(target.y) ? round(target.y) : round(wp.y + 1)}, ${round(target.z)}). Trip: ${report}.`);
+                return finish(trip, 'ok', `You have reached (${round(target.x)}, ${round(legTargetY)}, ${round(target.z)}). Trip: ${report}.`);
             }
             if (wp.kind === 'frontier' && ok) {
                 // at the edge of the explored map: give new chunks a moment to reach the service, then replan
@@ -806,14 +808,15 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
         // out of the loop: the route has nothing left to walk (break), or the leg cap
         const cellRange = Math.max(closeness, WAYPOINT_REACHED) + 4;
         if (targetDistance() <= cellRange || plan?.status === 'complete') {
-            const y = Number.isFinite(target.y) ? target.y : (plan?.target?.y ?? null);
+            const ground = plan?.target?.y;
+            const y = Number.isFinite(target.y) ? target.y : Number.isFinite(ground) ? ground + 1 : null;
             // with no height to walk to, arriving means standing within the target's cell
             let ok = y === null && targetDistance() <= cellRange;
             while (!ok && y !== null) {
                 if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
                 const stopWatch = startWatcher(trip);
                 try {
-                    ok = await deps.goTo(bot, target.x, y, target.z, closeness);
+                    ok = await deps.goTo(bot, target.x, y, target.z, closeness) && reachedTarget(y);
                 } finally {
                     stopWatch();
                 }

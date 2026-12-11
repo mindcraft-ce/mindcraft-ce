@@ -187,14 +187,15 @@ test('a trip that crashes clears the stuck flag and the command falls back to pl
 
 test('the unstuck mode stands aside while the running action handles stuck, and acts once the flag clears', async t => {
     const s = setup(t);
-    const clock = setInterval(() => s.advanceClock(25000), 2);   // the bot stands still while time runs on
-    t.after(() => clearInterval(clock));
     const pending = s.agent.actions.runAction('action:standStill', async () => {
         s.agent.actions.handlesStuck = 'standStill';
         await new Promise(() => {});
     });
+    t.after(() => s.agent.actions.stop());
     await until(() => s.agent.actions.handlesStuck === 'standStill');
-    await wait(200);   // many mode ticks, all well past the mode's stuck time
+    s.agent.actions.progress.observe(s.bot);
+    s.advanceClock(25000);
+    await wait(50);
     assert.deepEqual(s.labels, ['action:standStill']);
     s.agent.actions.handlesStuck = null;
     assert.equal((await pending).status, 'cancelled');

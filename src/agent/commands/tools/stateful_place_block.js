@@ -1,0 +1,72 @@
+import BaseTool from "../base_tool.js";
+import CommandProperty from "../property.js";
+import * as skills from "../../library/skills.js";
+import { Vec3 } from 'vec3';
+import { blockSnapshot } from './block_state.js';
+import { assertActionOwner } from '../../action_context.js';
+import { toolResult } from '../../tool_result.js';
+import { normalizeMinecraftName } from '../../../utils/mcdata.js';
+
+class PlaceBlockAtTool extends BaseTool {
+    constructor() {
+        const properties = new CommandProperty('properties', 'Optional desired block states as strings, e.g. {"facing":"north","half":"bottom"}. In normal mode directional placement currently supports stairs facing/half.', 'object', false);
+        properties.schema = {additionalProperties: {type: 'string'}};
+        super(
+            "placeBlockAt",
+            "Place a block at specific coordinates and verify the resulting state. Use properties to specify exact block states such as stairs facing and half. Inspect construction with inspectBlock or inspectBlocks when needed.",
+            [
+                new CommandProperty("type", "The block type to place.", "string", true),
+                new CommandProperty("x", "The x coordinate.", "integer", true),
+                new CommandProperty("y", "The y coordinate.", "integer", true),
+                new CommandProperty("z", "The z coordinate.", "integer", true),
+                new CommandProperty("placeOn", "The preferred side to place on: top, bottom, north, south, east, west, or side. Defaults to bottom.", "string", false), properties
+            ]
+        );
+    }
+
+    async execute(agent, type, x, y, z, placeOn = 'bottom', properties = {}) {
+        type = normalizeMinecraftName(type);
+        const bot = agent.bot, pos = new Vec3(x, y, z);
+        if (!/^[a-z0-9_]+$/.test(type)) throw new Error('Invalid block type.');
+        const definition = bot.registry?.blocksByName?.[type];
+        if (!definition) throw new Error(`Unknown block type: ${type}.`);
+        if (!properties || typeof properties !== 'object' || Array.isArray(properties)) throw new Error('properties must be an object.');
+        for (const [key, value] of Object.entries(properties)) {
+            const state = definition.states?.find(s => s.name === key);
+            const allowed = state?.values || (state?.type === 'bool' ? ['true', 'false'] : state?.type === 'int' ? Array.from({length: state.num_values}, (_, i) => String(i)) : []);
+            if (typeof value !== 'string' || !state || !allowed.includes(value)) throw new Error(`Invalid state ${key}=${value} for ${type}.`);
+        }
+        const desired = Object.fromEntries(Object.entries(properties));
+        const matches = snapshot => snapshot.loaded && skills.placementMatches(snapshot.name, type) && Object.entries(desired).every(([key,value]) => String(snapshot.properties[key]) === value);
+        const before = blockSnapshot(bot, pos);
+        if (!before.loaded) return toolResult('failed', `Chunk not loaded at ${pos}.`, 'unloaded');
+        if (matches(before)) return toolResult('ok', `Already matches: ${JSON.stringify(before)}`);
+        if (!bot.modes.isOn('cheat') && Object.keys(desired).length && (!type.endsWith('_stairs') || Object.keys(desired).some(k => !['facing', 'half'].includes(k))))
+            return toolResult('failed', 'Normal placement supports explicit facing and half only for stairs; other explicit block states are not supported.', 'unsupported_state');
+        const actionFn = async () => {
+            assertActionOwner(bot);
+            if (Object.keys(desired).length && bot.modes.isOn('cheat')) {
+                if (bot.restrict_to_inventory && !bot.inventory.findInventoryItem(type))
+                    return toolResult('blocked', `Cannot place ${type}: restricted to current inventory.`, 'missing_item');
+                const states = Object.entries(desired).map(([key, value]) => `${key}=${value}`).join(',');
+                bot.chat(`/setblock ${x} ${y} ${z} ${type}[${states}]`);
+            } else {
+                const placed = await skills.placeBlock(bot, type, x, y, z, placeOn, false, desired);
+                if (!placed) return toolResult('failed', `Placement failed at ${pos}. ${bot.output || ''}`, 'placement_failed');
+            }
+            let actual;
+            const deadline = Date.now() + 2500;
+            do {
+                assertActionOwner(bot);
+                actual = blockSnapshot(bot, pos);
+                if (matches(actual)) return toolResult('ok', `Placement verified: ${JSON.stringify(actual)}`);
+                await new Promise(resolve => setTimeout(resolve, 100));
+            } while (Date.now() < deadline);
+            return toolResult('failed', `Placement not verified. Expected ${JSON.stringify({name:type, properties:desired})}; observed ${JSON.stringify(actual)}.`, actual.loaded ? 'state_mismatch' : 'unloaded');
+        };
+        const code_return = await agent.actions.runAction('action:placeBlockAt', actionFn);
+        return code_return;
+    }
+}
+
+export default PlaceBlockAtTool;

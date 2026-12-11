@@ -86,6 +86,41 @@
         "description": "Whether to allow vision capabilities",
         "default": false
     },
+    "building_tools": {
+        "type": "boolean",
+        "description": "Enable building inspections, explicit block-state placement and physical walking verification independently of native vision; profiles may override this.",
+        "default": false
+    },
+    "native_vision": {
+        "type": "boolean",
+        "description": "Enable native vision tools when allow_vision is true; profiles may override this. When active, hides legacy lookAtPlayer and lookAtPosition in native tool calls. Requires a compatible model for native image input.",
+        "default": false
+    },
+    "max_context_building_inspections": {
+        "type": "number",
+        "description": "Full recent building inspections attached per active tool request (integer 0-20); profiles can override this.",
+        "default": 2
+    },
+    "max_context_images": {
+        "type": "number",
+        "description": "Maximum recent images in a native tool conversation (0-8); also controls screenshot retention when native vision is enabled. Profiles can override this.",
+        "default": 4
+    },
+    "vision_image_width": {
+        "type": "number",
+        "description": "Screenshot width in pixels (128-1600); profiles can override this.",
+        "default": 800
+    },
+    "vision_image_height": {
+        "type": "number",
+        "description": "Screenshot height in pixels (128-1024); profiles can override this.",
+        "default": 512
+    },
+    "vision_image_quality": {
+        "type": "number",
+        "description": "Screenshot JPEG quality (1-100); profiles can override this.",
+        "default": 85
+    },
     "blocked_actions": {
         "type": "array",
         "description": "List of actions that are blocked",
