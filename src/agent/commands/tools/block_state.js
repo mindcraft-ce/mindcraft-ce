@@ -60,7 +60,8 @@ class InspectBuilding extends BaseTool {
                         key=JSON.stringify(entry);
                     }
                     if (!keys.has(key)) {
-                        if (palette.length >= 128) throw new Error('Too many distinct block states in this area; inspect a smaller building region.');
+                        // 128 block states, not counting the air and unloaded entries.
+                        if (palette.length - 2 >= 128) throw new Error('More than 128 distinct block states in this area; inspect a smaller building region.');
                         keys.set(key,palette.length); palette.push(entry); counts.push(0);
                     }
                     const id=keys.get(key); counts[id]++; row.push(id.toString(36));
