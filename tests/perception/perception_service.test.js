@@ -287,14 +287,14 @@ test('a stopped perception cannot be started again; a new one is made instead', 
     assert.equal(bot._client.listenerCount('sound_effect'), 0, 'it does not listen for sounds either');
 });
 
-test('E1: a mob behind a wall is not perceived; one in view is', () => {
+test('a mob behind a wall is not perceived; one in view is', () => {
     const zombie = { id: 7, type: 'hostile', name: 'zombie', position: at(8.5, 1, 0.5), height: 1.95 };
     const cow = { id: 8, type: 'animal', name: 'cow', position: at(-6.5, 1, 0.5), height: 1.4 };
     const { perception } = setup(w => w.fill('stone', [4, 1, -3], [4, 6, 3]), { entities: [zombie, cow] });
     assert.deepEqual(perception.entities().map(e => e.name), ['cow']);
 });
 
-test('E4: a mob that slips out of view stays known for a moment, then is forgotten', () => {
+test('a mob that slips out of view stays known for a moment, then is forgotten', () => {
     const now = clock();
     const zombie = { id: 7, type: 'hostile', name: 'zombie', position: at(8.5, 1, 0.5), height: 1.95 };
     const { world, perception } = setup(() => {}, { entities: [zombie], now });
@@ -350,7 +350,7 @@ test('a mob that slipped out of view is known where it was last seen, not where 
     assert.equal(perception.entities()[0], zombie);
 });
 
-test('E3: name tags show standing players through walls within 64 blocks, but not sneaking ones', () => {
+test('name tags show standing players through walls within 64 blocks, but not sneaking ones', () => {
     const standing = { id: 9, type: 'player', username: 'Alex', position: at(10.5, 1, 0.5), height: 1.8, eyeHeight: 1.62 };
     const sneaking = { id: 10, type: 'player', username: 'Sam', position: at(10.5, 1, 4.5), height: 1.5, eyeHeight: 1.27 };
     const far = { id: 11, type: 'player', username: 'Kim', position: at(10.5, 1, 0.5).offset(70, 0, 0), height: 1.8, eyeHeight: 1.62 };
@@ -482,7 +482,7 @@ test('open_face sight sees ore in a sealed cave; ray sight does not', () => {
     assert.equal(openFace.perception.blockAt(at(11, 2, 0)).name, 'diamond_ore');
 });
 
-test('E2: hearing gives what and roughly where, never coordinates, and only within the hearing radius', () => {
+test('hearing gives what and roughly where, never coordinates, and only within the hearing radius', () => {
     const now = clock();
     const { perception } = setup(() => {}, { now });
     perception.hearSound('minecraft:entity.zombie.ambient', at(6, 1, -6));
@@ -624,7 +624,7 @@ test('a sound from a mob is told by the name of the entity that made it; other e
     assert.deepEqual(wrong, []);
 });
 
-test('W7: doors, chests, footsteps and explosions are heard; a source in view is marked seen, a blast is always news', () => {
+test('doors, chests, footsteps and explosions are heard; a source in view is marked seen, a blast is always news', () => {
     const cow = { id: 8, type: 'animal', name: 'cow', position: at(-6.5, 1, 0.5), height: 1.4 };
     const { perception } = setup(w => w.fill('stone', [4, 1, -6], [4, 6, 6]), { entities: [cow] }); // a wall to the east
     perception.hearSound('minecraft:block.wooden_door.open', at(8, 1, 0));   // behind the wall
