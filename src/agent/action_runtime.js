@@ -18,6 +18,9 @@ export class ActionManager {
         // stop was meant for it too, though it hadn't begun yet.
         this.stopCount = 0;
         this.progress = new ProgressTracker();
+        // Set (to any truthy value) while the running action handles its own stuck recovery: the
+        // `unstuck` mode stands aside. Whoever sets it clears it when the action ends or hands back.
+        this.handlesStuck = null;
     }
     reportProgress(message) {
         this.progress.report(message);

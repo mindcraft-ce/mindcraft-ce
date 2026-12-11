@@ -117,9 +117,8 @@ const modes_list = [
         active: false,
         max_stuck_time: 20,
         update: async function (agent) {
-            if (agent.isIdle() || !agent.actions.executing) return;
-            // This action owns its own bounded stuck detection and must never
-            // be replaced by moveAway, which teleports when cheat mode is on.
+            if (agent.isIdle() || !agent.actions.executing || agent.actions.handlesStuck) return;
+            // These actions handle their own stuck detection without teleporting.
             if (['action:walkToCoordinates', 'action:observeFrom'].includes(agent.actions.currentActionLabel)) return;
             const bot = agent.bot;
             agent.actions.progress?.observe(bot);
