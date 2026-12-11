@@ -1,14 +1,17 @@
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
-import { logoutAgent } from '../mindcraft/mindserver.js';
+import { logoutAgent, startAgentWatchdog } from '../mindcraft/mindserver.js';
 
 const init_agent_path = fileURLToPath(new URL('./init_agent.js', import.meta.url));
+// How long a process asked to stop has to exit before it is killed. A hung one may never handle the SIGINT.
+const STOP_GRACE_MS = 5000;
 
 export class AgentProcess {
     constructor(name, port, process_token) {
         this.name = name;
         this.port = port;
         this.process_token = process_token;
+        this.stop_grace_ms = STOP_GRACE_MS;
     }
 
     start(load_memory=false, init_message=null, count_id=0) {
@@ -61,6 +64,8 @@ export class AgentProcess {
         });
 
         this.process = agentProcess;
+        // A process that hangs before it connects to the MindServer is killed like one that hangs later.
+        startAgentWatchdog(this.name, { agentProcess: this });
     }
 
     // Whether an agent whose process exited is started again: after a crash or a kill, but not after a
@@ -74,23 +79,27 @@ export class AgentProcess {
         // A stop asked for is not undone: the process is neither restarted nor taken for hung (the
         // MindServer's watchdog) while it shuts down.
         this.stopping = true;
-        this.process.kill('SIGINT');
+        const child = this.process;
+        child.kill('SIGINT');
+        const killTimer = setTimeout(() => {
+            if (child.exitCode !== null || child.signalCode !== null) return;
+            console.warn(`Agent ${this.name} did not stop in time. Killing its process.`);
+            child.kill('SIGKILL');
+        }, this.stop_grace_ms);
+        killTimer.unref();
+        child.once('exit', () => clearTimeout(killTimer));
     }
 
     forceRestart() {
-        if (this.running && this.process && !this.process.killed) {
+        // Not process.killed: it is set once a signal is sent, and a process asked to stop may still be running.
+        if (this.running && this.process) {
             console.log(`Agent process for ${this.name} is still running. Attempting to force restart.`);
 
-            const restartTimeout = setTimeout(() => {
-                console.warn(`Agent ${this.name} did not stop in time. It might be stuck.`);
-            }, 5000); // 5 seconds to exit
-
             this.process.once('exit', () => {
-                 clearTimeout(restartTimeout);
                  console.log(`Stopped hanging agent ${this.name}. Now restarting.`);
                  this.start(true, 'Agent process restarted.', this.count_id);
             });
-            this.stop(); // sends SIGINT
+            this.stop(); // sends SIGINT, then SIGKILL if the process hasn't exited in time
         } else {
              this.start(true, 'Agent process restarted.', this.count_id);
         }

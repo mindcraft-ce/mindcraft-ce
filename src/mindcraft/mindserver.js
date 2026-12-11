@@ -78,10 +78,11 @@ export function logoutAgent(agentName) {
     }
 }
 
-// The watchdog on agents that lost their connection. An agent whose event loop is blocked can't answer
-// the MindServer, so its socket drops, but its process never exits and nothing restarts it. If such an
-// agent hasn't come back when its watchdog fires, its process is killed, and the agent process's restart
-// policy starts it again. MINDCRAFT_AGENT_WATCHDOG_MS sets how long it waits.
+// The watchdog on agents that aren't connected. An agent whose event loop is blocked can't answer the
+// MindServer, so its socket drops, or is never made if it hangs while starting, but its process never
+// exits and nothing restarts it. The watch starts when the process is started and when its socket drops.
+// If the agent hasn't connected when its watchdog fires, its process is killed, and the agent process's
+// restart policy starts it again. MINDCRAFT_AGENT_WATCHDOG_MS sets how long it waits.
 const DEFAULT_AGENT_WATCHDOG_MS = 60000;
 const agent_watchdogs = new Map(); // agent name -> timer
 
@@ -96,17 +97,17 @@ export function clearAgentWatchdog(agentName) {
 }
 
 /**
- * Starts the watchdog on an agent whose connection dropped. When it fires, the agent's process is killed
- * unless the agent has reconnected, been removed or registered again, has a new process, has exited, or
- * is being stopped.
+ * Starts the watchdog on an agent that isn't connected: its process was just started, or its connection
+ * dropped. When it fires, the agent's process is killed unless the agent has connected, been removed or
+ * registered again, has a new process, has exited, or is being stopped.
  * @param {string} agentName
- * @param {{delayMs?: number, processOf?: (name: string) => object}} [options] - how long to wait, and where
- *     an agent's AgentProcess is found
+ * @param {{delayMs?: number, processOf?: (name: string) => object, agentProcess?: object}} [options] - how
+ *     long to wait, where an agent's AgentProcess is found, and the AgentProcess watched (by default the
+ *     one found now; one being started isn't found until its start returns)
  */
-export function startAgentWatchdog(agentName, { delayMs = agentWatchdogMs(), processOf = mindcraft.getAgentProcess } = {}) {
+export function startAgentWatchdog(agentName, { delayMs = agentWatchdogMs(), processOf = mindcraft.getAgentProcess, agentProcess = processOf(agentName) } = {}) {
     clearAgentWatchdog(agentName);
     const connection = agent_connections[agentName];
-    const agentProcess = processOf(agentName);
     const child = agentProcess?.process;
     if (!connection || !child) return;
     const timer = setTimeout(() => {
