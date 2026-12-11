@@ -527,6 +527,36 @@ test('describeDirection and soundSubject', () => {
     // A bow's twang is told apart from a skeleton's rattle, as a player hears it.
     assert.equal(soundSubject('minecraft:entity.skeleton.shoot'), 'skeleton (shooting)');
     assert.equal(soundSubject('minecraft:entity.skeleton.ambient'), 'skeleton');
+    assert.equal(soundSubject('minecraft:entity.creeper.primed'), 'creeper (hissing)');
+    // A mob's sound named for what it does is still that mob's, so a mob in view is the one heard.
+    assert.equal(soundSubject('minecraft:entity.zombie.break_wooden_door'), 'zombie');
+    assert.equal(soundSubject('minecraft:entity.zombie.attack_wooden_door'), 'zombie');
+    assert.equal(soundSubject('minecraft:entity.villager.work_armorer'), 'villager');
+    assert.equal(soundSubject('minecraft:entity.iron_golem.attack'), 'iron_golem');
+    assert.equal(soundSubject('minecraft:entity.zombie_villager.ambient'), 'zombie_villager');
+    assert.equal(soundSubject('minecraft:entity.experience_orb.pickup'), null);
+    assert.equal(soundSubject('minecraft:entity.fishing_bobber.splash'), null);
+});
+
+test('a sound from a mob is told by the name of the entity that made it; other entity sounds are left out', () => {
+    // Sounds whose name isn't the mob's own.
+    assert.equal(soundSubject('minecraft:entity.puffer_fish.blow_up'), 'pufferfish');
+    assert.equal(soundSubject('minecraft:entity.baby_chicken.ambient'), 'chicken');
+    assert.equal(soundSubject('minecraft:entity.wolf_angry.growl'), 'wolf');
+    assert.equal(soundSubject('minecraft:entity.ghastling.ambient'), 'happy_ghast');
+    assert.equal(soundSubject('minecraft:entity.copper_golem_oxidized.step'), 'copper_golem');
+    // Sounds that come from no mob the bot could look at.
+    for (const name of ['hostile.hurt', 'painting.place', 'glow_item_frame.add_item', 'armor_stand.hit', 'item_frame.place',
+        'snowball.throw', 'splash_potion.break', 'fish.swim'])
+        assert.equal(soundSubject(`minecraft:entity.${name}`), null, name);
+    assert.equal(soundSubject('minecraft:entity.tnt.primed'), 'tnt (hissing)', 'a lit TNT is news, like a creeper');
+    // Every sound the game has for an entity: each one kept names an entity that is a mob (or lit TNT).
+    const data = fixtureWorld().registry;
+    const mobTypes = new Set(['hostile', 'passive', 'animal', 'water_creature', 'ambient', 'mob']);
+    const wrong = data.soundsArray.map(sound => sound.name).filter(name => name.startsWith('entity.'))
+        .map(name => [name, soundSubject(name)?.replace(/ \(.*$/, '')])
+        .filter(([, kind]) => kind && kind !== 'explosion' && kind !== 'tnt' && !mobTypes.has(data.entitiesByName[kind]?.type));
+    assert.deepEqual(wrong, []);
 });
 
 test('W7: doors, chests, footsteps and explosions are heard; a source in view is marked seen, a blast is always news', () => {
