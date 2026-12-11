@@ -61,6 +61,50 @@ test('Andy strips prefilled reasoning that closes with </think> without an openi
     assert.equal(visionReply, 'Hello Steve!');
 });
 
+test('Andy strips leading prefilled reasoning even when a full <think>...</think> block follows', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    const replies = [
+        'plan</think>Hi! <think>ok</think>',
+        'plan</think>respond',
+        'plan</think>An oak tree. <think>extra</think>',
+    ];
+    let idx = 0;
+    t.mock.method(provider, 'send', () => Promise.resolve({
+        choices: [{ message: { content: replies[idx++] } }],
+    }));
+    t.mock.method(console, 'log', () => {});
+
+    const chatReply = await provider.sendRequest([{ role: 'user', content: 'hi' }], 'system');
+    assert.equal(chatReply, 'Hi!');
+
+    const respondDecision = await provider.sendRequest([{ role: 'user', content: 'should respond?' }], 'system');
+    assert.equal(respondDecision, 'respond');
+
+    const visionReply = await provider.sendVisionRequest(
+        [{ role: 'user', content: 'look' }],
+        'describe view',
+        Buffer.from('fake-jpeg')
+    );
+    assert.equal(visionReply, 'An oak tree.');
+});
+
+test('Andy retries when leading prefilled reasoning is followed by an unclosed <think> tag', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    let calls = 0;
+    t.mock.method(provider, 'send', () => {
+        calls++;
+        return Promise.resolve({
+            choices: [{ message: { content: 'plan</think>Hi! <think>unclosed' } }],
+        });
+    });
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'warn', () => {});
+
+    const reply = await provider.sendRequest([{ role: 'user', content: 'hi' }], 'system');
+    assert.equal(calls, 5);
+    assert.equal(reply, 'I thought too hard, sorry, try again.');
+});
+
 test('Andy returns the fallback message instead of raw thoughts after five unclosed <think> attempts', async t => {
     const provider = new Andy('auto', 'https://andy.example.test');
     let calls = 0;
@@ -76,6 +120,34 @@ test('Andy returns the fallback message instead of raw thoughts after five unclo
     const reply = await provider.sendRequest([{ role: 'user', content: 'hi' }], 'system');
     assert.equal(calls, 5);
     assert.equal(reply, 'I thought too hard, sorry, try again.');
+});
+
+test('Andy sendRequest retries rejections with undefined, null, or primitive errors without throwing TypeError', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const provider = new Andy('auto', 'https://andy.example.test');
+    const rejections = [undefined, null, 'boom'];
+    let calls = 0;
+    t.mock.method(provider, 'send', () => {
+        calls++;
+        if (calls <= rejections.length) {
+            return Promise.reject(rejections[calls - 1]);
+        }
+        return Promise.resolve({
+            choices: [{ message: { content: 'Recovered reply' } }],
+        });
+    });
+    t.mock.method(console, 'log', () => {});
+
+    const pending = provider.sendRequest([{ role: 'user', content: 'hi' }], 'system');
+    for (const delay of [1000, 2000, 4000]) {
+        await Promise.resolve();
+        await Promise.resolve();
+        t.mock.timers.tick(delay);
+    }
+
+    const reply = await pending;
+    assert.equal(calls, 4);
+    assert.equal(reply, 'Recovered reply');
 });
 
 test('Andy sendRequest rethrows budget_* errors without retrying or masking them', async t => {

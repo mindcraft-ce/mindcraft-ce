@@ -6,6 +6,28 @@ export const ANDY_API_URL = 'https://andy.mindcraft-ce.com';
 export const ANDY_KEYS_URL = `${ANDY_API_URL}/keys`;
 export const ANDY_ANONYMOUS_NOTICE = `Andy is on the free anonymous limit. Get a free key at ${ANDY_KEYS_URL} to raise it.`;
 
+const OPEN_THINK = '<think>';
+const CLOSE_THINK = '</think>';
+
+function stripThinkBlocks(text) {
+    let cleaned = text;
+    let changed = false;
+    const firstOpen = cleaned.indexOf(OPEN_THINK);
+    const firstClose = cleaned.indexOf(CLOSE_THINK);
+    if (firstClose !== -1 && (firstOpen === -1 || firstClose < firstOpen)) {
+        cleaned = cleaned.slice(firstClose + CLOSE_THINK.length);
+        changed = true;
+    }
+    if (cleaned.includes(OPEN_THINK) && cleaned.includes(CLOSE_THINK)) {
+        cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/g, '');
+        changed = true;
+    }
+    if (cleaned.includes(OPEN_THINK)) {
+        return { text: cleaned, hasUnclosed: true };
+    }
+    return { text: changed ? cleaned.trim() : cleaned, hasUnclosed: false };
+}
+
 function waitForRetry(delayMs, signal) {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) {
@@ -92,7 +114,7 @@ export class Andy {
     noteRateLimit(err) {
         if (err?.status !== 429) return;
         if (hasAndyAPIKey() || this.rateLimitNotified) return;
-        console.warn(`Andy API rate limit: ${err.serverMessage || err.message}`);
+        console.warn(`Andy API rate limit: ${err?.serverMessage || err?.message}`);
         if (this.rateLimitNotice) {
             try {
                 if (this.rateLimitNotice(ANDY_ANONYMOUS_NOTICE) === false) return;
@@ -139,30 +161,23 @@ export class Andy {
                 }
                 console.log(err);
                 this.noteRateLimit(err);
-                const retryable = err.status === 429 || (err.status >= 500 && err.status < 600) || !err.status;
+                const status = err?.status;
+                const retryable = status === 429 || (status >= 500 && status < 600) || !status;
                 if (retryable && attempt < maxAttempts) {
                     const delayMs = Math.min(1000 * 2 ** (attempt - 1), 10000);
-                    console.log(`Andy API request failed (${err.status ?? 'network error'}), retrying in ${delayMs}ms...`);
+                    console.log(`Andy API request failed (${status ?? 'network error'}), retrying in ${delayMs}ms...`);
                     await waitForRetry(delayMs, signal);
                     continue;
                 }
                 res = 'My brain disconnected, try again.';
             }
 
-            const hasOpenTag = res.includes('<think>');
-            const hasCloseTag = res.includes('</think>');
-
-            if (hasOpenTag && !hasCloseTag) {
+            const parsed = stripThinkBlocks(res);
+            if (parsed.hasUnclosed) {
                 console.warn('Partial <think> block detected. Re-generating...');
                 continue;
             }
-            if (hasCloseTag && !hasOpenTag) {
-                res = '<think>' + res;
-            }
-            if (hasCloseTag) {
-                res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-            }
-            finalRes = res;
+            finalRes = parsed.text;
             break;
         }
 
@@ -204,10 +219,7 @@ export class Andy {
             throw new Error('Andy vision API returned no text');
         }
 
-        const normalized = content.includes('</think>') && !content.includes('<think>')
-            ? '<think>' + content
-            : content;
-        return normalized.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+        return stripThinkBlocks(content).text.trim();
     }
 
     async embed(text) {
