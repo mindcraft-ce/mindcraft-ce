@@ -18,6 +18,23 @@ const placedBlocks = {
 };
 export const placedBlockName = name => placedBlocks[name] ?? name;
 
+const offsets = {north: [0, 0, -1], south: [0, 0, 1], east: [1, 0, 0], west: [-1, 0, 0]};
+// A door or bed is two blocks. The skill's /setblock path sets both, so the
+// explicit-state path must too: the other half, with the same states.
+export function otherHalf(block, desired, x, y, z) {
+    if (block.endsWith('_door')) {
+        const upper = desired.half === 'upper';
+        return {pos: new Vec3(x, y + (upper ? -1 : 1), z), states: {...desired, half: upper ? 'lower' : 'upper'}, ownStates: {...desired, half: upper ? 'upper' : 'lower'}};
+    }
+    if (block.endsWith('_bed')) {
+        const head = desired.part === 'head';
+        const [dx, , dz] = offsets[desired.facing ?? 'north'];
+        const sign = head ? -1 : 1;
+        return {pos: new Vec3(x + sign * dx, y, z + sign * dz), states: {...desired, part: head ? 'foot' : 'head'}, ownStates: {...desired, part: head ? 'head' : 'foot'}};
+    }
+    return null;
+}
+
 class PlaceBlockAtTool extends BaseTool {
     constructor() {
         const properties = new CommandProperty('properties', 'Optional desired block states as strings, e.g. {"facing":"north","half":"bottom"}. In normal mode directional placement currently supports stairs facing/half.', 'object', false);
@@ -55,13 +72,17 @@ class PlaceBlockAtTool extends BaseTool {
         if (matches(before)) return toolResult('ok', `Already matches: ${JSON.stringify(before)}`);
         if (!bot.modes.isOn('cheat') && Object.keys(desired).length && (!type.endsWith('_stairs') || Object.keys(desired).some(k => !['facing', 'half'].includes(k))))
             return toolResult('failed', 'Normal placement supports explicit facing and half only for stairs; other explicit block states are not supported.', 'unsupported_state');
+        let partner = null;
+        const partnerMatches = () => !partner || blockSnapshot(bot, partner.pos).name === block;
         const actionFn = async () => {
             assertActionOwner(bot);
             if (Object.keys(desired).length && bot.modes.isOn('cheat')) {
                 if (bot.restrict_to_inventory && !bot.inventory.findInventoryItem(type))
                     return toolResult('blocked', `Cannot place ${type}: restricted to current inventory.`, 'missing_item');
-                const states = Object.entries(desired).map(([key, value]) => `${key}=${value}`).join(',');
-                bot.chat(`/setblock ${x} ${y} ${z} ${block}[${states}]`);
+                const stateList = states => Object.entries(states).map(([key, value]) => `${key}=${value}`).join(',');
+                partner = otherHalf(block, desired, x, y, z);
+                bot.chat(`/setblock ${x} ${y} ${z} ${block}[${stateList(partner?.ownStates ?? desired)}]`);
+                if (partner) bot.chat(`/setblock ${partner.pos.x} ${partner.pos.y} ${partner.pos.z} ${block}[${stateList(partner.states)}]`);
             } else {
                 // /setblock needs the block name; a survival placement needs the item to hold.
                 const placed = await skills.placeBlock(bot, bot.modes.isOn('cheat') ? block : type, x, y, z, placeOn, false, desired);
@@ -72,10 +93,11 @@ class PlaceBlockAtTool extends BaseTool {
             do {
                 assertActionOwner(bot);
                 actual = blockSnapshot(bot, pos);
-                if (matches(actual)) return toolResult('ok', `Placement verified: ${JSON.stringify(actual)}`);
+                if (matches(actual) && partnerMatches()) return toolResult('ok', `Placement verified: ${JSON.stringify(actual)}`);
                 await new Promise(resolve => setTimeout(resolve, 100));
             } while (Date.now() < deadline);
-            return toolResult('failed', `Placement not verified. Expected ${JSON.stringify({name:block, properties:desired})}; observed ${JSON.stringify(actual)}.`, actual.loaded ? 'state_mismatch' : 'unloaded');
+            const other = partner && !partnerMatches() ? ` The other half at ${partner.pos} is ${JSON.stringify(blockSnapshot(bot, partner.pos))}.` : '';
+            return toolResult('failed', `Placement not verified. Expected ${JSON.stringify({name:block, properties:desired})}; observed ${JSON.stringify(actual)}.${other}`, actual.loaded ? 'state_mismatch' : 'unloaded');
         };
         const code_return = await agent.actions.runAction('action:placeBlockAt', actionFn);
         return code_return;

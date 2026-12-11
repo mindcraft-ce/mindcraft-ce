@@ -6,7 +6,7 @@ import { executeTool, getToolDefinitions } from '../src/agent/commands/tool_regi
 import { TaskAgent } from '../src/agent/agents/task.js';
 import { setSettings } from '../src/agent/settings.js';
 import { placementMatches } from '../src/agent/library/skills.js';
-import { placedBlockName } from '../src/agent/commands/tools/stateful_place_block.js';
+import { placedBlockName, otherHalf } from '../src/agent/commands/tools/stateful_place_block.js';
 
 test.beforeEach(() => setSettings({building_tools:true}));
 
@@ -173,4 +173,30 @@ test('an item that places a differently named block is accepted and verified by 
     current={name:'air',getProperties:()=>({})};
     assert.equal((await executeTool(agent,'placeBlockAt',{type:'string',x:1,y:64,z:2})).status,'ok');
     await assert.rejects(executeTool(agent,'placeBlockAt',{type:'not_a_block',x:1,y:64,z:2}),/Unknown block type: not_a_block/);
+});
+
+test('cheat placement with explicit states sets both halves of a door or bed', async () => {
+    const data=mcData('1.21.4');
+    const world=new Map(), sent=[];
+    const parse=message=>{const [, x,y,z,spec]=message.split(' ');const [name,states='']=spec.split('[');
+        return [`${x},${y},${z}`,{name,getProperties:()=>Object.fromEntries(states.replace(']','').split(',').filter(Boolean).map(s=>s.split('=')))}];};
+    const bot={registry:data,modes:{isOn:()=>true},output:'',
+        blockAt:({x,y,z})=>world.get(`${x},${y},${z}`)||{name:'air',getProperties:()=>({})},
+        chat:message=>{sent.push(message);world.set(...parse(message));}};
+    const agent={bot,actions:{runAction:async (_label,fn)=>await fn()}};
+    const door=await executeTool(agent,'placeBlockAt',{type:'oak_door',x:1,y:64,z:2,properties:{facing:'east'}});
+    assert.equal(door.status,'ok',door.text);
+    assert.deepEqual(sent,['/setblock 1 64 2 oak_door[facing=east,half=lower]','/setblock 1 65 2 oak_door[facing=east,half=upper]']);
+    sent.length=0;
+    const bed=await executeTool(agent,'placeBlockAt',{type:'red_bed',x:5,y:64,z:5,properties:{facing:'east'}});
+    assert.equal(bed.status,'ok',bed.text);
+    assert.deepEqual(sent,['/setblock 5 64 5 red_bed[facing=east,part=foot]','/setblock 6 64 5 red_bed[facing=east,part=head]']);
+    assert.deepEqual(otherHalf('oak_door',{half:'upper'},1,65,2).pos.toArray(),[1,64,2]);
+    assert.deepEqual(otherHalf('red_bed',{part:'head',facing:'south'},5,64,6).pos.toArray(),[5,64,5]);
+    assert.equal(otherHalf('oak_stairs',{facing:'east'},0,0,0),null);
+    // A missing other half is not a verified placement.
+    bot.chat=message=>{sent.push(message);if(!sent.some(m=>m!==message&&m.includes('oak_door')))world.set(...parse(message));};
+    world.clear();sent.length=0;
+    const half=await executeTool(agent,'placeBlockAt',{type:'oak_door',x:1,y:64,z:2,properties:{facing:'east'}});
+    assert.equal(half.status,'failed');assert.match(half.text,/other half/);
 });
