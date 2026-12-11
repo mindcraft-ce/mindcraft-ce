@@ -37,6 +37,30 @@ export function wordOverlapScore(text1, text2) {
     return intersection.length / (words1.length + words2.length - intersection.length);
 }
 
+function isResponsesPart(part) {
+    return typeof part?.type === 'string' && part.type.startsWith('input_');
+}
+
+function cloneTurnContent(content) {
+    if (typeof content === 'string') return content.trim();
+    if (Array.isArray(content)) {
+        return content.map(part => (part && typeof part === 'object' ? structuredClone(part) : part));
+    }
+    return content;
+}
+
+function mergeTurnContent(left, right) {
+    if (!Array.isArray(left) && !Array.isArray(right)) {
+        return left + '\n' + right;
+    }
+    const combined = [...(Array.isArray(left) ? left : []), ...(Array.isArray(right) ? right : [])];
+    const textType = combined.some(isResponsesPart) ? 'input_text' : 'text';
+    const toParts = (value) => Array.isArray(value)
+        ? cloneTurnContent(value)
+        : [{ type: textType, text: String(value) }];
+    return [...toParts(left), ...toParts(right)];
+}
+
 // ensures stricter turn order and roles:
 // - system messages are treated as user messages and prefixed with SYSTEM:
 // - combines repeated messages from users
@@ -51,12 +75,17 @@ export function strictFormat(turns) {
     for (const source of turns) {
         const msg = {
             ...source,
-            content: typeof source.content === 'string' ? source.content.trim() : source.content,
+            content: cloneTurnContent(source.content),
         };
 
         if (msg.role === 'system') {
             msg.role = 'user';
-            msg.content = 'SYSTEM: ' + msg.content;
+            if (Array.isArray(msg.content)) {
+                const textType = msg.content.some(isResponsesPart) ? 'input_text' : 'text';
+                msg.content = [{ type: textType, text: 'SYSTEM:' }, ...msg.content];
+            } else {
+                msg.content = 'SYSTEM: ' + msg.content;
+            }
         }
 
         if (msg.role === prev_role && msg.role === 'assistant') {
@@ -67,7 +96,7 @@ export function strictFormat(turns) {
             const index = messages.length - 1;
             messages[index] = {
                 ...messages[index],
-                content: messages[index].content + '\n' + msg.content,
+                content: mergeTurnContent(messages[index].content, msg.content),
             };
         }
         else {
