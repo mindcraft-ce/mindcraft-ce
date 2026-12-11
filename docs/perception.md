@@ -54,7 +54,10 @@ known without looking.
 **Memory.** `memory` is optional: something that keeps what the bot saw before. Perception tells it of each
 block it is asked about and sees, and answers from it for a cell out of view, exactly as the cell was last
 seen: the live world is never read for it, so the bot can't learn that a crop ripened or a chest went
-while it wasn't looking. The functions a memory has are listed at `createPerception` in `perception.js`.
+while it wasn't looking. A memory has `get`, `recall`, `sawOpen`, `observeBlock` and `observeCell`, and may
+have `hidesState` and `keepsState`; what each does is at `createPerception` in `perception.js`. A memory
+that keeps the state each block was seen in says so with `keepsState`, and a search for a block in a
+state (ripe wheat, a lit furnace) then finds the ones remembered in it.
 Without one the bot knows only what it touches and sees now.
 
 ## The Files
