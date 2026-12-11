@@ -83,7 +83,7 @@ export const fairQueries = Object.freeze({
         // seen, and a switch that lets it be known through walls puts the live one in its place.
         const known = new Map(reg.perception.entities().map(e => [e.id, e]));
         if (bot.entity) known.set(bot.entity.id, bot.entity); // the bot always knows where it is
-        if (policy.mobs_through_walls === true || policy.players_through_walls === true) {
+        if (bot.entity && (policy.mobs_through_walls === true || policy.players_through_walls === true)) {
             const here = bot.entity.position;
             for (const entity of Object.values(bot.entities)) {
                 if (allowsRawEntity(policy, entity) && entity.position.distanceTo(here) <= policy.entity_distance)
