@@ -7,6 +7,17 @@ import { assertActionOwner } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
 import { normalizeMinecraftName } from '../../../utils/mcdata.js';
 
+// Items that place a block of another name. skills.placeBlock takes the item
+// name; the world, the registry states and /setblock use the block's.
+const placedBlocks = {
+    redstone: 'redstone_wire', string: 'tripwire', wheat_seeds: 'wheat', beetroot_seeds: 'beetroots',
+    carrot: 'carrots', potato: 'potatoes', melon_seeds: 'melon_stem', pumpkin_seeds: 'pumpkin_stem',
+    torchflower_seeds: 'torchflower_crop', pitcher_pod: 'pitcher_crop', sweet_berries: 'sweet_berry_bush',
+    cocoa_beans: 'cocoa', glow_berries: 'cave_vines', water_bucket: 'water', lava_bucket: 'lava',
+    powder_snow_bucket: 'powder_snow',
+};
+export const placedBlockName = name => placedBlocks[name] ?? name;
+
 class PlaceBlockAtTool extends BaseTool {
     constructor() {
         const properties = new CommandProperty('properties', 'Optional desired block states as strings, e.g. {"facing":"north","half":"bottom"}. In normal mode directional placement currently supports stairs facing/half.', 'object', false);
@@ -28,16 +39,17 @@ class PlaceBlockAtTool extends BaseTool {
         type = normalizeMinecraftName(type);
         const bot = agent.bot, pos = new Vec3(x, y, z);
         if (!/^[a-z0-9_]+$/.test(type)) throw new Error('Invalid block type.');
-        const definition = bot.registry?.blocksByName?.[type];
+        const block = bot.registry?.blocksByName?.[type] ? type : placedBlockName(type);
+        const definition = bot.registry?.blocksByName?.[block];
         if (!definition) throw new Error(`Unknown block type: ${type}.`);
         if (!properties || typeof properties !== 'object' || Array.isArray(properties)) throw new Error('properties must be an object.');
         for (const [key, value] of Object.entries(properties)) {
             const state = definition.states?.find(s => s.name === key);
             const allowed = state?.values || (state?.type === 'bool' ? ['true', 'false'] : state?.type === 'int' ? Array.from({length: state.num_values}, (_, i) => String(i)) : []);
-            if (typeof value !== 'string' || !state || !allowed.includes(value)) throw new Error(`Invalid state ${key}=${value} for ${type}.`);
+            if (typeof value !== 'string' || !state || !allowed.includes(value)) throw new Error(`Invalid state ${key}=${value} for ${block}.`);
         }
         const desired = Object.fromEntries(Object.entries(properties));
-        const matches = snapshot => snapshot.loaded && skills.placementMatches(snapshot.name, type) && Object.entries(desired).every(([key,value]) => String(snapshot.properties[key]) === value);
+        const matches = snapshot => snapshot.loaded && skills.placementMatches(snapshot.name, block) && Object.entries(desired).every(([key,value]) => String(snapshot.properties[key]) === value);
         const before = blockSnapshot(bot, pos);
         if (!before.loaded) return toolResult('failed', `Chunk not loaded at ${pos}.`, 'unloaded');
         if (matches(before)) return toolResult('ok', `Already matches: ${JSON.stringify(before)}`);
@@ -49,9 +61,10 @@ class PlaceBlockAtTool extends BaseTool {
                 if (bot.restrict_to_inventory && !bot.inventory.findInventoryItem(type))
                     return toolResult('blocked', `Cannot place ${type}: restricted to current inventory.`, 'missing_item');
                 const states = Object.entries(desired).map(([key, value]) => `${key}=${value}`).join(',');
-                bot.chat(`/setblock ${x} ${y} ${z} ${type}[${states}]`);
+                bot.chat(`/setblock ${x} ${y} ${z} ${block}[${states}]`);
             } else {
-                const placed = await skills.placeBlock(bot, type, x, y, z, placeOn, false, desired);
+                // /setblock needs the block name; a survival placement needs the item to hold.
+                const placed = await skills.placeBlock(bot, bot.modes.isOn('cheat') ? block : type, x, y, z, placeOn, false, desired);
                 if (!placed) return toolResult('failed', `Placement failed at ${pos}. ${bot.output || ''}`, 'placement_failed');
             }
             let actual;
@@ -62,7 +75,7 @@ class PlaceBlockAtTool extends BaseTool {
                 if (matches(actual)) return toolResult('ok', `Placement verified: ${JSON.stringify(actual)}`);
                 await new Promise(resolve => setTimeout(resolve, 100));
             } while (Date.now() < deadline);
-            return toolResult('failed', `Placement not verified. Expected ${JSON.stringify({name:type, properties:desired})}; observed ${JSON.stringify(actual)}.`, actual.loaded ? 'state_mismatch' : 'unloaded');
+            return toolResult('failed', `Placement not verified. Expected ${JSON.stringify({name:block, properties:desired})}; observed ${JSON.stringify(actual)}.`, actual.loaded ? 'state_mismatch' : 'unloaded');
         };
         const code_return = await agent.actions.runAction('action:placeBlockAt', actionFn);
         return code_return;

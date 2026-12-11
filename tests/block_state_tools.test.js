@@ -6,6 +6,7 @@ import { executeTool, getToolDefinitions } from '../src/agent/commands/tool_regi
 import { TaskAgent } from '../src/agent/agents/task.js';
 import { setSettings } from '../src/agent/settings.js';
 import { placementMatches } from '../src/agent/library/skills.js';
+import { placedBlockName } from '../src/agent/commands/tools/stateful_place_block.js';
 
 test.beforeEach(() => setSettings({building_tools:true}));
 
@@ -151,4 +152,25 @@ test('a block placed against a wall verifies as its wall variant', async () => {
         chat:message=>{assert.match(message,/soul_wall_torch\[facing=south\]/); current={name:'soul_wall_torch',getProperties:()=>({facing:'south'})};}};
     const result=await executeTool({bot,actions:{runAction:async (_label,fn)=>await fn()}},'placeBlockAt',{type:'soul_torch',x:1,y:64,z:2,placeOn:'north'});
     assert.equal(result.status,'ok',result.text);
+});
+
+test('an item that places a differently named block is accepted and verified by that block', async () => {
+    const data=mcData('1.21.4');
+    for (const item of ['redstone','string','wheat_seeds','beetroot_seeds','carrot','potato','melon_seeds','pumpkin_seeds',
+        'torchflower_seeds','pitcher_pod','sweet_berries','cocoa_beans','glow_berries','water_bucket','lava_bucket','powder_snow_bucket']) {
+        assert.ok(data.itemsByName[item],item);
+        assert.ok(!data.blocksByName[item],item);
+        assert.ok(data.blocksByName[placedBlockName(item)],`${item} -> ${placedBlockName(item)}`);
+    }
+    let current={name:'air',getProperties:()=>({})};
+    const sent=[];
+    const bot={registry:data,modes:{isOn:()=>true},output:'',blockAt:()=>current,
+        chat:message=>{sent.push(message); current={name:message.split(' ').pop(),getProperties:()=>({})};}};
+    const agent={bot,actions:{runAction:async (_label,fn)=>await fn()}};
+    const result=await executeTool(agent,'placeBlockAt',{type:'redstone',x:1,y:64,z:2});
+    assert.equal(result.status,'ok',result.text);
+    assert.deepEqual(sent,['/setblock 1 64 2 redstone_wire']);
+    current={name:'air',getProperties:()=>({})};
+    assert.equal((await executeTool(agent,'placeBlockAt',{type:'string',x:1,y:64,z:2})).status,'ok');
+    await assert.rejects(executeTool(agent,'placeBlockAt',{type:'not_a_block',x:1,y:64,z:2}),/Unknown block type: not_a_block/);
 });
