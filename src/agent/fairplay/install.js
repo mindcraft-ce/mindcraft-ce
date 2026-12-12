@@ -8,6 +8,7 @@
 // With `fair_play: "off"` (the default, also when the setting is absent) nothing is installed.
 import settings from '../settings.js';
 import { resolvePolicy } from './policy.js';
+import { cameraIsFair } from './vision_rule.js';
 import { createPerception } from '../perception/perception.js';
 import { fairQueries, registerFairPlay } from './fair_queries.js';
 import { setWorldQueries } from '../library/world_queries.js';
@@ -51,5 +52,7 @@ export function installFairPlay(agent, { config = settings, perceptionOptions = 
 
     agent.fairPlay = handle;
     console.log(`[fair play] ${policy.mode} mode is on.`);
+    if (config.allow_vision && !cameraIsFair(agent.prompter?.profile ?? {}, config))
+        console.warn('[fair play] The camera is off (!lookAtPlayer, !lookAtPosition and native_vision): it draws dark caves and night as if in daylight.');
     return handle;
 }

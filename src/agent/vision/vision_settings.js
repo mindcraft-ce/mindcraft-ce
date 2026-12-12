@@ -1,3 +1,5 @@
+import { cameraIsFair } from '../fairplay/vision_rule.js';
+
 // Profile values override global settings. Every limit is checked here, once,
 // so the camera and model requests can use the values as given: a number out
 // of range is clamped, anything else falls back to the default.
@@ -8,7 +10,9 @@ export function visionSettings(profile = {}, settings = {}) {
     const inspections = profile.max_context_building_inspections ?? settings.max_context_building_inspections ?? 2;
     return {
         buildingTools: Boolean(profile.building_tools ?? settings.building_tools ?? false),
-        nativeVision: Boolean(settings.allow_vision && (profile.native_vision ?? settings.native_vision ?? false)),
+        // Off while fair play limits sight: the camera draws dark places lit (fairplay/vision_rule.js).
+        nativeVision: Boolean(settings.allow_vision && (profile.native_vision ?? settings.native_vision ?? false)
+            && cameraIsFair(profile, settings)),
         maxContextImages: count(profile.max_context_images ?? settings.max_context_images ?? 4, 0, 8, 4),
         // Out of range falls back rather than clamping, as documented.
         maxContextBuildingInspections: Number.isInteger(inspections) && inspections >= 0 && inspections <= 20 ? inspections : 2,
