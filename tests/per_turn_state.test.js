@@ -145,9 +145,8 @@ test('brain and task agents: the state follows the conversation', async () => {
     sent.length = 0;
     // The task agent's system prompt is its template, filled in once, ahead of its objective.
     const task = async () => {
-        const header = await prompter.renderSystemPrompt(prompter.profile.task_agent, []);
-        await prompter.requestTools(conversation, `${header}\nObjective: come here`, [], null, prompter.task_model, 'task',
-            { stateBlocks: prompter.stateBlocksIn(prompter.profile.task_agent) });
+        const { system, fresh } = await prompter.layoutRequest(prompter.profile.task_agent, []);
+        await prompter.requestTools(conversation, `${system}\nObjective: come here`, [], null, prompter.task_model, 'task', { fresh });
     };
     const [taskFirst, taskSecond] = await twoTurns(agent, sent, task);
     assertStateAfterConversation(taskFirst, taskSecond);
@@ -203,9 +202,21 @@ test('the code agents\' requests get the stats and inventory, but no map, as on 
     assertStateAfterConversation(first, second, { map: false });
 });
 
-test('without a bot in the world, no state is added', async () => {
+test('without a bot in the world, its state is not read, and the memory summary still follows the conversation', async () => {
     const { prompter, agent, sent } = make({ use_function_calling: false });
     agent.bot = { entity: null };
     await prompter.promptConvo(conversation);
-    assert.deepEqual(sent[0].messages, conversation);
+    assert.deepEqual(sent[0].messages.slice(0, conversation.length), conversation);
+    const fresh = sent[0].messages.at(-1).content;
+    assert.match(fresh, /^CURRENT STATE/);
+    assert.doesNotMatch(fresh, /STATS|INVENTORY|TOPOGRAPHY/);
+    assert.match(fresh, /Summarized memory: 'old-memory'/);
+});
+
+test('the memory summary and the examples follow the conversation too, for every model', async () => {
+    const { prompter, agent, sent } = make({ use_function_calling: false });
+    const [first, second] = await twoTurns(agent, sent, () => prompter.promptConvo(conversation));
+    assert.equal(second.system, first.system);
+    assert.doesNotMatch(second.system, /old-memory|Examples: none/);
+    assert.match(second.messages.at(-1).content, /Summarized memory: 'old-memory'\nExamples: none$/);
 });
