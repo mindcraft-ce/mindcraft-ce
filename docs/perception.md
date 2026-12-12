@@ -20,8 +20,8 @@ Whoever makes a perception gives it the rules to see under (`rules.js`, `sightRu
 
 | Rule | Strict value | Other values |
 |---|---|---|
-| `sight` | `"rays"`: a straight line from the eye reaches the block | `"open_face"` (any block that touches a cell sight passes through), `"all"` (every loaded block) |
-| `players_through_walls` | `"nametag"`: a standing player's name tag shows through walls when on screen | `true`, `false` |
+| `sight` | `"rays"`: a straight line from the eye reaches the block | `"open_face"` (any block on screen that touches a cell sight passes through), `"all"` (every loaded block) |
+| `players_through_walls` | `"nametag"`: a standing player's name tag shows through walls when on screen | `true`, `false`: perception sees a player only as it sees a mob. `true` is left to the caller: fair play's searches find a player through walls under it |
 | `fov_degrees` | `70`: a 16:9 screen 70° tall, about 102° across | `30` to `110`, or `360` for all around |
 | `sight_distance` | `"server"`: whatever is loaded | a number of blocks |
 | `entity_distance` | `64` | blocks |
@@ -43,7 +43,7 @@ is an error when the rules are made.
 | `entities()` | The mobs and players the bot perceives. One that just slipped out of view stays for 3 seconds, standing where it was last seen |
 | `seesCell`, `seesFace`, `seesEntity`, `seesPoint` | What is in view this instant |
 | `heard(options)`, `onHeard(listener)` | Recent sounds, as "zombie (north-east, close)": a direction and a rough distance, never coordinates |
-| `start()`, `stop()` | Start listening for sounds; end the perception and remove its listeners |
+| `start()`, `stop()` | Start listening for sounds; end the perception for good and remove its listeners. A stopped one can't be started again: make a new one |
 
 **How sight works.** A block is seen when a straight line from the eye reaches one of its faces without
 passing through a full, opaque block. Glass, leaves, water, slabs, stairs, fences and chests are seen
@@ -54,7 +54,10 @@ known without looking.
 **Memory.** `memory` is optional: something that keeps what the bot saw before. Perception tells it of each
 block it is asked about and sees, and answers from it for a cell out of view, exactly as the cell was last
 seen: the live world is never read for it, so the bot can't learn that a crop ripened or a chest went
-while it wasn't looking. The functions a memory has are listed at `createPerception` in `perception.js`.
+while it wasn't looking. A memory has `get`, `recall`, `sawOpen`, `observeBlock` and `observeCell`, and may
+have `hidesState` and `keepsState`; what each does is at `createPerception` in `perception.js`. A memory
+that keeps the state each block was seen in says so with `keepsState`, and a search for a block in a
+state (ripe wheat, a lit furnace) then finds the ones remembered in it.
 Without one the bot knows only what it touches and sees now.
 
 ## The Files
@@ -77,8 +80,11 @@ Edition, so a change in the game's data is met in that one file.
   cell through the rules before returning anything.
 - **What depends on the game's data is asked of the edition seam,** never read from game data, chunks or
   packets in this folder.
-- **A search has a time budget** (`searchBudgetMs`, 200 ms). A search cut short answers with the nearest it
-  found in the part it scanned, counts it (`stats().searchesCut`), and says so in the log at most once a minute.
+- **A search has a time budget** (`searchBudgetMs`, 200 ms), a safety net for huge searches. The clock is read
+  before each 16-block section and every 16 matching cells inside one. A search cut short answers with the
+  nearest it found in the part it scanned, counts it (`stats().searchesCut`), and says so in the log at most
+  once a minute. The sections within 8 blocks of the search's centre are always searched in full, so a busy
+  machine can't leave the bot blind to what is beside it.
 
 Its unit tests are in `tests/perception/`, and the edition seam's in `tests/edition/`, on small worlds built by
 hand (`tests/helpers/fixture_world.js`); `perception_imports.test.js` fails when a file here imports anything but

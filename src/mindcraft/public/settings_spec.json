@@ -128,6 +128,21 @@
         "description": "Screenshot JPEG quality (1-100); profiles can override this.",
         "default": 85
     },
+    "fair_play": {
+        "type": "string",
+        "default": "off",
+        "options": [
+            "strict",
+            "custom",
+            "off"
+        ],
+        "description": "Fair play: the bot knows only what a survival player could see. strict = every rule on; custom = strict, loosened by fair_play_custom; off = stock behavior. See docs/fair-play.md."
+    },
+    "fair_play_custom": {
+        "type": "object",
+        "default": {},
+        "description": "With fair_play set to custom: the rules to loosen, for example {\"ores_through_walls\": true}. The full list is in docs/fair-play.md."
+    },
     "blocked_actions": {
         "type": "array",
         "description": "List of actions that are blocked",

@@ -32,10 +32,11 @@
 //   heard(options)          recent sounds, summarised
 //   onHeard(listener)       told of each sound as it arrives, summarised the same way
 //   start() / stop()        start listening for sounds; end the service for good and remove its listeners
+//                           (a stopped one can't be started again: make a new one)
 // Perception tells the memory of each block it is asked about and sees. Looking around to fill a memory
 // is the memory's own work.
 import Vec3 from 'vec3';
-import { buildStopsSightTable, createSight, inView, screenOf } from './sight.js';
+import { boxInView, buildStopsSightTable, createSight, inView, screenOf } from './sight.js';
 import { lazyStateTable, scanSection, sectionsInRange } from './block_scan.js';
 import { editionOf } from '../edition/index.js';
 
@@ -43,6 +44,9 @@ const PLAYER_EYE_HEIGHT = 1.62;
 const NAMETAG_RANGE = 64; // vanilla name tags render through walls up to about this far
 const CROUCH_EYE_HEIGHT = 1.27; // mineflayer sets this on players who are sneaking
 const NAMETAG_ABOVE = 0.5; // the tag floats about this far above the player's head
+// How long a sighting of a mob is kept once it is out of view. Past this it matters to nothing: the stand-in
+// grace is seconds, and seenWithin's callers ask about the last second or so. A longer grace keeps them longer.
+const SIGHTINGS_KEPT_MS = 60_000;
 
 /** 8-way compass direction and a rough distance, the way a player hears a sound. Never coordinates. */
 export function describeDirection(from, to) {
@@ -84,6 +88,27 @@ export function soundSource(subject) {
     return SOUND_SOURCES.mob;
 }
 
+// Sounds named for something other than a mob the bot could look at: the sounds every hostile mob shares (which
+// say nothing of its kind), things hung up or set down, and what is thrown or shot. Those whose first word is
+// enough are matched by it ("item" covers item frames, "experience" the orb and the bottle).
+const NOT_MOBS_BY_FIRST_WORD = ['player', 'generic', 'item', 'experience', 'arrow', 'fishing', 'firework', 'lightning',
+    'boat', 'minecart'];
+const NOT_MOBS = new Set(['hostile', 'fish', 'painting', 'glow_item_frame', 'armor_stand', 'cushion', 'egg', 'snowball',
+    'ender_pearl', 'ender_eye', 'splash_potion', 'lingering_potion', 'wind_charge', 'dragon_fireball', 'shulker_bullet',
+    'evoker_fangs']);
+// Sounds named differently from the mob that makes them: a spelling of their own, a baby, or one variety of the mob.
+const MOB_OF_SOUND = { puffer_fish: 'pufferfish', ghastling: 'happy_ghast', small_sulfur_cube: 'sulfur_cube',
+    cat_royal: 'cat', chicken_picky: 'chicken', cow_moody: 'cow', pig_big: 'pig', pig_mini: 'pig' };
+const MOB_VARIETIES = ['wolf', 'copper_golem']; // "wolf_angry", "copper_golem_oxidized"
+
+/** The mob, by its entity name, that a sound's subject word stands for, or null when it isn't one. */
+function mobOfSound(word) {
+    if (NOT_MOBS.has(word) || NOT_MOBS_BY_FIRST_WORD.includes(word.split('_')[0])) return null;
+    if (word.startsWith('baby_')) return mobOfSound(word.slice('baby_'.length));
+    if (MOB_OF_SOUND[word]) return MOB_OF_SOUND[word];
+    return MOB_VARIETIES.find(mob => word.startsWith(`${mob}_`)) ?? word;
+}
+
 /**
  * Turns a sound name into what made it, or null for one not worth telling the model about. Mobs by
  * their kind ("minecraft:entity.zombie.ambient" is "zombie"); doors, trapdoors, fence gates and
@@ -100,16 +125,16 @@ export function soundSubject(soundName) {
         return what ? `${what} (${opened[2] === 'open' ? 'opened' : 'closed'})` : null;
     }
     if (/^block\.[a-z_]+\.step$/.test(raw)) return 'footsteps';
-    const name = raw.replace(/_/g, '.');
-    const match = name.match(/^entity\.([a-z]+(?:\.[a-z]+)?)\./);
+    // The mob is the part between the first two dots, underscores and all: "entity.iron_golem.attack" is an
+    // iron golem, and "entity.zombie.break_wooden_door" a zombie. It is told by its entity name, so a mob in
+    // view can be matched to what was heard. A lit TNT's hiss is kept too: it is as much news as a creeper's.
+    const match = raw.match(/^entity\.([a-z_]+)\./);
     if (!match) return null;
-    const subject = match[1].replace(/\.(ambient|hurt|death|step|attack|shoot|primed)$/, '');
-    if (['player', 'generic', 'item', 'experience', 'arrow', 'fishing', 'firework', 'lightning', 'boat', 'minecart'].includes(subject.split('.')[0]))
-        return null;
-    const what = subject.replace(/\./g, '_');
+    const what = mobOfSound(match[1]);
+    if (!what) return null;
     // A creeper's hiss and a bow's twang are told apart from the mob's other noises, as a player hears them.
-    if (/primed/.test(name)) return `${what} (hissing)`;
-    if (/\.shoot$/.test(name)) return `${what} (shooting)`;
+    if (/\.primed$/.test(raw)) return `${what} (hissing)`;
+    if (/\.shoot$/.test(raw)) return `${what} (shooting)`;
     return what;
 }
 
@@ -137,6 +162,12 @@ function couldPass(block, test) {
     }
 }
 
+// How many matching cells a block search looks at between readings of the clock for its time budget.
+const CELLS_PER_CLOCK_READ = 16;
+// The sections within this many blocks of the search's centre are always looked over in full, whatever the time
+// budget: it is a safety net for huge searches, and a busy machine must not leave the bot blind to what is beside it.
+const ALWAYS_SEARCHED = 8;
+
 /**
  * @param {object} options
  * @param {object} options.bot - the mineflayer bot
@@ -148,7 +179,9 @@ function couldPass(block, test) {
  *   says whether it remembers open space there; `observeBlock(pos, name, 'observed', stateId)` is told of
  *   a block in view; `observeCell(pos, name)` is told that a remembered cell now holds something else; and
  *   `hidesState(name)`, if it is there, says whether a block remembered by name alone must not claim its
- *   default state (a crop's default is a seedling).
+ *   default state (a crop's default is a seedling); and `keepsState(name)`, if it is there, says whether it
+ *   keeps the state each block of that name was seen in, so a search may find one in a state other than
+ *   the block's resting one.
  *   Without a memory the bot only knows what it touches and sees now
  * @param {function} [options.getStateId] - (x, y, z) => state id or null; defaults to a fast live reader
  * @param {function} [options.getColumn] - (chunkX, chunkZ) => chunk column or null; defaults to the bot's world
@@ -171,6 +204,8 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
     const nameOfState = stateId => bot.registry.blocksByStateId[stateId]?.name;
 
     const lastSeenEntity = new Map(); // entity id -> { at, x, y, z, yaw, pitch }: when and where last seen
+    const sightingsKeptMs = Math.max(permanenceMs, SIGHTINGS_KEPT_MS);
+    let lastSweep = -Infinity;
     const standIns = new Map(); // entity id -> the stand-in handed out while it is out of view
     const liveBehind = new WeakMap(); // stand-in -> the live entity
     const stillOut = new Set(); // ids handed out as stand-ins in the current entities() pass
@@ -250,8 +285,10 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
         }
         let seen;
         if (rules.sight === 'open_face') {
+            // No line to the block, but it must still be on screen: some of the cell, as a block seen in part.
             seen = sight.hasOpenFace(x, y, z)
-                && Math.hypot(x + 0.5 - eyeNow.x, y + 0.5 - eyeNow.y, z + 0.5 - eyeNow.z) <= blockSightDistance;
+                && Math.hypot(x + 0.5 - eyeNow.x, y + 0.5 - eyeNow.y, z + 0.5 - eyeNow.z) <= blockSightDistance
+                && (!narrowView || boxInView(eyeNow, x, y, z, x + 1, y + 1, z + 1, viewOpts) !== 'none');
         } else if (sight.blocksSight(x, y, z)) {
             // A solid block with no open side can't be seen from anywhere: six lookups, no rays.
             seen = sight.hasOpenFace(x, y, z) && Boolean(sight.canSeeBlock(eyeNow, x, y, z, viewOpts));
@@ -402,15 +439,21 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
         let worst = Infinity; // squared distance of the count-th nearest so far
         const { minY, maxY } = worldBounds();
         const deadline = clock() + searchBudgetMs;
+        // The clock is read before each section and every few cells inside one: a section full of matching
+        // cells, each with its own look, can take far longer than the budget by itself.
+        let visits = 0, outOfTime = false;
+        const pastDeadline = () => (outOfTime ||= clock() > deadline);
         for (const section of sectionsInRange({ x: ox, y: oy, z: oz }, maxDistance, minY, maxY)) {
+            const nearBy = section.minDistSq <= ALWAYS_SEARCHED * ALWAYS_SEARCHED;
             // Sections come nearest first, so once enough are found and the next section is farther than
             // all of them, nothing better is left. The time budget is a safety net for huge searches:
             // what was found so far is still the nearest known within the part that was scanned.
             if (found.length >= count && section.minDistSq > worst) break;
-            if (clock() > deadline) { noteSearchCut(maxDistance); break; }
+            if (!nearBy && pastDeadline()) break;
             const column = columnAt(section.cx, section.cz);
             if (!column) continue;
             scanSection(edition, column, section.cx, section.sy, section.cz, minY, mayMatch, (x, y, z, stateId) => {
+                if (!nearBy && ++visits % CELLS_PER_CLOCK_READ === 0 && pastDeadline()) return true;
                 const d2 = (x - ox) ** 2 + (y - oy) ** 2 + (z - oz) ** 2;
                 if (d2 > r2 || !perceivable(x, y, z)) return;
                 if (needsBlock && !accepts(bot.blockAt(new Vec3(x, y, z)))) return;
@@ -422,18 +465,26 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
                 found.length = count;
                 worst = found[count - 1].d2;
             }
+            if (outOfTime) break;
         }
+        if (outOfTime) noteSearchCut(maxDistance);
 
         // Remembered blocks that are out of sight (or in chunks that aren't loaded any more).
         if (memory) {
             const names = byType ? ids.map(id => bot.registry.blocks[id]?.name).filter(Boolean) : null;
             // Memory holds every block the bot has seen, so it is asked for the nearest few that could
             // match; for a predicate, "could match" is judged per block name on a stand-in block with no
-            // place in the world, as mayMatch judges a state. Each remembered block is then shown to the
-            // predicate where it really is.
+            // place in the world, as mayMatch judges a state (couldPass). Each remembered block is then shown
+            // to the predicate where it really is.
+            //
+            // The stand-in is the block at rest: a crop just planted, a furnace unlit. Where memory keeps the
+            // state each one was seen in, a predicate that turns the resting block away may still take one
+            // of those, so such a name could match when any of its states could.
             const couldMatch = name => {
                 const block = standIn({ name, x: ox, y: oy, z: oz, lastSeen: 0 });
-                return Boolean(block) && couldPass(block, accepts);
+                if (!block) return false;
+                if (couldPass(block, accepts)) return true;
+                return Boolean(memory.keepsState?.(name)) && edition.stateIdsOf(bot.registry.blocksByName[name]).some(mayMatch);
             };
             const entries = memory.recall({ names, point: { x: ox, y: oy, z: oz }, maxDistance, count: count + found.length,
                 accepts: couldMatch });
@@ -460,11 +511,27 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
 
     // ---- Entities ----
 
+    // Sightings too old to matter are dropped, at most once a second, so the list holds only recent ones
+    // however many mobs come and go while the bot stays in one place.
+    function forgetOldSightings(t) {
+        if (t - lastSweep < 1000) return;
+        lastSweep = t;
+        for (const [id, seen] of lastSeenEntity) if (t - seen.at > sightingsKeptMs) lastSeenEntity.delete(id);
+    }
+
+    // An entity the server no longer tracks (dead, despawned, gone out of range) is forgotten at once.
+    function forgetEntity(entity) {
+        if (entity?.id === undefined) return;
+        lastSeenEntity.delete(entity.id);
+        standIns.delete(entity.id);
+    }
+
     function entities() {
         if (!bot.entity?.position) return [];
         beginLook();
         const here = bot.entity.position;
         const t = now();
+        forgetOldSightings(t);
         const entityView = { ...viewOpts, maxDistance: rules.entity_distance };
         const out = [];
         for (const entity of Object.values(bot.entities)) {
@@ -616,6 +683,7 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
      * telling even then: a creeper's hiss, an explosion.
      */
     function heard({ withinMs = 10000 } = {}) {
+        if (!bot.entity?.position) return []; // not in the world yet: nothing heard
         const t = now();
         const here = bot.entity.position;
         const inView = entities();
@@ -636,22 +704,29 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
 
     // ---- Lifetime ----
 
-    let stopHearing = null;
+    let stopHearing = null, stopped = false;
     // Anything that changes the world makes cached sight answers stale.
     const worldEvents = ['blockUpdate', 'chunkColumnLoad', 'chunkColumnUnload'];
     for (const event of worldEvents) bot.on?.(event, invalidate);
+    bot.on?.('entityGone', forgetEntity);
 
-    /** Starts listening for the sounds the server sends. */
+    /**
+     * Starts listening for the sounds the server sends. Not after stop(): by then the service has let go of
+     * the world's changes, so its sight answers would go stale. A caller that needs it again makes a new one.
+     */
     function start() {
+        if (stopped) throw new Error('This perception was stopped for good; create a new one with createPerception.');
         if (stopHearing) return;
         stopHearing = edition.onSound(bot, hearSound);
     }
 
     /** Ends the service for good and removes every listener it added. */
     function stop() {
+        stopped = true;
         stopHearing?.();
         stopHearing = null;
         for (const event of worldEvents) bot.off?.(event, invalidate);
+        bot.off?.('entityGone', forgetEntity);
         liveReader?.dispose();
     }
 
@@ -681,7 +756,8 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
         /**
          * Was this entity in view at some moment within the last `ms`? In view now counts. For hits the
          * combat plugin times on its own: a mob that slips behind a tree mid-swing may still be struck,
-         * one sealed behind a wall may not.
+         * one sealed behind a wall may not. Sightings are kept for a minute (or the stand-in grace, if longer),
+         * so a longer `ms` asks no more than that.
          */
         seenWithin: (entity, ms) => {
             const live = liveOf(entity);
@@ -726,8 +802,11 @@ export function createPerception({ bot, rules, memory = null, getStateId = null,
                     : sight.canSeeEntity(eyeNow, entity, all)));
         },
         knowsCell: pos => blockAt(pos) !== null,
-        /** Counts for live runs: `searchesCut` is how many block searches ran out of their time budget. */
-        stats: () => ({ searchesCut }),
+        /**
+         * Counts for live runs: `searchesCut` is how many block searches ran out of their time budget, and
+         * `sightingsKept` how many mobs it holds a recent sighting of.
+         */
+        stats: () => ({ searchesCut, sightingsKept: lastSeenEntity.size }),
         sight,
         // For a memory that does its own looking around with the same eyes: the raw block reader and
         // chunk columns. Nothing that decides what the bot does may use these.

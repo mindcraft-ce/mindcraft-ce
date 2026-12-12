@@ -21,6 +21,7 @@ function makeBot({ playerPos = new Vec3(3, 64, 0), stacks = [{ name: 'dirt', cou
         position: playerPos.clone(), height: 1.8, eyeHeight: 1.62,
     };
     bot.players = { SmokeTester: { username: 'SmokeTester', entity: player } };
+    bot.entities[player.id] = player; // mineflayer keeps players in the entity table too
     bot.modes = { isOn: () => false, pause() {} };
     const slots = stacks.map((stack, slot) => ({ ...stack, slot, type: 3 }));
     bot.inventory = {
@@ -184,7 +185,8 @@ test('a successful floored goal outside the actual toss window leaves inventory 
 
 test('a recipient who leaves while the bot aims gets no discarded stack', async () => {
     const { bot } = makeBot();
-    bot.lookAt = async () => { delete bot.players.SmokeTester; };
+    // A player who leaves goes from the player list and from the entities the bot knows of.
+    bot.lookAt = async () => { delete bot.players.SmokeTester; delete bot.entities[2]; };
     assert.equal(await giveToPlayer(bot, 'dirt', 'SmokeTester', 3), false);
     assert.equal(bot.tossed.length, 0);
 });

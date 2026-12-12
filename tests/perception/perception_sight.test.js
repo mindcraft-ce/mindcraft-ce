@@ -62,7 +62,7 @@ test('a double slab is a wall, a single slab is not', () => {
     assert.ok(low.sight.canSeeBlock(EYE, 8, 2, 0), 'a row of single slabs does not');
 });
 
-test('S1: an ore buried inside stone is not seen, while the stone face in front of it is', () => {
+test('an ore buried inside stone is not seen, while the stone face in front of it is', () => {
     const { sight } = setup(w => {
         w.fill('stone', [4, 1, -2], [8, 5, 2]);
         w.set('diamond_ore', 6, 3, 0);
@@ -72,7 +72,7 @@ test('S1: an ore buried inside stone is not seen, while the stone face in front 
     assert.ok(sight.canSeeBlock(EYE, 4, 2, 0), 'the near face of the stone is in plain view');
 });
 
-test('S2: an ore on the wall of a tunnel the bot is looking down is seen', () => {
+test('an ore on the wall of a tunnel the bot is looking down is seen', () => {
     const { sight } = setup(w => {
         w.fill('stone', [4, 1, -3], [12, 6, 3]);
         w.fill('air', [4, 2, 0], [10, 3, 0]); // tunnel opening toward the bot
@@ -83,7 +83,7 @@ test('S2: an ore on the wall of a tunnel the bot is looking down is seen', () =>
     assert.deepEqual(seen.face, [0, 0, -1], 'it is seen through its face toward the tunnel');
 });
 
-test('S3: an ore exposed to a sealed cave has an open face but is not seen (rays beat the open-face rule)', () => {
+test('an ore exposed to a sealed cave has an open face but is not seen (rays beat the open-face rule)', () => {
     const { sight } = setup(w => {
         w.fill('stone', [4, 1, -3], [14, 6, 3]);
         w.fill('air', [8, 2, 0], [10, 3, 0]); // a cave pocket with no way to see into it
@@ -93,7 +93,7 @@ test('S3: an ore exposed to a sealed cave has an open face but is not seen (rays
     assert.equal(sight.canSeeBlock(EYE, 11, 2, 0), null, 'but no line from the eye reaches it');
 });
 
-test('S4: an ore is seen through glass, tinted glass, leaves, and water', () => {
+test('an ore is seen through glass, tinted glass, leaves, and water', () => {
     for (const window of ['glass', 'tinted_glass', 'oak_leaves', 'water']) {
         const { sight } = setup(w => {
             w.fill('stone', [4, 1, -3], [4, 6, 3]); // a wall
@@ -104,7 +104,7 @@ test('S4: an ore is seen through glass, tinted glass, leaves, and water', () => 
     }
 });
 
-test('S5: the ore one block behind a freshly dug face (Paper sends it after a dig) is not seen', () => {
+test('the ore one block behind a freshly dug face (Paper sends it after a dig) is not seen', () => {
     const { sight } = setup(w => {
         w.fill('stone', [4, 1, -3], [12, 6, 3]);
         w.fill('air', [4, 2, 0], [6, 3, 0]); // the bot has tunnelled to x 6
@@ -114,7 +114,7 @@ test('S5: the ore one block behind a freshly dug face (Paper sends it after a di
     assert.equal(sight.canSeeBlock(EYE, 8, 2, 0), null);
 });
 
-test('S6: cells the client has not received block sight', () => {
+test('cells the client has not received block sight', () => {
     const { sight } = setup(w => {
         w.set('diamond_ore', 10, 2, 0);
         w.unload([6, -16, -16], [7, 32, 16]);
@@ -200,7 +200,7 @@ test('a box is out of view, partly in it or wholly in it', () => {
     assert.equal(boxInView(eye, 0, 0, 0, 1, 1, 1, {}), 'all', 'all around');
 });
 
-test('E1: a mob behind a wall is not seen; a window at head height is enough to see it', () => {
+test('a mob behind a wall is not seen; a window at head height is enough to see it', () => {
     const zombie = { position: { x: 8.5, y: 1, z: 0.5 }, height: 1.95 };
     const walled = setup(w => w.fill('stone', [4, 1, -3], [4, 6, 3]));
     assert.equal(walled.sight.canSeeEntity(EYE, zombie), false);

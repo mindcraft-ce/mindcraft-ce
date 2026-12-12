@@ -5,6 +5,7 @@ import BaseTool from '../base_tool.js';
 import Property from '../property.js';
 import { cancellable, assertActionOwner, onActionCleanup } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
+import * as world from '../../library/world.js';
 
 const number = (name, description, required = false) => new Property(name, description, 'number', required);
 const orientation = [
@@ -109,7 +110,7 @@ class ObservePlayer extends BaseTool {
     async execute(agent, playerName, mode) {
         if (!playerName.trim() || !['at','with'].includes(mode)) throw new Error('Provide a playerName and mode "at" or "with".');
         return await agent.actions.runAction('action:observePlayer', async () => {
-            const player = agent.bot.players[playerName]?.entity;
+            const player = world.getPlayerEntity(agent.bot, playerName);
             if (!player) throw new Error(`Player ${playerName} is not visible or is offline.`);
             if (mode === 'with') return await capture(agent,undefined,undefined,undefined,player.yaw,player.pitch);
             return await capture(agent,player.position.x,player.position.y + player.height,player.position.z);

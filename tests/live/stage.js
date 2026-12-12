@@ -35,7 +35,7 @@ export const GROUND_Y = -60;
  * @returns {Promise<object>} the stage: `edition`; `settings`, to lay over the repo's own before a bot is made;
  *   `cmd(line)`, which types a line into the server's console and gives the server a moment; `join(bot)`;
  *   `block(name, states)`; `keepLoaded`, `letGo`, `clearEntities`, `freezeDay`, `noSpawning`, `noRandomTicks`,
- *   `door`, `blast`, `fillsFit` and `stop`
+ *   `summonStill`, `door`, `blast`, `isBlock`, `fillsFit` and `stop`
  */
 export async function openStage({ port = 55950 } = {}) {
     const stage = STAGES[EDITION];
@@ -80,6 +80,8 @@ async function javaStage(port) {
         async noSpawning() { await cmd('gamerule spawn_mobs false'); },
         /** Stops plants growing and everything else the world does to a block now and then. */
         async noRandomTicks() { await cmd('gamerule random_tick_speed 0'); },
+        /** Summons a mob that stays where it is put and does nothing at all. */
+        async summonStill(kind, x, y, z) { await cmd(`summon ${kind} ${x} ${y} ${z} {NoAI:1b,PersistenceRequired:1b}`); },
         /** Sets a wooden door in a cell and the one over it, shut, across the way east and west. */
         async door(x, y, z) {
             await cmd(`setblock ${x} ${y} ${z} oak_door[half=lower,facing=east]`);
@@ -87,6 +89,16 @@ async function javaStage(port) {
         },
         /** Sets off a creeper's blast at a spot, a second on. It breaks no blocks. */
         async blast(x, y, z) { await cmd(`summon creeper ${x} ${y} ${z} {Fuse:1s,ignited:1b,ExplosionRadius:0b,NoAI:1b}`); },
+        /**
+         * Whether the server holds a block of that name in a cell, asked of the server itself and not of what
+         * any bot was sent.
+         */
+        async isBlock(x, y, z, name) {
+            const mark = server.log.length;
+            await cmd(`execute if block ${x} ${y} ${z} minecraft:${name}`);
+            await waitFor(() => /Test (passed|failed)/.test(server.log.slice(mark)), 5000, () => `no answer about the block at ${x}, ${y}, ${z}`);
+            return /Test passed/.test(server.log.slice(mark));
+        },
         /** Throws if the server refused a `fill` for being too big. */
         fillsFit() { assert.doesNotMatch(server.log, /Too many blocks/, 'no fill was too big for the server'); },
         /** The server's own log so far, for a check of what it said. */

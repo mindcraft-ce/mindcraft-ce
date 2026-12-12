@@ -22,6 +22,7 @@ import { DecisionService } from './decisions.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
 import { pushPositionIfMoved } from './topography/service.js';
 import { Feed } from './topography/feed.js';
+import { installFairPlay } from './fairplay/install.js';
 
 /** The chat command that applies a profile's skin, or null when the profile doesn't set one. */
 export function skinCommand(profile) {
@@ -100,6 +101,9 @@ export class Agent {
         });
 
         initModes(this);
+        // Fair play (off unless settings.fair_play says otherwise): on spawn, every world search answers
+        // only from what the bot can see.
+        installFairPlay(this);
 
         this.bot.on('login', () => {
             console.log(this.name, 'logged in!');

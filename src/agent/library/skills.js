@@ -397,7 +397,8 @@ export async function attackEntity(bot, entity, kill=true) {
      * Attack mob of the given type.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {Entity} entity, the entity to attack.
-     * @returns {Promise<boolean>} true if the entity was attacked, false if interrupted
+     * @returns {Promise<boolean>} true if the entity was attacked, false if interrupted, or if the bot lost
+     *   sight of it before it saw it die
      * @example
      * await skills.attackEntity(bot, entity);
      **/
@@ -414,15 +415,33 @@ export async function attackEntity(bot, entity, kill=true) {
         await bot.attack(entity);
     }
     else {
+        // Whether the bot knows of the mob (null when it doesn't), and if so whether it is the live mob in view
+        // (true) or a stand-in for one that just slipped out of view (false). By id: a provider may hand out a
+        // stand-in.
+        const inView = () => {
+            const known = world.getNearbyEntities(bot, 24).find(e => e.id === entity.id);
+            return known === undefined ? null : known === bot.entities[entity.id];
+        };
+        let seen = inView() === true;
         bot.pvp.attack(entity);
-        while (world.getNearbyEntities(bot, 24).includes(entity)) {
+        for (let now = inView(); now !== null; now = inView()) {
+            seen = now;
             await new Promise(resolve => setTimeout(resolve, 1000));
             if (bot.interrupt_code) {
                 bot.pvp.stop();
                 return false;
             }
         }
-        log(bot, `Successfully killed ${entity.username || entity.name}.`); // a player by name, not as "player"
+        // The fight ends here either way, so the bot doesn't go on chasing a mob it can't see.
+        await bot.pvp.stop();
+        const name = entity.username || entity.name; // a player by name, not as "player"
+        // Killed: the server stopped tracking it while the bot was watching. Still tracked, or gone while out
+        // of view (or out of range), it may well be alive.
+        if (!seen || bot.entities[entity.id]) {
+            log(bot, `Lost sight of ${name}; it may still be alive.`);
+            return false;
+        }
+        log(bot, `Successfully killed ${name}.`);
         await pickupNearbyItems(bot);
         return true;
     }
@@ -611,8 +630,8 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         const approaches = new Map();
         while (Date.now() < deadline && !bot.interrupt_code) {
             assertActionOwner(bot);
-            const nearest = bot.nearestEntity(entity => entity.name === 'item' &&
-                bot.entity.position.distanceTo(entity.position) < 8 && (attempts.get(entity.id) || 0) < 2);
+            const nearest = world.getNearestEntityWhere(bot, entity => entity.name === 'item' &&
+                (attempts.get(entity.id) || 0) < 2, 8);
             if (!nearest) break;
             const tries = attempts.get(nearest.id) || 0;
             attempts.set(nearest.id, tries + 1);
@@ -1220,7 +1239,8 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
      **/
     const timeoutMs = options.collectTimeoutMs ?? GIVE_COLLECT_TIMEOUT_MS;
     const pollMs = options.pollMs ?? GIVE_POLL_MS;
-    if (bot.username === username) {
+    // Names in any case, as a player is found by them.
+    if (String(bot.username).toLowerCase() === String(username).toLowerCase()) {
         log(bot, `You cannot give items to yourself.`);
         return false;
     }
@@ -1730,6 +1750,13 @@ export async function followPlayer(bot, username, distance=4) {
 
     while (!bot.interrupt_code) {
         await new Promise(resolve => setTimeout(resolve, 500));
+        // The player as the bot knows them now. Under fair play, out of view they are a stand-in left where
+        // they were last seen; back in view, the live player, whom the follow then goes after.
+        const now = world.getPlayerEntity(bot, username);
+        if (now && now !== player) {
+            player = now;
+            bot.pathfinder.setGoal(new pf.goals.GoalFollow(player, distance), true);
+        }
         // in cheat mode, if the distance is too far, teleport to the player
         const distance_from_player = bot.entity.position.distanceTo(player.position);
 
@@ -1956,11 +1983,12 @@ export async function goToBed(bot) {
         const { part, occupied } = block.getProperties?.() ?? {};
         return part !== 'foot' && occupied !== true;
     };
-    const [loc] = bot.findBlocks({ matching: freeBed, maxDistance: 32, count: 1 });
-    if (!loc) {
+    const [found] = world.getNearestBlocksWhere(bot, freeBed, 32, 1);
+    if (!found) {
         log(bot, `Could not find a bed to sleep in.`);
         return false;
     }
+    const loc = found.position;
     if (!await goToPosition(bot, loc.x, loc.y, loc.z)) {
         log(bot, `Could not reach the bed.`);
         return false;
@@ -2061,6 +2089,12 @@ export async function tillAndSow(bot, x, y, z, seedType=null) {
             return false;
         }
         await bot.activateBlock(block);
+        // The server turns the ground a moment after the click, and a seed sown before then falls on grass.
+        if (!await blockBecomes(bot, pos, b => b?.name === 'farmland')) {
+            log(bot, `Could not till the block at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}: it did not turn to farmland.`);
+            return false;
+        }
+        block = bot.blockAt(pos);
         log(bot, `Tilled block x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
     }
     
@@ -2074,7 +2108,21 @@ export async function tillAndSow(bot, x, y, z, seedType=null) {
         }
 
         await bot.activateBlock(block);
+        if (!await blockBecomes(bot, pos.offset(0, 1, 0), b => b && b.name !== 'air')) {
+            log(bot, `Could not plant ${seedType} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}: nothing grew there.`);
+            return false;
+        }
         log(bot, `Planted ${seedType} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
+    }
+    return true;
+}
+
+// Waits up to `ms` for the block at `pos` to pass `isDone`, as the server answers a click a moment after it.
+async function blockBecomes(bot, pos, isDone, ms = 1500) {
+    const end = Date.now() + ms;
+    while (!isDone(bot.blockAt(pos))) {
+        if (Date.now() > end) return false;
+        await new Promise(resolve => setTimeout(resolve, 50));
     }
     return true;
 }
@@ -2112,7 +2160,7 @@ export async function activateNearestBlock(bot, type) {
  */
 async function findAndGoToVillager(bot, id) {
     id = id+"";
-    const entity = bot.entities[id];
+    const entity = world.getNearbyEntities(bot, Infinity).find(entity => entity.id + "" === id);
     
     if (!entity) {
         log(bot, `Cannot find villager with id ${id}`);
