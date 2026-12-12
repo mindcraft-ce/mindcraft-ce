@@ -145,6 +145,7 @@ export class Andy {
                     stream: false,
                     ...(this.params || {})
                 }, {signal});
+                signal?.throwIfAborted();
                 if (data?.choices?.[0]?.message?.content) {
                     res = data.choices[0].message.content;
                 } else {
@@ -189,6 +190,7 @@ export class Andy {
     }
     
     async sendVisionRequest(messages, systemMessage, imageBuffer, signal) {
+        signal?.throwIfAborted();
         const payloadMessages = [
             { role: 'system', content: systemMessage },
             ...strictFormat(messages),
@@ -212,6 +214,7 @@ export class Andy {
             stream: false,
             ...(this.params || {})
         }, {signal});
+        signal?.throwIfAborted();
 
         const content = data?.choices?.[0]?.message?.content;
 
@@ -219,7 +222,11 @@ export class Andy {
             throw new Error('Andy vision API returned no text');
         }
 
-        return stripThinkBlocks(content).text.trim();
+        const parsed = stripThinkBlocks(content);
+        if (parsed.hasUnclosed || !parsed.text.trim()) {
+            throw new Error('Andy vision API returned no complete description');
+        }
+        return parsed.text.trim();
     }
 
     async embed(text) {

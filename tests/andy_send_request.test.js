@@ -105,6 +105,39 @@ test('Andy retries when leading prefilled reasoning is followed by an unclosed <
     assert.equal(reply, 'I thought too hard, sorry, try again.');
 });
 
+test('Andy vision rejects an unfinished or reasoning-only description', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    const replies = ['An oak tree. <think>unfinished', '<think>reasoning only</think>'];
+    t.mock.method(provider, 'send', async () => ({
+        choices: [{ message: { content: replies.shift() } }],
+    }));
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+        await assert.rejects(
+            provider.sendVisionRequest([], 'describe view', Buffer.from('fake-jpeg')),
+            /no complete description/
+        );
+    }
+});
+
+test('Andy discards a reply that resolves after cancellation', async t => {
+    const provider = new Andy('auto', 'https://andy.example.test');
+    const text = new AbortController();
+    const vision = new AbortController();
+    const controllers = new Map([[text.signal, text], [vision.signal, vision]]);
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(provider, 'send', async (_endpoint, _body, { signal }) => {
+        controllers.get(signal).abort();
+        return { choices: [{ message: { content: 'Late response' } }] };
+    });
+
+    await assert.rejects(provider.sendRequest([], 'system', text.signal), { name: 'AbortError' });
+    await assert.rejects(
+        provider.sendVisionRequest([], 'describe view', Buffer.from('fake-jpeg'), vision.signal),
+        { name: 'AbortError' }
+    );
+});
+
 test('Andy returns the fallback message instead of raw thoughts after five unclosed <think> attempts', async t => {
     const provider = new Andy('auto', 'https://andy.example.test');
     let calls = 0;
