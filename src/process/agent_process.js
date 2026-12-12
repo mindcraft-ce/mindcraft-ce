@@ -12,12 +12,14 @@ export class AgentProcess {
         this.port = port;
         this.process_token = process_token;
         this.stop_grace_ms = STOP_GRACE_MS;
+        this.restartRequested = false;
     }
 
     start(load_memory=false, init_message=null, count_id=0) {
         this.count_id = count_id;
         this.running = true;
         this.stopping = false;
+        this.restartRequested = false;
 
         let args = [init_agent_path, this.name];
         args.push('-n', this.name);
@@ -42,6 +44,12 @@ export class AgentProcess {
             this.running = false;
             logoutAgent(this.name);
 
+            if (this.restartRequested) {
+                this.restartRequested = false;
+                console.log(`Stopped agent ${this.name}. Now restarting.`);
+                this.start(true, 'Agent process restarted.', count_id);
+                return;
+            }
             if (code > 1) {
                 console.log(`Ending task`);
                 process.exit(code);
@@ -75,7 +83,12 @@ export class AgentProcess {
     }
 
     stop() {
-        if (!this.running) return;
+        this.restartRequested = false;
+        this._stopCurrent();
+    }
+
+    _stopCurrent() {
+        if (!this.running || this.stopping) return;
         // A stop asked for is not undone: the process is neither restarted nor taken for hung (the
         // MindServer's watchdog) while it shuts down.
         this.stopping = true;
@@ -95,11 +108,8 @@ export class AgentProcess {
         if (this.running && this.process) {
             console.log(`Agent process for ${this.name} is still running. Attempting to force restart.`);
 
-            this.process.once('exit', () => {
-                 console.log(`Stopped hanging agent ${this.name}. Now restarting.`);
-                 this.start(true, 'Agent process restarted.', this.count_id);
-            });
-            this.stop(); // sends SIGINT, then SIGKILL if the process hasn't exited in time
+            this.restartRequested = true;
+            this._stopCurrent();
         } else {
              this.start(true, 'Agent process restarted.', this.count_id);
         }

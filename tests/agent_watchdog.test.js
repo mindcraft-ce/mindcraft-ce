@@ -205,3 +205,23 @@ test('a start while a stop is under way waits for the process to end', POSIX_ONL
     assert.equal(await exitOf(child, 2000), 'SIGKILL');
     assert.deepEqual(runningAtStart, [false]);
 });
+
+test('repeated restart requests launch only one replacement', POSIX_ONLY, async t => {
+    const { agentProcess, child } = await startAgentDeafToSigint(t, 'repeated_restart');
+    agentProcess.stop_grace_ms = 150;
+    const start = t.mock.method(agentProcess, 'start', () => {});
+    mindcraft.startAgent('repeated_restart');
+    mindcraft.startAgent('repeated_restart');
+    assert.equal(await exitOf(child, 2000), 'SIGKILL');
+    assert.equal(start.mock.callCount(), 1);
+});
+
+test('a stop cancels a replacement still waiting for the old agent to exit', POSIX_ONLY, async t => {
+    const { agentProcess, child } = await startAgentDeafToSigint(t, 'cancel_restart');
+    agentProcess.stop_grace_ms = 150;
+    const start = t.mock.method(agentProcess, 'start', () => {});
+    mindcraft.startAgent('cancel_restart');
+    mindcraft.stopAgent('cancel_restart');
+    assert.equal(await exitOf(child, 2000), 'SIGKILL');
+    assert.equal(start.mock.callCount(), 0);
+});
