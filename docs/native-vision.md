@@ -7,6 +7,11 @@ placement, and non-destructive physical walking. Either switch can be enabled
 independently, globally in `settings.js` or per bot profile. Native function
 calling is required to use these tools.
 
+Under fair play (`docs/fair-play.md`) native vision is off, and the older
+`lookAtPlayer` and `lookAtPosition` are hidden: the camera draws dark caves and
+night as if in daylight. The building tools stay on and answer from what the
+bot sees, with cells it hasn't seen reported as `unseen`.
+
 With both switches off, tools, legacy vision, screenshots and model requests
 work as they did before these features. Two renderer fixes reach legacy
 screenshots too: staircases are drawn, and the entity renderer gets the global

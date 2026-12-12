@@ -61,11 +61,14 @@ Details that matter:
   explores instead of giving up. A result that only sounds like one (an item not in the chest the bot
   opened, no free space for a crafting table) gets no such sentence: looking round can't help there.
 - A command given a player's name finds them by their name tag, as above.
+- The building tools (`building_tools`) report a spot the bot hasn't seen as `unseen`, not as what is there.
+- The camera is off: native vision, `!lookAtPlayer` and `!lookAtPosition` (see below).
 
 ## What Strict Filters, and What It Doesn't
 
-Fair play filters **searches**: "where is the nearest X?" and "what is around me?". Anything that reads the
-world another way answers as stock Mindcraft does, under every value of `fair_play`.
+Fair play filters **searches**: "where is the nearest X?" and "what is around me?", and the building tools'
+inspections of a spot. It turns the camera off. Anything that reads the world another way answers as stock
+Mindcraft does, under every value of `fair_play`.
 
 | What reads the world | Filtered | What it answers from |
 |---|---|---|
@@ -73,13 +76,13 @@ world another way answers as stock Mindcraft does, under every value of `fair_pl
 | Skills that search: `!collectBlocks`, `!searchForBlock`, `!searchForEntity`, `!attack`, chests, furnaces, beds | Yes | What the bot sees |
 | The modes: self-defense, hunting, cowardice, the idle stare | Yes | The mobs the bot sees |
 | `world.*` in code the model writes | Yes | What the bot sees |
+| Building tools (`building_tools`): `inspectBlock`, `inspectBlocks`, `inspectBuilding`, and the blocks `placeBlockAt` and `walkToCoordinates` report | Yes | What the bot sees; anything else is `unseen` |
 | `bot.findBlocks`, `bot.blockAt`, `bot.entities` and the rest of `bot` in code the model writes | No | Every loaded block and mob |
-| Commands given a place: `!goToCoordinates`, `!goToRememberedPlace` | No | The place they are given |
+| Commands given a place: `!goToCoordinates`, `!goToRememberedPlace`, `walkToCoordinates`, `placeBlockAt` | No | The place they are given |
 | The routes the bot walks | No | Every loaded block |
 | `!digDown` and `!goToSurface` | No | The blocks straight below and above the bot |
 | Cartography: its commands and the `TOPOGRAPHY` block in the prompt | No | The map service, which is sent every loaded chunk |
-| Building tools (`building_tools`): `inspectBlock`, `inspectBlocks`, `inspectBuilding` | No | Every loaded block at the coordinates they are given, with its block states |
-| Vision: `!lookAtPlayer`, `!lookAtPosition` | Not needed | A picture taken from the bot's eye, where walls hide what is behind them |
+| The camera: `!lookAtPlayer`, `!lookAtPosition`, native vision (`native_vision`) | Turned off | Pictures that draw dark places lit (see below) |
 
 **Code the model writes** runs only with `allow_insecure_coding` on, which is off by default. It is handed
 both `world` and the bot itself. Searches through `world.*` are fair; the bot's own methods are not filtered.
@@ -98,12 +101,21 @@ which blocks it has seen. To hold a bot to what it sees, leave Cartography off f
 `cartography_enabled` for that bot alone.
 
 **Building tools** (`building_tools`, off by default, native function calling only) read block names and
-states straight from the world at coordinates the model chooses: `inspectBlock` one block, `inspectBlocks`
-every block of one type in a cube up to 9 blocks across, `inspectBuilding` a box up to 16 blocks a side.
-They are not limited to what the bot sees, so with both Strict and `building_tools` on they still show
-blocks behind walls and underground, ore included, anywhere in a loaded chunk. To hold a bot to what it
-sees, leave `building_tools` off for it (a profile can set it for that bot alone), or put the three tools in
-`blocked_actions`.
+states at coordinates the model chooses: `inspectBlock` one block, `inspectBlocks` every block of one type in a
+cube up to 9 blocks across, `inspectBuilding` a box up to 16 blocks a side. Under fair play they answer from
+what the bot sees, as the searches do. A cell it hasn't seen comes back as `unseen` (`"seen": false` from
+`inspectBlock`, an `unseen` count from `inspectBlocks`, an `unseen` entry in `inspectBuilding`'s palette),
+never as the block the server sent, and apart from `unloaded`, so the model knows to go and look. From
+outside, a house shows its outer walls and whatever is in view through the door and the windows; the rooms
+and the far walls are unseen until the bot walks in. `placeBlockAt` no longer answers "Already matches" for a
+spot the bot hasn't seen: it goes to place there, as at any other. A walk that fails reports only the blocks
+round the bot that it touches or sees.
+
+**The camera** is off while fair play limits sight: native vision's tools and prompt text, and the older
+`!lookAtPlayer` and `!lookAtPosition`. Its pictures are drawn by prismarine-viewer from the blocks the server
+sent, and that renderer reads no light level: every face is lit the same, under a sky that is always light
+blue. A cave a player sees as black, or the land at midnight, comes out in daylight. With `fair_play: "off"`,
+or `sight: "all"`, the camera stays on, since fair play holds nothing back there.
 
 ## The Server's Part
 
@@ -147,11 +159,11 @@ server whose anti-xray never sends buried ore.
 
 ## Known Limits
 
-- **Only searches are fair so far.** The bot can still click, dig or open what it can't see when it is
+- **Only searches and inspections are fair so far.** The bot can still click, dig or open what it can't see when it is
   given the block, and routes are planned over every loaded block.
 - **Nothing is remembered,** so a search only finds what is in view now.
 - **Cartography's map** is still sent every loaded chunk (see "What Strict Filters, and What It Doesn't").
-- **The building tools** still read any loaded block they are pointed at, when `building_tools` is on.
+- **The camera** is off under fair play until it can draw real light.
 
 ## For Developers
 
