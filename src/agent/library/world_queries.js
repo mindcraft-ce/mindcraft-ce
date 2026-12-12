@@ -13,10 +13,20 @@ const rawQueries = Object.freeze({
     findBlocks: (bot, options) => bot.findBlocks(options),
     /** The block at a position, or null. */
     blockAt: (bot, position) => bot.blockAt(position),
+    /**
+     * What the bot believes fills a cell: like blockAt, but open space the bot has seen and remembers comes
+     * back as air, where blockAt says nothing. Null: never seen. The raw answer is the live block.
+     */
+    believedAt: (bot, position) => bot.blockAt(position),
     /** Every entity the bot knows about, itself included. */
     entities: (bot) => Object.values(bot.entities),
     /** The nearest entity (not the bot itself) that matches. */
     nearestEntity: (bot, match) => bot.nearestEntity(match),
+    /**
+     * Why blockAt has no block for a spot: 'unloaded', no chunk is there, or 'unseen', the bot hasn't seen it.
+     * Raw, a missing block is always a chunk that isn't loaded.
+     */
+    whyNoBlock: (_bot, _position) => 'unloaded',
 });
 
 let current = rawQueries;

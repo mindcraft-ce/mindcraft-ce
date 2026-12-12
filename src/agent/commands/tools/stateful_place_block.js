@@ -67,10 +67,14 @@ class PlaceBlockAtTool extends BaseTool {
             return !half || statesMatch(blockSnapshot(bot, half.pos), half.states);
         };
         const before = blockSnapshot(bot, pos);
-        if (!before.loaded) return toolResult('failed', `Chunk not loaded at ${pos}.`, 'unloaded');
+        // Under fair play a spot the bot hasn't seen is placed at as any other, never answered from what the server sent.
+        if (!before.loaded && before.seen !== false) return toolResult('failed', `Chunk not loaded at ${pos}.`, 'unloaded');
         if (matches(before)) {
             const half = otherHalfOf(before);
-            if (half && !blockSnapshot(bot, half.pos).loaded) return toolResult('failed', `Chunk not loaded at ${half.pos}, where the other half goes.`, 'unloaded');
+            const other = half && blockSnapshot(bot, half.pos);
+            // This half is in sight but the other isn't: say so rather than guess whether it is already there.
+            if (other?.seen === false) return toolResult('failed', `The other half's spot at ${half.pos} hasn't been seen; look at it, then try again.`, 'unseen');
+            if (other && !other.loaded) return toolResult('failed', `Chunk not loaded at ${half.pos}, where the other half goes.`, 'unloaded');
             if (halvesMatch(before)) return toolResult('ok', `Already matches: ${JSON.stringify(before)}`);
         }
         if (!bot.modes.isOn('cheat') && Object.keys(desired).length && (!type.endsWith('_stairs') || Object.keys(desired).some(k => !['facing', 'half'].includes(k))))
@@ -102,8 +106,9 @@ class PlaceBlockAtTool extends BaseTool {
             const half = matches(actual) && otherHalfOf(actual);
             const otherSnapshot = half && blockSnapshot(bot, half.pos);
             const other = half ? ` The other half at ${half.pos} is ${JSON.stringify(otherSnapshot)}.` : '';
+            const missing = [actual, otherSnapshot].find(snapshot => snapshot && !snapshot.loaded);
             return toolResult('failed', `Placement not verified. Expected ${JSON.stringify({name:block, properties:desired})}; observed ${JSON.stringify(actual)}.${other}`,
-                actual.loaded && (!half || otherSnapshot.loaded) ? 'state_mismatch' : 'unloaded');
+                !missing ? 'state_mismatch' : missing.seen === false ? 'unseen' : 'unloaded');
         };
         const code_return = await agent.actions.runAction('action:placeBlockAt', actionFn);
         return code_return;

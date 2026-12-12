@@ -75,6 +75,23 @@ export const fairQueries = Object.freeze({
         return null;
     },
 
+    // What the bot believes fills a cell. Without a memory this is what it touches or sees now, as blockAt;
+    // a memory adds the open space it has looked through.
+    believedAt(bot, position) {
+        const reg = registrations.get(bot);
+        if (!reg || reg.policy.sight === 'all') return bot.blockAt(position);
+        const known = reg.perception.believedAt(Math.floor(position.x), Math.floor(position.y), Math.floor(position.z));
+        if (known) return known;
+        return fairQueries.blockAt(bot, position); // a block the policy lets through walls
+    },
+
+    // Not "unloaded" under fair play: whether a chunk is loaded somewhere the bot hasn't looked is the server's
+    // to know. What the bot knows is that it hasn't seen the spot.
+    whyNoBlock(bot, _position) {
+        const reg = registrations.get(bot);
+        return !reg || reg.policy.sight === 'all' ? 'unloaded' : 'unseen';
+    },
+
     entities(bot) {
         const reg = registrations.get(bot);
         if (!reg) return Object.values(bot.entities);

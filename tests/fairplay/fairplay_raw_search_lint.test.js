@@ -22,6 +22,12 @@ const RAW_SEARCH = [
     [/\.getColumn(?:s|At)?\??\.?\(/, 'a raw chunk column'],
 ];
 
+// The native tools take any coordinate the model names, so there a raw read of one block is an inspection
+// of a spot the bot may never have seen. Elsewhere blockAt mostly reads a block the bot was handed, to dig or
+// place there, which docs/fair-play.md lists under the limits.
+const TOOLS = 'src/agent/commands/tools/';
+const RAW_IN_TOOLS = [[/\.blockAt\(/, 'a raw block read']];
+
 // The few raw reads that are allowed, each with its reason. Matched by file and by the exact line.
 const ALLOWED = [
     {
@@ -65,6 +71,16 @@ const ALLOWED = [
         why: "world.isChunkLoaded, which Cartography routing asks before it plans a far go-to's next leg. It answers only whether a chunk column is loaded, never what is in it, and chunks load by distance from the bot, not by what it has seen.",
     },
     {
+        file: 'src/agent/commands/tools/native_vision.js',
+        line: "if (!bot.blockAt(new Vec3(Math.floor(x), Math.floor(y), Math.floor(z)))) throw new Error('Destination chunk is not loaded.');",
+        why: 'observeFrom refuses a viewpoint in a chunk that is not loaded. It reads only whether a block is there at all, like the go-to commands given a place.',
+    },
+    {
+        file: 'src/agent/commands/tools/walk_to_coordinates.js',
+        line: "if (!bot.blockAt(goalPos)) return toolResult('failed',`Destination is not loaded: ${JSON.stringify(point(goalPos))}.`,'unloaded');",
+        why: 'walkToCoordinates refuses a destination in a chunk that is not loaded, as observeFrom does. What it reports about the blocks round the bot goes through world.js.',
+    },
+    {
         file: 'src/agent/topography/loaded_columns.js',
         line: 'const columns = bot?.world?.getColumns?.();',
         why: "Cartography's map feed's chunk source (off unless cartography_enabled). It is sent every loaded chunk whether fair play is on or not; docs/fair-play.md lists it under the limits.",
@@ -93,7 +109,7 @@ test('nothing outside the fair-play boundary searches the raw world', () => {
             const line = text.trim();
             if (line.startsWith('//') || line.startsWith('*')) return; // comments and doc examples
             if (line.includes('worldQueries()')) return; // world.js asking the provider: the fair route
-            for (const [pattern, what] of RAW_SEARCH) {
+            for (const [pattern, what] of file.startsWith(TOOLS) ? [...RAW_SEARCH, ...RAW_IN_TOOLS] : RAW_SEARCH) {
                 if (!pattern.test(line)) continue;
                 const allowed = ALLOWED.find(a => a.file === file && a.line === line);
                 if (allowed) used.add(allowed);
