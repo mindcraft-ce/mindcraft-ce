@@ -5,18 +5,7 @@ import { Vec3 } from 'vec3';
 import { blockSnapshot } from './block_state.js';
 import { assertActionOwner } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
-import { normalizeMinecraftName } from '../../../utils/mcdata.js';
-
-// Items that place a block of another name. skills.placeBlock takes the item
-// name; the world, the registry states and /setblock use the block's.
-const placedBlocks = {
-    redstone: 'redstone_wire', string: 'tripwire', wheat_seeds: 'wheat', beetroot_seeds: 'beetroots',
-    carrot: 'carrots', potato: 'potatoes', melon_seeds: 'melon_stem', pumpkin_seeds: 'pumpkin_stem',
-    torchflower_seeds: 'torchflower_crop', pitcher_pod: 'pitcher_crop', sweet_berries: 'sweet_berry_bush',
-    cocoa_beans: 'cocoa', glow_berries: 'cave_vines', water_bucket: 'water', lava_bucket: 'lava',
-    powder_snow_bucket: 'powder_snow',
-};
-export const placedBlockName = name => placedBlocks[name] ?? name;
+import { normalizeMinecraftName, placedBlockName, placingItemName } from '../../../utils/mcdata.js';
 
 const offsets = {north: [0, 0, -1], south: [0, 0, 1], east: [1, 0, 0], west: [-1, 0, 0]};
 // A door or bed is two blocks. The skill's /setblock path sets both, so the
@@ -89,7 +78,7 @@ class PlaceBlockAtTool extends BaseTool {
         const actionFn = async () => {
             assertActionOwner(bot);
             if (Object.keys(desired).length && bot.modes.isOn('cheat')) {
-                if (bot.restrict_to_inventory && !bot.inventory.findInventoryItem(type))
+                if (bot.restrict_to_inventory && !bot.inventory.findInventoryItem(placingItemName(type)))
                     return toolResult('blocked', `Cannot place ${type}: restricted to current inventory.`, 'missing_item');
                 const stateList = states => Object.entries(states).map(([key, value]) => `${key}=${value}`).join(',');
                 const partner = otherHalf(block, desired, x, y, z);
@@ -99,8 +88,7 @@ class PlaceBlockAtTool extends BaseTool {
                 bot.chat(`/setblock ${x} ${y} ${z} ${block}[${stateList(partner?.ownStates ?? desired)}]`);
                 if (partner) bot.chat(`/setblock ${partner.pos.x} ${partner.pos.y} ${partner.pos.z} ${block}[${stateList(partner.states)}]`);
             } else {
-                // /setblock needs the block name; a survival placement needs the item to hold.
-                const placed = await skills.placeBlock(bot, bot.modes.isOn('cheat') ? block : type, x, y, z, placeOn, false, desired);
+                const placed = await skills.placeBlock(bot, type, x, y, z, placeOn, false, desired);
                 if (!placed) return toolResult('failed', `Placement failed at ${pos}. ${bot.output || ''}`, 'placement_failed');
             }
             let actual;

@@ -277,6 +277,21 @@ export function normalizeMinecraftName(name) {
     return typeof name === 'string' && name.startsWith('minecraft:') ? name.slice('minecraft:'.length) : name;
 }
 
+// Items that place a block of another name. The inventory holds the item; the
+// world, the registry states and /setblock use the block's name.
+const PLACED_BLOCKS = {
+    redstone: 'redstone_wire', string: 'tripwire', wheat_seeds: 'wheat', beetroot_seeds: 'beetroots',
+    carrot: 'carrots', potato: 'potatoes', melon_seeds: 'melon_stem', pumpkin_seeds: 'pumpkin_stem',
+    torchflower_seeds: 'torchflower_crop', pitcher_pod: 'pitcher_crop', sweet_berries: 'sweet_berry_bush',
+    cocoa_beans: 'cocoa', glow_berries: 'cave_vines', water_bucket: 'water', lava_bucket: 'lava',
+    powder_snow_bucket: 'powder_snow',
+};
+const PLACING_ITEMS = Object.fromEntries(Object.entries(PLACED_BLOCKS).map(([item, block]) => [block, item]));
+/** The block an item or block name puts in the world. */
+export const placedBlockName = name => PLACED_BLOCKS[name] ?? name;
+/** The item to hold, or to have, to place an item or block name. */
+export const placingItemName = name => PLACING_ITEMS[name] ?? name;
+
 export function getItemId(itemName) {
     let item = mcdata.itemsByName[normalizeMinecraftName(itemName)];
     if (item) {

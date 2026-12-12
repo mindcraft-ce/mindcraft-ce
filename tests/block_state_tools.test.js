@@ -6,7 +6,8 @@ import { executeTool, getToolDefinitions } from '../src/agent/commands/tool_regi
 import { TaskAgent } from '../src/agent/agents/task.js';
 import { setSettings } from '../src/agent/settings.js';
 import { placementMatches } from '../src/agent/library/skills.js';
-import { placedBlockName, otherHalf } from '../src/agent/commands/tools/stateful_place_block.js';
+import { otherHalf } from '../src/agent/commands/tools/stateful_place_block.js';
+import { placedBlockName } from '../src/utils/mcdata.js';
 
 test.beforeEach(() => setSettings({building_tools:true}));
 
@@ -173,6 +174,33 @@ test('an item that places a differently named block is accepted and verified by 
     current={name:'air',getProperties:()=>({})};
     assert.equal((await executeTool(agent,'placeBlockAt',{type:'string',x:1,y:64,z:2})).status,'ok');
     await assert.rejects(executeTool(agent,'placeBlockAt',{type:'not_a_block',x:1,y:64,z:2}),/Unknown block type: not_a_block/);
+});
+
+test('cheat placement restricted to the inventory looks for the item and sets the block', async () => {
+    let current={name:'air',getProperties:()=>({})};
+    const sent=[], looked=[];
+    const bot={registry:mcData('1.21.11'),modes:{isOn:()=>true},output:'',restrict_to_inventory:true,blockAt:()=>current,
+        inventory:{findInventoryItem:name=>(looked.push(name), ['redstone','water_bucket'].includes(name) ? {name} : null)},
+        chat:message=>{sent.push(message); const [name,states='']=message.split(' ').pop().split('[');
+            current={name,getProperties:()=>Object.fromEntries(states.replace(']','').split(',').filter(Boolean).map(s=>s.split('=')))};}};
+    const agent={bot,actions:{runAction:async (_label,fn)=>await fn()}};
+    for (const [args,command] of [
+        [{type:'redstone'},'/setblock 1 64 2 redstone_wire'],
+        [{type:'redstone_wire'},'/setblock 1 64 2 redstone_wire'],
+        [{type:'water_bucket'},'/setblock 1 64 2 water'],
+        [{type:'redstone_wire',properties:{power:'0'}},'/setblock 1 64 2 redstone_wire[power=0]']]) {
+        current={name:'air',getProperties:()=>({})};
+        sent.length=0; looked.length=0;
+        const result=await executeTool(agent,'placeBlockAt',{x:1,y:64,z:2,...args});
+        assert.equal(result.status,'ok',`${JSON.stringify(args)}: ${result.text} ${bot.output}`);
+        assert.deepEqual(sent,[command]);
+        assert.ok(looked.every(name=>name!=='redstone_wire' && name!=='water'),looked.join());
+    }
+    current={name:'air',getProperties:()=>({})};
+    sent.length=0;
+    const missing=await executeTool(agent,'placeBlockAt',{type:'string',x:1,y:64,z:2});
+    assert.equal(missing.status,'failed');
+    assert.deepEqual(sent,[]);
 });
 
 test('cheat placement with explicit states sets both halves of a door or bed', async () => {
