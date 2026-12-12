@@ -7,6 +7,9 @@
 // do it by themselves) can reuse the system prompt and the whole conversation. The fresh block holds the parts
 // of the template that change from turn to turn, filled in for this request alone and sent as its latest
 // message, under FRESH_HEADING. It is never stored in the history.
+//
+// Marking a request for a cache is the model client's business (prompt_cache.js, for Claude). A client tells
+// the fresh block from the conversation by its heading (isFreshTurn).
 
 export const FRESH_HEADING = 'CURRENT STATE (fresh, takes precedence over older observations):';
 
@@ -88,4 +91,9 @@ export async function withFresh(messages, parts, fill, { inWorld = true } = {}) 
     }
     if (!lines.length) return messages;
     return [...(messages || []), { role: 'user', content: [FRESH_HEADING, ...lines].join('\n') }];
+}
+
+/** Whether a turn is a fresh block: sent this once, never kept. */
+export function isFreshTurn(turn) {
+    return turn?.role === 'user' && typeof turn.content === 'string' && turn.content.startsWith(FRESH_HEADING);
 }

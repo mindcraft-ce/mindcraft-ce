@@ -362,6 +362,16 @@
         "default": {},
         "description": "Optional input_per_million, output_per_million, cached_input_per_million, cache_write_per_million USD pricing when usage has no cost."
     },
+    "prompt_caching": {
+        "type": "string",
+        "default": "5m",
+        "options": [
+            "5m",
+            "1h",
+            "off"
+        ],
+        "description": "Prompt caching for Claude: the part of a request that repeats is read from the cache at a tenth of the input price or less. 5m keeps it 5 minutes from its last use, 1h an hour (twice the price to write), off sends no cache markers. See docs/prompt-caching.md."
+    },
     "cartography_enabled": {
         "type": "boolean",
         "default": false,

@@ -1,6 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { strictFormat } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
+import { markTextRequest } from './prompt_cache.js';
+import { isFreshTurn } from './prompt_layout.js';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
 
 export class Claude {
@@ -19,10 +21,17 @@ export class Claude {
     }
 
     async sendRequest(turns, systemMessage) {
-        const messages = strictFormat(turns);
+        // A request with a fresh block (prompt_layout.js) is a turn of a conversation, sent again with more, so
+        // it is marked for the cache (prompt_cache.js). The fresh block is sent this once: it is kept apart
+        // from the conversation, which is formatted and marked, and goes after it. Requests sent once each
+        // (the memory summary, the bot-to-bot check, image descriptions) carry no fresh block and no markers.
+        const fresh = isFreshTurn(turns.at(-1)) ? turns.at(-1).content : '';
+        const messages = strictFormat(fresh ? turns.slice(0, -1) : turns);
         // Claude 4.6 and later reject a request that ends on an assistant turn (a prefill), so close it with
-        // a user turn. Ported from r77tchan/mindcraft (MIT), as are the retry and refusal handling below.
-        if (messages[messages.length - 1].role === 'assistant')
+        // a user turn, unless the fresh block does. Ported from r77tchan/mindcraft (MIT), as are the retry and
+        // refusal handling below.
+        const closed = !fresh && messages[messages.length - 1].role === 'assistant';
+        if (closed)
             messages.push({role: 'user', content: '_'});
         // The default goes in a copy: the native tool path reads this.params as well, and a default written
         // into it here used to become that path's limit too.
@@ -33,17 +42,19 @@ export class Claude {
             // below the newer default, so the default depends on the model (see claude_limits.js).
             params.max_tokens = defaultClaudeMaxTokens(model, params.thinking?.budget_tokens);
         }
+        let request = {
+            model,
+            system: systemMessage,
+            messages: messages,
+            ...params
+        };
+        if (fresh) request = markTextRequest(request, { fresh });
         let res = null;
         try {
             console.log(`Awaiting anthropic response from ${this.model_name}...`)
             // Newer models now and then end a turn with no text at all; one more try fixes it.
             for (let attempt = 1; attempt <= 2; attempt++) {
-                const resp = await this.anthropic.messages.create({
-                    model,
-                    system: systemMessage,
-                    messages: messages,
-                    ...params
-                });
+                const resp = await this.anthropic.messages.create(request);
 
                 console.log('Received.')
                 if (resp.stop_reason === 'refusal') {
