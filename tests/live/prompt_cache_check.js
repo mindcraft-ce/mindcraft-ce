@@ -11,8 +11,10 @@
 // the real prompt, answering each command with a made-up result: through Prompter.promptTools and the real
 // tools (`--path=tools`, the default), or through Prompter.promptConvo and the legacy !command prompt
 // (`--path=text`). It checks that:
-//   - every call after the first reads from the cache the whole start the call before it marked;
+//   - every step after the first reads from the cache the whole start the step before it marked;
 //   - the fresh block comes last in each request and carries no marker.
+// A step may make more than one call (the client retries an empty reply, the prompter a bad one), so calls
+// are counted per step, and each step's first call is held to the last call of the step before.
 // Haiku 5.5 is the cheapest model to run it on; six steps cost a fraction of a cent.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -23,6 +25,7 @@ import { Prompter } from '../../src/models/prompter.js';
 import { setSettings } from '../../src/agent/settings.js';
 import { getToolDefinitions } from '../../src/agent/commands/tool_registry.js';
 import { toolCallMessage } from '../../src/models/_tool_request.js';
+import { isFreshTurn } from '../../src/models/prompt_layout.js';
 
 const option = name => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 if (!process.argv.includes('--paid')) {
@@ -62,25 +65,26 @@ const tools = getToolDefinitions(agent);
 
 // Keep each request body and its usage, as sent and as billed.
 const calls = [];
+let step = 0;
 const messages = prompter.chat_model.anthropic.messages;
 const create = messages.create.bind(messages);
 messages.create = async (body, options) => {
     const response = await create(body, options);
     const u = response.usage;
-    calls.push({body, uncached: u.input_tokens, read: u.cache_read_input_tokens || 0,
+    calls.push({step, body, uncached: u.input_tokens, read: u.cache_read_input_tokens || 0,
         written: u.cache_creation_input_tokens || 0, output: u.output_tokens, stop: response.stop_reason});
     return response;
 };
 
 const history = [{role: 'user', content: 'Steve: hey, can you gather 6 oak logs for me, one at a time please'},
     {role: 'system', content: 'You died earlier and respawned. Your items were dropped.'}];
-for (let step = 0; step < steps && textPath; step++) {
+for (step = 0; step < steps && textPath; step++) {
     const reply = await prompter.promptConvo(history);
     history.push({role: 'assistant', content: reply});
     if (reply.includes('!collectBlocks')) history.push({role: 'system', content: `Collected 1 oak_log. You now have ${++logs}.`});
     else history.push({role: 'user', content: 'Steve: keep going'});
 }
-for (let step = 0; step < steps && !textPath; step++) {
+for (step = 0; step < steps && !textPath; step++) {
     const [text, toolCalls] = await prompter.promptTools(history, tools);
     history.push(toolCallMessage(text, toolCalls));
     if (!toolCalls.length) { history.push({role: 'user', content: 'Steve: keep going'}); continue; }
@@ -91,24 +95,27 @@ for (let step = 0; step < steps && !textPath; step++) {
     }
 }
 
-calls.forEach((c, i) => console.log(`call ${i + 1}: prompt ${c.uncached + c.read + c.written} tokens = ` +
+calls.forEach((c, i) => console.log(`call ${i + 1} (step ${c.step + 1}): prompt ${c.uncached + c.read + c.written} tokens = ` +
     `${c.read} read + ${c.written} written + ${c.uncached} uncached; output ${c.output}; ${c.stop}`));
 const total = calls.reduce((t, c) => ({read: t.read + c.read, prompt: t.prompt + c.uncached + c.read + c.written}), {read: 0, prompt: 0});
 const summary = {status: 'failed', model, caching, path: route, calls: calls.length, prompt_tokens: total.prompt,
     read_share: Math.round(100 * total.read / total.prompt) / 100};
 try {
-    assert.equal(calls.length, steps, 'one API call per step');
+    const byStep = Array.from({length: steps}, (_, n) => calls.filter(c => c.step === n));
+    for (const [n, made] of byStep.entries()) assert.ok(made.length, `step ${n + 1} made an API call`);
     for (const [i, c] of calls.entries()) {
         // The fresh block is a turn of its own, or on the text path the last block of the last user turn, after
         // its marked turn.
         const turn = c.body.messages.at(-1);
         const last = Array.isArray(turn.content) ? turn.content.at(-1) : turn;
         assert.ok(!JSON.stringify(last).includes('cache_control'), `call ${i + 1}: the fresh block must carry no marker`);
-        assert.match(last.text ?? last.content, /^CURRENT STATE/, `call ${i + 1}: the fresh block comes last`);
-        if (i === 0) continue;
-        // What the call before marked (it read some and wrote the rest) is the start of this one.
-        const marked = calls[i - 1].read + calls[i - 1].written;
-        assert.ok(c.read >= marked, `call ${i + 1} read ${c.read} tokens from the cache; the call before marked ${marked}`);
+        assert.ok(isFreshTurn({role: 'user', content: last.text ?? last.content}), `call ${i + 1}: the fresh block comes last`);
+    }
+    for (let n = 1; n < steps; n++) {
+        // What the step before marked (its last call read some and wrote the rest) is the start of this one.
+        const before = byStep[n - 1].at(-1), first = byStep[n][0];
+        const marked = before.read + before.written;
+        assert.ok(first.read >= marked, `step ${n + 1} read ${first.read} tokens from the cache; the step before marked ${marked}`);
     }
     summary.status = 'passed';
 } finally {
