@@ -6,6 +6,46 @@ export const ANDY_API_URL = 'https://andy.mindcraft-ce.com';
 export const ANDY_KEYS_URL = `${ANDY_API_URL}/keys`;
 export const ANDY_ANONYMOUS_NOTICE = `Andy is on the free anonymous limit. Get a free key at ${ANDY_KEYS_URL} to raise it.`;
 
+const OPEN_THINK = '<think>';
+const CLOSE_THINK = '</think>';
+
+function stripThinkBlocks(text) {
+    let cleaned = text;
+    let changed = false;
+    const firstOpen = cleaned.indexOf(OPEN_THINK);
+    const firstClose = cleaned.indexOf(CLOSE_THINK);
+    if (firstClose !== -1 && (firstOpen === -1 || firstClose < firstOpen)) {
+        cleaned = cleaned.slice(firstClose + CLOSE_THINK.length);
+        changed = true;
+    }
+    if (cleaned.includes(OPEN_THINK) && cleaned.includes(CLOSE_THINK)) {
+        cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/g, '');
+        changed = true;
+    }
+    if (cleaned.includes(OPEN_THINK)) {
+        return { text: cleaned, hasUnclosed: true };
+    }
+    return { text: changed ? cleaned.trim() : cleaned, hasUnclosed: false };
+}
+
+function waitForRetry(delayMs, signal) {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
+            return;
+        }
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, delayMs);
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
 // Keep batches comfortably below provider-specific item limits while still
 // reducing the request burst during examples/skill initialization.
 const MAX_EMBEDDING_BATCH_SIZE = 64;
@@ -74,7 +114,7 @@ export class Andy {
     noteRateLimit(err) {
         if (err?.status !== 429) return;
         if (hasAndyAPIKey() || this.rateLimitNotified) return;
-        console.warn(`Andy API rate limit: ${err.serverMessage || err.message}`);
+        console.warn(`Andy API rate limit: ${err?.serverMessage || err?.message}`);
         if (this.rateLimitNotice) {
             try {
                 if (this.rateLimitNotice(ANDY_ANONYMOUS_NOTICE) === false) return;
@@ -94,6 +134,7 @@ export class Andy {
         let finalRes = null;
 
         while (attempt < maxAttempts) {
+            signal?.throwIfAborted();
             attempt++;
             console.log(`Awaiting Andy API response... (model: ${model}, attempt: ${attempt})`);
             let res;
@@ -104,42 +145,40 @@ export class Andy {
                     stream: false,
                     ...(this.params || {})
                 }, {signal});
+                signal?.throwIfAborted();
                 if (data?.choices?.[0]?.message?.content) {
                     res = data.choices[0].message.content;
                 } else {
                     res = 'No response data.';
                 }
             } catch (err) {
-                if (err.message.toLowerCase().includes('context length') && turns.length > 1) {
+                signal?.throwIfAborted();
+                if (String(err?.code || '').startsWith('budget_')) {
+                    throw err;
+                }
+                if (String(err?.message || '').toLowerCase().includes('context length') && turns.length > 1) {
                     console.log('Context length exceeded, trying again with shorter context.');
                     return await this.sendRequest(turns.slice(1), systemMessage, signal);
                 }
                 console.log(err);
                 this.noteRateLimit(err);
-                const retryable = err.status === 429 || (err.status >= 500 && err.status < 600) || !err.status;
+                const status = err?.status;
+                const retryable = status === 429 || (status >= 500 && status < 600) || !status;
                 if (retryable && attempt < maxAttempts) {
                     const delayMs = Math.min(1000 * 2 ** (attempt - 1), 10000);
-                    console.log(`Andy API request failed (${err.status ?? 'network error'}), retrying in ${delayMs}ms...`);
-                    await new Promise(resolve => setTimeout(resolve, delayMs));
+                    console.log(`Andy API request failed (${status ?? 'network error'}), retrying in ${delayMs}ms...`);
+                    await waitForRetry(delayMs, signal);
                     continue;
                 }
                 res = 'My brain disconnected, try again.';
             }
 
-            const hasOpenTag = res.includes('<think>');
-            const hasCloseTag = res.includes('</think>');
-
-            if (hasOpenTag && !hasCloseTag) {
+            const parsed = stripThinkBlocks(res);
+            if (parsed.hasUnclosed) {
                 console.warn('Partial <think> block detected. Re-generating...');
-                if (attempt < maxAttempts) continue;
+                continue;
             }
-            if (hasCloseTag && !hasOpenTag) {
-                res = '<think>' + res;
-            }
-            if (hasOpenTag && hasCloseTag) {
-                res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-            }
-            finalRes = res;
+            finalRes = parsed.text;
             break;
         }
 
@@ -151,6 +190,7 @@ export class Andy {
     }
     
     async sendVisionRequest(messages, systemMessage, imageBuffer, signal) {
+        signal?.throwIfAborted();
         const payloadMessages = [
             { role: 'system', content: systemMessage },
             ...strictFormat(messages),
@@ -174,6 +214,7 @@ export class Andy {
             stream: false,
             ...(this.params || {})
         }, {signal});
+        signal?.throwIfAborted();
 
         const content = data?.choices?.[0]?.message?.content;
 
@@ -181,7 +222,11 @@ export class Andy {
             throw new Error('Andy vision API returned no text');
         }
 
-        return content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+        const parsed = stripThinkBlocks(content);
+        if (parsed.hasUnclosed || !parsed.text.trim()) {
+            throw new Error('Andy vision API returned no complete description');
+        }
+        return parsed.text.trim();
     }
 
     async embed(text) {
