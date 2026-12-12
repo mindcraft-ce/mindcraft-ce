@@ -12,6 +12,23 @@ function refusesStopSequence(model) {
     return NO_STOP_SEQUENCE.test(model);
 }
 
+function appendStopSequence(message, stopSeq) {
+    if (typeof message.content === 'string') {
+        return { ...message, content: message.content + stopSeq };
+    }
+    if (Array.isArray(message.content)) {
+        const content = [...message.content];
+        for (let i = content.length - 1; i >= 0; i--) {
+            if ((content[i]?.type === 'input_text' || content[i]?.type === 'text') && typeof content[i].text === 'string') {
+                content[i] = { ...content[i], text: content[i].text + stopSeq };
+                return { ...message, content };
+            }
+        }
+        return { ...message, content: [...content, { type: 'input_text', text: stopSeq }] };
+    }
+    return message;
+}
+
 export class GPT {
     static prefix = 'openai';
     constructor(model_name, url, params) {
@@ -60,10 +77,7 @@ export class GPT {
             // otherwise, use responses
             else {
                 let messages = strictFormat(turns);
-                messages = messages.map(message => {
-                    message.content += stop_seq;
-                    return message;
-                });
+                messages = messages.map(message => appendStopSequence(message, stop_seq));
                 const response = await this.openai.responses.create({
                     model: model,
                     instructions: systemMessage,
@@ -93,13 +107,20 @@ export class GPT {
 
     sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
+        const dataUrl = `data:image/jpeg;base64,${imageBuffer.toString('base64')}`;
         imageMessages.push({
             role: "user",
-            content: [
+            content: this.url ? [
+                { type: "text", text: systemMessage },
+                {
+                    type: "image_url",
+                    image_url: { url: dataUrl }
+                }
+            ] : [
                 { type: "input_text", text: systemMessage },
                 {
                     type: "input_image",
-                    image_url: `data:image/jpeg;base64,${imageBuffer.toString('base64')}`
+                    image_url: dataUrl
                 }
             ]
         });
