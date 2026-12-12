@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { strictFormat } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
-import { markTextRequest } from './prompt_cache.js';
+import { markTextRequest, asBlocks } from './prompt_cache.js';
 import { isFreshTurn } from './prompt_layout.js';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
 
@@ -23,10 +23,12 @@ export class Claude {
     async sendRequest(turns, systemMessage) {
         // A request with a fresh block (prompt_layout.js) is a turn of a conversation, sent again with more, so
         // it is marked for the cache (prompt_cache.js). The fresh block is sent this once: it is kept apart
-        // from the conversation, which is formatted and marked, and goes after it. Requests sent once each
-        // (the memory summary, the bot-to-bot check, image descriptions) carry no fresh block and no markers.
+        // from the conversation, which is formatted and marked, and goes after it. Its user turns stay blocks of
+        // their own (asBlocks), so a turn joined to a marked one later leaves the marked text as it was. Requests
+        // sent once each (the memory summary, the bot-to-bot check, image descriptions) carry no fresh block and
+        // no markers.
         const fresh = isFreshTurn(turns.at(-1)) ? turns.at(-1).content : '';
-        const messages = strictFormat(fresh ? turns.slice(0, -1) : turns);
+        const messages = strictFormat(fresh ? turns.slice(0, -1).map(asBlocks) : turns);
         // Claude 4.6 and later reject a request that ends on an assistant turn (a prefill), so close it with
         // a user turn, unless the fresh block does. Ported from r77tchan/mindcraft (MIT), as are the retry and
         // refusal handling below.
@@ -48,9 +50,9 @@ export class Claude {
             messages: messages,
             ...params
         };
-        if (fresh) request = markTextRequest(request, { fresh });
         let res = null;
         try {
+            if (fresh) request = markTextRequest(request, { fresh });
             console.log(`Awaiting anthropic response from ${this.model_name}...`)
             // Newer models now and then end a turn with no text at all; one more try fixes it.
             for (let attempt = 1; attempt <= 2; attempt++) {

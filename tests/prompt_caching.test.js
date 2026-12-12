@@ -84,7 +84,22 @@ test('the setting picks the lifetime, and off leaves the request as it was', () 
     assert.equal(cacheMarker().ttl, '1h');
     setSettings({});
     assert.deepEqual(cacheMarker(), five);
-    assert.throws(() => cacheMarker('10m'), /prompt_caching/);
+    // A value it doesn't know caches as "5m", with a warning: throwing would silence the bot.
+    const warn = console.warn, warnings = [];
+    console.warn = message => warnings.push(message);
+    try {
+        assert.deepEqual(cacheMarker('10m'), five);
+        assert.deepEqual(cacheMarker('30m'), five);
+    } finally { console.warn = warn; }
+    assert.equal(warnings.length, 1, 'warned once');
+    assert.match(warnings[0], /prompt_caching/);
+});
+
+test('a blank text block never carries a marker', () => {
+    const body = markForCache({messages: [{role: 'user', content: 'Steve: hi'}, {role: 'assistant', content: 'ok'},
+        {role: 'user', content: '\n'}]});
+    assert.equal(body.messages[2].content, '\n', 'the blank turn is left as it was');
+    assert.ok(body.messages[1].content[0].cache_control, 'the marker goes on the turn before it');
 });
 
 test('each step of a tool loop repeats the last one up to its marker, and marks only what is new', async () => {
@@ -96,16 +111,31 @@ test('each step of a tool loop repeats the last one up to its marker, and marks 
     history.push(toolCallMessage(text, calls), {role: 'tool', name: 'stats', tool_call_id: calls[0].id, content: 'Health 20'});
     await sendToolRequest(provider, [...history, state(2)], 'SYSTEM', tools);
 
-    for (const pack of packs) {
-        assert.equal(markers(pack), 3);
+    // The first request has no turn of the bot's yet: the tools, the system prompt and its last turn. The second
+    // also marks where the first put its last marker.
+    assert.equal(markers(packs[0]), 3);
+    assert.equal(markers(packs[1]), 4);
+    for (const pack of packs)
         assert.equal(typeof pack.messages.at(-1).content, 'string', 'the fresh state carries no marker');
-    }
     // The first request's marked start reappears byte for byte at the start of the second.
     const first = unmarked(packs[0]), second = unmarked(packs[1]);
     assert.deepEqual(second.tools, first.tools);
     assert.deepEqual(second.system, first.system);
     assert.deepEqual(second.messages[0], first.messages[0]);
     assert.ok(packs[1].messages[2].content[0].cache_control, 'the newest tool result is marked');
+    assert.deepEqual(packs[1].messages[0].content, packs[0].messages[0].content,
+        'and so is the turn the first request marked, so a big step still finds its entry');
+});
+
+test('a step with many parallel tool calls still marks where the step before it ended', () => {
+    // Twelve calls and their twelve results: more than Claude looks back from the newest marker.
+    const uses = Array.from({length: 12}, (_, i) => ({type: 'tool_use', id: `t${i}`, name: 'stats', input: {}}));
+    const results = uses.map(use => ({type: 'tool_result', tool_use_id: use.id, content: 'ok'}));
+    const body = markForCache({system: 'SYSTEM', messages: [{role: 'user', content: 'Steve: build a wall'},
+        {role: 'assistant', content: uses}, {role: 'user', content: results}, {role: 'user', content: `${FRESH_HEADING}\nstate`}]});
+    assert.ok(body.messages[2].content.at(-1).cache_control, 'the newest result');
+    assert.ok(body.messages[0].content[0].cache_control, 'the turn the step before marked');
+    assert.equal(markers(body), 3, 'no tools here: the system prompt and the two');
 });
 
 test('prompt caching off sends the request it sent before', async () => {

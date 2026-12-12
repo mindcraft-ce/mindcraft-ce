@@ -44,7 +44,9 @@ test('the system prompt and the last repeated turn are marked; the fresh part co
         {type: 'text', text: 'Steve: get wood', cache_control: five},
         {type: 'text', text: 'CURRENT STATE: hp 20'},
     ]);
-    assert.equal(markers(body), 2);
+    // And the end of the conversation before the bot's latest turn, where the request before put its marker.
+    assert.deepEqual(body.messages[0].content, [{type: 'text', text: 'Steve: hi', cache_control: five}]);
+    assert.equal(markers(body), 3);
 });
 
 const fresh = text => ({role: 'user', content: `${FRESH_HEADING}\n${text}`});
@@ -72,7 +74,23 @@ test('Claude\'s text requests repeat the last one up to its marker; the fresh bl
     assert.equal(textOf(third.messages[1].content), '!collectBlocks("oak_log", 3)');
     assert.equal(textOf(third.messages[2].content.slice(0, 1)), 'SYSTEM: collectBlocks: Collected 3 oak_log.');
     assert.equal(third.messages[2].content.at(-1).text, `${FRESH_HEADING}\nSTATE 3`);
-    for (const pack of packs) assert.equal(markers(pack), 2);
+    assert.deepEqual([first, second, third].map(markers), [2, 2, 3], 'the third also marks what came before the bot\'s turn');
+    assert.ok(third.messages[0].content[0].cache_control);
+});
+
+test('a player turn joined to a marked system note leaves the marked text as it was', async () => {
+    const {model, packs} = claude();
+    const turns = [{role: 'user', content: 'Steve: get wood'}, {role: 'assistant', content: '!collectBlocks("oak_log", 3)'},
+        {role: 'system', content: 'collectBlocks: Collected 3 oak_log.'}];
+    await model.sendRequest([...turns, fresh('STATE 1')], 'SYSTEM');
+    // Steve types before the bot answers the note: his turn joins the note's message.
+    turns.push({role: 'user', content: 'Steve: keep going'});
+    await model.sendRequest([...turns, fresh('STATE 2')], 'SYSTEM');
+    const [first, second] = packs;
+    const note = {type: 'text', text: 'SYSTEM: collectBlocks: Collected 3 oak_log.'};
+    assert.deepEqual(first.messages[2].content[0], {...note, cache_control: five}, 'the first request marks the note');
+    assert.deepEqual(second.messages[2].content[0], note, 'the second sends the same block, joined by Steve\'s as a block of its own');
+    assert.deepEqual(second.messages[2].content[1], {type: 'text', text: 'Steve: keep going', cache_control: five});
 });
 
 test('a text request sent once, with no fresh block, carries no marker', async () => {
