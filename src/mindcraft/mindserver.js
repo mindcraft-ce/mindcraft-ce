@@ -66,14 +66,63 @@ export function sanitizeDisplayText(value) {
 
 export function registerAgent(settings, viewer_port, process_token) {
     const agentConnection = new AgentConnection(settings, viewer_port, process_token);
+    clearAgentWatchdog(settings.profile.name);
     agent_connections[settings.profile.name] = agentConnection;
 }
 
 export function logoutAgent(agentName) {
+    clearAgentWatchdog(agentName);
     if (agent_connections[agentName]) {
         agent_connections[agentName].in_game = false;
         agentsStatusUpdate();
     }
+}
+
+// The watchdog on agents that aren't connected. An agent whose event loop is blocked can't answer the
+// MindServer, so its socket drops, or is never made if it hangs while starting, but its process never
+// exits and nothing restarts it. The watch starts when the process is started and when its socket drops.
+// If the agent hasn't connected when its watchdog fires, its process is killed, and the agent process's
+// restart policy starts it again. MINDCRAFT_AGENT_WATCHDOG_MS sets how long it waits.
+const DEFAULT_AGENT_WATCHDOG_MS = 60000;
+const agent_watchdogs = new Map(); // agent name -> timer
+
+function agentWatchdogMs() {
+    const ms = Number(globalThis.process.env.MINDCRAFT_AGENT_WATCHDOG_MS);
+    return Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_AGENT_WATCHDOG_MS;
+}
+
+export function clearAgentWatchdog(agentName) {
+    clearTimeout(agent_watchdogs.get(agentName));
+    agent_watchdogs.delete(agentName);
+}
+
+/**
+ * Starts the watchdog on an agent that isn't connected: its process was just started, or its connection
+ * dropped. When it fires, the agent's process is killed unless the agent has connected, been removed or
+ * registered again, has a new process, has exited, or is being stopped.
+ * @param {string} agentName
+ * @param {{delayMs?: number, processOf?: (name: string) => object, agentProcess?: object}} [options] - how
+ *     long to wait, where an agent's AgentProcess is found, and the AgentProcess watched (by default the
+ *     one found now; one being started isn't found until its start returns)
+ */
+export function startAgentWatchdog(agentName, { delayMs = agentWatchdogMs(), processOf = mindcraft.getAgentProcess, agentProcess = processOf(agentName) } = {}) {
+    clearAgentWatchdog(agentName);
+    const connection = agent_connections[agentName];
+    const child = agentProcess?.process;
+    if (!connection || !child) return;
+    const timer = setTimeout(() => {
+        if (agent_watchdogs.get(agentName) !== timer) return;
+        agent_watchdogs.delete(agentName);
+        if (agent_connections[agentName] !== connection || connection.socket) return;
+        const current = processOf(agentName);
+        if (current !== agentProcess || current.process !== child || current.stopping) return;
+        if (child.killed || child.exitCode !== null || child.signalCode !== null) return;
+        console.warn(`Agent ${agentName} has been unreachable for ${Math.round(delayMs / 1000)} s and seems hung. Killing its process so that it restarts.`);
+        try { child.kill('SIGKILL'); }
+        catch (error) { console.error(`Could not kill the process of agent ${agentName}:`, error); }
+    }, delayMs);
+    timer.unref?.();
+    agent_watchdogs.set(agentName, timer);
 }
 
 function isAgentSocketAuthorized(socket, agentName) {
@@ -260,6 +309,7 @@ export function createMindServer(host_public = false, port = 8080) {
         socket.on('connect-agent-process', (agentName) => {
             if (!requireAgent(agentName)) return;
             agent_connections[agentName].socket = socket;
+            clearAgentWatchdog(agentName);
             curAgentName = agentName;
             socket.join(AGENT_ROOM);
             agentsStatusUpdate();
@@ -270,6 +320,7 @@ export function createMindServer(host_public = false, port = 8080) {
             if (agent_connections[agentName]) {
                 agent_connections[agentName].socket = socket;
                 agent_connections[agentName].in_game = true;
+                clearAgentWatchdog(agentName);
                 curAgentName = agentName;
                 socket.join(AGENT_ROOM);
                 agentsStatusUpdate();
@@ -285,6 +336,7 @@ export function createMindServer(host_public = false, port = 8080) {
                 agent_connections[curAgentName].in_game = false;
                 agent_connections[curAgentName].socket = null;
                 agentsStatusUpdate();
+                startAgentWatchdog(curAgentName);
             }
             if (agent_listeners.has(socket)) removeListener(socket);
         });
@@ -327,6 +379,7 @@ export function createMindServer(host_public = false, port = 8080) {
 
         socket.on('destroy-agent', (agentName) => {
             if (!requireControl()) return;
+            clearAgentWatchdog(agentName);
             if (agent_connections[agentName]) {
                 mindcraft.destroyAgent(agentName);
                 delete agent_connections[agentName];
