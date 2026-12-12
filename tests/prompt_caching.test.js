@@ -121,7 +121,7 @@ test('the prompter leaves the fresh state it adds out of the cache', async () =>
     const agent = {name: 'TestBot', history: {memory: ''}, blocked_actions: [], task: {},
         bot: {entity: {position: {x: 0, y: 64, z: 0}}, inventory: {}}};
     const prompter = new Prompter(agent, {name: 'TestBot', model: 'ollama/test', cooldown: 0});
-    // Each per-turn block is filled in by itself (prompter.withState).
+    // Each per-turn block is filled in by itself (prompter.withFresh).
     prompter.replaceStrings = prompt => Promise.resolve({'$STATS': 'hp 20', '$INVENTORY': 'nothing'}[prompt] ?? prompt);
     const {provider, packs} = claude([{content: [{type: 'text', text: 'ok'}], stop_reason: 'end_turn'}]);
     await prompter.requestTools([{role: 'user', content: 'Steve: hi'}], 'SYSTEM', tools, null, provider);
@@ -143,5 +143,5 @@ test('a role prompt that names the stats sends them once, with the parts caching
     const system = JSON.stringify(packs[0].system);
     assert.ok(!system.includes('hp 20') && !system.includes('met Steve'), 'nothing that changes stays in the system prompt');
     assert.equal(packs[0].messages.at(-1).content,
-        "CURRENT STATE (fresh, takes precedence over older observations):\nhp 20\nnothing\nSummarized memory: 'met Steve'");
+        'MEMORY (a summary of older conversation; the conversation above is newer):\nmet Steve\n\nCURRENT STATE (fresh, takes precedence over older observations):\nhp 20\nnothing');
 });

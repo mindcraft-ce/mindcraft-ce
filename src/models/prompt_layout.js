@@ -6,36 +6,48 @@
 // so that a provider that reuses the unchanged start of a request (OpenAI, DeepSeek, Gemini and local servers
 // do it by themselves) can reuse the system prompt and the whole conversation. The fresh block holds the parts
 // of the template that change from turn to turn, filled in for this request alone and sent as its latest
-// message, under FRESH_HEADING. It is never stored in the history.
+// message, each under the heading of its section. It is never stored in the history.
 //
 // Marking a request for a cache is the model client's business (prompt_cache.js, for Claude). A client tells
-// the fresh block from the conversation by its heading (isFreshTurn).
+// the fresh block from the conversation by its headings (isFreshTurn).
 
 export const FRESH_HEADING = 'CURRENT STATE (fresh, takes precedence over older observations):';
 
-// What the system prompt says where the changing parts were.
-const NOTE = '(What changes from turn to turn is given at the end of the conversation, under CURRENT STATE.)';
+// The fresh block's sections, in the order it gives them, each under its own heading. Only the live state says
+// it takes precedence: the memory summary is older than the conversation before it, and the examples are made
+// up. The state comes last, so the block never ends on an example's answer.
+const SECTIONS = [
+    { name: 'examples', heading: 'EXAMPLES (made up to show how to respond; not part of this conversation):' },
+    { name: 'docs', heading: 'CODE DOCS (for this request):' },
+    { name: 'memory', heading: 'MEMORY (a summary of older conversation; the conversation above is newer):' },
+    { name: 'state', heading: FRESH_HEADING },
+];
 
-// The parts of a template that change from turn to turn, in the order the fresh block gives them. `world`:
-// read from the world round the bot, so there is nothing to give before the bot is in it. `line`: how the part
-// reads in the fresh block, where it needs a label to make sense.
+// What the system prompt says where the changing parts were. Some requests carry none of them (before the bot
+// is in the world, with no memory yet), so it doesn't promise they are there.
+const NOTE = '(What changes from turn to turn, when there is any, is given in a message after the conversation.)';
+
+// The parts of a template that change from turn to turn, and the section each goes in. `world`: read from the
+// world round the bot, so there is nothing to give before the bot is in it.
 const CHANGING = [
-    { placeholder: '$STATS', world: true },
-    // The map round the bot, with Cartography on.
-    { placeholder: '$TOPOGRAPHY', world: true },
-    { placeholder: '$INVENTORY', world: true },
+    // Picked for each message.
+    { placeholder: '$EXAMPLES', section: 'examples' },
+    // Picked for each coding request.
+    { placeholder: '$CODE_DOCS', section: 'docs' },
     // Rewritten whenever the stored history passes max_messages: during a task, every two or three steps. A task
     // keeps every turn the new summary covers in its own history, so nothing is lost by reading it at the end.
-    { placeholder: '$MEMORY', line: text => `Summarized memory: '${text}'` },
-    // Picked for each message.
-    { placeholder: '$EXAMPLES' },
-    // Picked for each coding request.
-    { placeholder: '$CODE_DOCS' },
-    { placeholder: '$ACTION' },
+    { placeholder: '$MEMORY', section: 'memory' },
+    { placeholder: '$STATS', section: 'state', world: true },
+    // The map round the bot, with Cartography on.
+    { placeholder: '$TOPOGRAPHY', section: 'state', world: true },
+    { placeholder: '$INVENTORY', section: 'state', world: true },
+    { placeholder: '$ACTION', section: 'state' },
 ];
 const PARTS = CHANGING.map(part => part.placeholder);
 
 const PLACEHOLDER = /\$[A-Z_]+/g;
+// An element with nothing in it, such as <stats></stats>.
+const EMPTY_ELEMENT = /<([\w-]+)[^>]*>\s*<\/\1>/g;
 
 /**
  * Splits a template into the system prompt and the parts it sends in the fresh block. A line that held only
@@ -62,8 +74,10 @@ export function layoutPrompt(template, { keep = [] } = {}) {
             noted = note = true;
             return NOTE;
         });
+        // What the line still says without them. An element they filled, left empty, says nothing either.
+        const left = rest.replace(NOTE, '').replace(EMPTY_ELEMENT, '').trim();
         if (!moved) system.push(line);
-        else if (rest.replace(NOTE, '').trim()) system.push(rest);
+        else if (left) system.push(rest);
         else if (note) system.push(line.match(/^\s*/)[0] + NOTE);
     }
     return { system: system.join('\n'), fresh: freshParts([...named]) };
@@ -83,17 +97,22 @@ export function freshParts(...lists) {
  * @param {{inWorld?: boolean}} [options] - whether the bot is in the world, to read its state
  */
 export async function withFresh(messages, parts, fill, { inWorld = true } = {}) {
-    const lines = [];
-    for (const { placeholder, world, line } of CHANGING) {
-        if (!parts.includes(placeholder) || (world && !inWorld)) continue;
-        const text = (await fill(placeholder)).trim();
-        if (text) lines.push(line ? line(text) : text);
+    const sections = [];
+    for (const { name, heading } of SECTIONS) {
+        const lines = [];
+        for (const { placeholder, section, world } of CHANGING) {
+            if (section !== name || !parts.includes(placeholder) || (world && !inWorld)) continue;
+            const text = (await fill(placeholder)).trim();
+            if (text) lines.push(text);
+        }
+        if (lines.length) sections.push([heading, ...lines].join('\n'));
     }
-    if (!lines.length) return messages;
-    return [...(messages || []), { role: 'user', content: [FRESH_HEADING, ...lines].join('\n') }];
+    if (!sections.length) return messages;
+    return [...(messages || []), { role: 'user', content: sections.join('\n\n') }];
 }
 
-/** Whether a turn is a fresh block: sent this once, never kept. */
+/** Whether a turn is a fresh block: sent this once, never kept. It starts with one of its sections' headings. */
 export function isFreshTurn(turn) {
-    return turn?.role === 'user' && typeof turn.content === 'string' && turn.content.startsWith(FRESH_HEADING);
+    return turn?.role === 'user' && typeof turn.content === 'string' &&
+        SECTIONS.some(({ heading }) => turn.content.startsWith(heading));
 }

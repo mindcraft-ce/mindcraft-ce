@@ -103,8 +103,8 @@ function assertStateAfterConversation(first, second, { map = true } = {}) {
     assert.equal(second.messages.length, conversation.length + 1);
     const state = second.messages.at(-1);
     assert.equal(state.role, 'user');
-    assert.match(state.content, /^CURRENT STATE/);
-    assert.match(state.content, /STATS health 5/);
+    // The live state is the last section of the fresh block, under the heading that says it is current.
+    assert.match(state.content, /(^|\n\n)CURRENT STATE \(fresh[^\n]*\nSTATS health 5/);
     assert.match(state.content, /BLOCKS grass_block/);
     assert.match(state.content, /INVENTORY diamond: 3/);
     if (map) assert.match(state.content, /TOPOGRAPHY 16x16 chunks centered at \(160,0\)/);
@@ -208,9 +208,8 @@ test('without a bot in the world, its state is not read, and the memory summary 
     await prompter.promptConvo(conversation);
     assert.deepEqual(sent[0].messages.slice(0, conversation.length), conversation);
     const fresh = sent[0].messages.at(-1).content;
-    assert.match(fresh, /^CURRENT STATE/);
-    assert.doesNotMatch(fresh, /STATS|INVENTORY|TOPOGRAPHY/);
-    assert.match(fresh, /Summarized memory: 'old-memory'/);
+    assert.doesNotMatch(fresh, /CURRENT STATE|STATS|INVENTORY|TOPOGRAPHY/);
+    assert.match(fresh, /MEMORY \(a summary of older conversation[^\n]*\nold-memory/);
 });
 
 test('the memory summary and the examples follow the conversation too, for every model', async () => {
@@ -218,5 +217,8 @@ test('the memory summary and the examples follow the conversation too, for every
     const [first, second] = await twoTurns(agent, sent, () => prompter.promptConvo(conversation));
     assert.equal(second.system, first.system);
     assert.doesNotMatch(second.system, /old-memory|Examples: none/);
-    assert.match(second.messages.at(-1).content, /Summarized memory: 'old-memory'\nExamples: none$/);
+    // Each under its own heading, before the live state: the summary is older than the conversation, and the
+    // examples are made up, so neither is called current, and the block ends on the state, not on an example.
+    const fresh = second.messages.at(-1).content;
+    assert.match(fresh, /^EXAMPLES \(made up[^\n]*\nExamples: none\n\nMEMORY \(a summary of older conversation[^\n]*\nold-memory\n\nCURRENT STATE \(fresh/);
 });

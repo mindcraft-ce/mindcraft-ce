@@ -115,7 +115,7 @@ test('the prompter lays out every model\'s text request the same way: the changi
     assert.equal(calls[0].length, 2, 'every model is called as before, with the messages and the system prompt');
     assert.ok(!system.includes('MEMORY TEXT') && !system.includes('EXAMPLE TEXT'));
     assert.deepEqual(messages.slice(0, 1), turns);
-    assert.equal(messages.at(-1).content, `${FRESH_HEADING}\nSummarized memory: 'MEMORY TEXT'\nEXAMPLE TEXT`);
+    assert.equal(messages.at(-1).content, 'EXAMPLES (made up to show how to respond; not part of this conversation):\nEXAMPLE TEXT\n\nMEMORY (a summary of older conversation; the conversation above is newer):\nMEMORY TEXT');
 
     await prompter(model).promptConvo(turns);
     assert.equal(textOf(packs[0].system), system, 'Claude gets the same system prompt');
@@ -139,6 +139,6 @@ test('on the tool path, Claude gets the memory summary with the fresh state, not
     assert.match(system, /native function interface/, 'the fixed examples line stays in it');
     const last = packs[0].messages.at(-1);
     assert.equal(last.role, 'user');
-    assert.match(textOf(last.content), /Summarized memory: 'MEMORY TEXT'/);
+    assert.match(textOf(last.content), /MEMORY \(a summary of older conversation[^\n]*\nMEMORY TEXT/);
     assert.ok(!JSON.stringify(last).includes('cache_control'), 'the fresh part is not marked');
 });
