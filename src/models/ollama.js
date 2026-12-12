@@ -61,17 +61,16 @@ export class Ollama {
                 res = 'My brain disconnected, try again.';
             }
 
-            const hasOpenTag = res.includes("<think>");
-            const hasCloseTag = res.includes("</think>");
-
-            if ((hasOpenTag && !hasCloseTag)) {
-                console.warn("Partial <think> block detected. Re-generating...");
-                if (attempt < maxAttempts) continue;
-            }
-            if (hasCloseTag && !hasOpenTag) {
+            const firstOpen = res.indexOf('<think>');
+            const firstClose = res.indexOf('</think>');
+            if (firstClose !== -1 && (firstOpen === -1 || firstClose < firstOpen)) {
                 res = '<think>' + res;
             }
-            if (hasOpenTag && hasCloseTag) {
+            if (res.lastIndexOf('<think>') > res.lastIndexOf('</think>')) {
+                console.warn("Partial <think> block detected. Re-generating...");
+                if (attempt < maxAttempts) continue;
+                res = NO_ANSWER;
+            } else if (res.includes('<think>')) {
                 res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
             }
             if (res.trim() === '') {

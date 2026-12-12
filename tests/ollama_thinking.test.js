@@ -65,3 +65,18 @@ test('reasoning beside a real answer stays out of it', async t => {
         { content: '<think>!attack("zombie")? no.</think>Hello there', thinking: '!discard("dirt", 1)' });
     assert.equal(await ask(ollama), 'Hello there');
 });
+
+test('a closing tag after prefilled reasoning does not expose commands', async t => {
+    const { ollama, sent } = ollamaAnswering(t, {content: 'I considered !stop but ruled it out.</think>Hello there'});
+    const answer = await ask(ollama);
+    assert.equal(answer, 'Hello there');
+    assert.equal(containsCommand(answer), null);
+    assert.equal(sent.length, 1);
+});
+
+test('an unfinished reasoning block after a complete block cannot become a command', async t => {
+    const { ollama } = ollamaAnswering(t, {content: '<think>First thought.</think><think>I considered !stop'});
+    const answer = await ask(ollama);
+    assert.equal(answer, NO_ANSWER);
+    assert.equal(containsCommand(answer), null);
+});
