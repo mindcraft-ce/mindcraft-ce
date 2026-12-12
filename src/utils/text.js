@@ -27,14 +27,25 @@ export function toSinglePrompt(turns, system=null, stop_seq='***', model_nicknam
 }
 
 function _getWords(text) {
-    return text.replace(/[^a-zA-Z ]/g, '').toLowerCase().split(' ');
+    if (typeof text !== 'string') return [];
+    return text
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/[^a-zA-Z]+/g, ' ')
+        .trim()
+        .toLowerCase()
+        .split(' ')
+        .filter(Boolean);
 }
 
 export function wordOverlapScore(text1, text2) {
-    const words1 = _getWords(text1);
-    const words2 = _getWords(text2);
-    const intersection = words1.filter(word => words2.includes(word));
-    return intersection.length / (words1.length + words2.length - intersection.length);
+    const set1 = new Set(_getWords(text1));
+    const set2 = new Set(_getWords(text2));
+    if (set1.size === 0 || set2.size === 0) return 0;
+    let intersection = 0;
+    for (const word of set1) {
+        if (set2.has(word)) intersection++;
+    }
+    return intersection / (set1.size + set2.size - intersection);
 }
 
 function isResponsesPart(part) {
