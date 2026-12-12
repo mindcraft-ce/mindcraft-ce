@@ -7,6 +7,7 @@ import { sendToolRequest, toolCallMessage } from '../src/models/_tool_request.js
 import { TaskAgent } from '../src/agent/agents/task.js';
 import { AgentSystem } from '../src/agent/agents/system.js';
 import { CodeAgent, getAugmentRegistry, validateAugmentSpec } from '../src/agent/agents/code.js';
+import { VisionInterpreter } from '../src/agent/vision/vision_interpreter.js';
 
 const tools = [{ type: 'function', function: { name: 'stats', description: 'Get stats', parameters: { type: 'object', properties: {} } } }];
 const input = [{ role: 'user', content: 'Where am I?' }];
@@ -44,6 +45,20 @@ test('native vision replaces legacy look tools per bot, including execution', as
     setSettings({allow_vision:false,native_vision:true});
     assert.ok(names({}).includes('lookAtPosition'));
     assert.ok(!names({}).includes('observePosition'));
+});
+
+test('legacy look tools stay available when the native camera could not start', async () => {
+    setSettings({allow_vision:true,native_vision:true});
+    const failed={vision_interpreter:{cameraError:Object.assign(new Error('unsupported'),{code:'unsupported_version'})}};
+    const names=getToolDefinitions(failed).map(t=>t.function.name);
+    assert.ok(names.includes('lookAtPlayer'));
+    assert.ok(names.includes('lookAtPosition'));
+    assert.ok(names.includes('observePosition'));
+    const interpreter=Object.create(VisionInterpreter.prototype);
+    Object.assign(interpreter,{camera:undefined,cameraError:failed.vision_interpreter.cameraError,legacyCamera:{capture:()=>Promise.resolve('legacy_shot')}});
+    assert.equal(await interpreter._legacyCapture(),'legacy_shot');
+    interpreter.legacyCamera=undefined;
+    assert.throws(()=>interpreter._legacyCapture(),/Camera unavailable: unsupported/);
 });
 
 test('structured execution rejects malformed, unknown, disabled and out-of-range arguments before running', async t => {

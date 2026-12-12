@@ -1,6 +1,7 @@
 import { Vec3 } from 'vec3';
 import BaseTool from '../base_tool.js';
 import Property from '../property.js';
+import { isAir, normalizeMinecraftName } from '../../../utils/mcdata.js';
 
 const coordinate = name => new Property(name, `Block ${name.toUpperCase()} coordinate.`, 'integer', true);
 
@@ -21,6 +22,8 @@ class InspectBlocks extends BaseTool {
         [coordinate('x'), coordinate('y'), coordinate('z'), new Property('radius', 'Radius in blocks, integer 0 to 4 (default 2).', 'integer'), new Property('type', 'Required exact block name, e.g. oak_stairs.', 'string', true), new Property('limit', 'Optional maximum returned matches (1-729); use offset to continue.', 'integer'), new Property('offset', 'Optional number of matches to skip (default 0).', 'integer')], false); }
     execute(agent, x, y, z, radius = 2, type, limit = 729, offset = 0) {
         if (radius < 0 || radius > 4) throw new Error('Radius must be between 0 and 4.');
+        // Same names placeBlockAt accepts, e.g. minecraft:oak_stairs.
+        type = normalizeMinecraftName(type);
         if (typeof type !== 'string' || !/^[a-z0-9_]+$/.test(type)) throw new Error('Specify an exact block type, e.g. oak_stairs.');
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 729 || !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid limit or offset.');
         const blocks = []; let unloaded = 0, total = 0;
@@ -54,13 +57,14 @@ class InspectBuilding extends BaseTool {
                     const snapshot = blockSnapshot(agent.bot, new Vec3(x,y,z));
                     let entry, key;
                     if (!snapshot.loaded) { entry=palette[1]; key='unloaded'; }
-                    else if (['air','cave_air','void_air'].includes(snapshot.name)) { entry=palette[0]; key='air'; }
+                    else if (isAir(snapshot.name)) { entry=palette[0]; key='air'; }
                     else {
                         entry={name:snapshot.name, properties:snapshot.properties};
                         key=JSON.stringify(entry);
                     }
                     if (!keys.has(key)) {
-                        if (palette.length >= 128) throw new Error('Too many distinct block states in this area; inspect a smaller building region.');
+                        // 128 block states, not counting the air and unloaded entries.
+                        if (palette.length - 2 >= 128) throw new Error('More than 128 distinct block states in this area; inspect a smaller building region.');
                         keys.set(key,palette.length); palette.push(entry); counts.push(0);
                     }
                     const id=keys.get(key); counts[id]++; row.push(id.toString(36));

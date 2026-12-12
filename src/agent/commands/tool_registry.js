@@ -32,7 +32,9 @@ function availableTools(agent) {
     const selectedExtras = buildingTools ? buildingExtras : extras;
     for (const command of getCommands()) {
         const name = command.name.slice(1);
-        if ((nativeVision && ['lookAtPlayer','lookAtPosition'].includes(name)) || !enabled(agent, name) || isCommandHidden(agent, name)) continue;
+        // Native observation replaces the legacy look tools only while its camera works.
+        const nativeCamera = nativeVision && !agent?.vision_interpreter?.cameraError;
+        if ((nativeCamera && ['lookAtPlayer','lookAtPosition'].includes(name)) || !enabled(agent, name) || isCommandHidden(agent, name)) continue;
         const properties = Object.fromEntries(Object.entries(command.params || {}).map(([key, param]) => [key, {
             type: types[param.type] || param.type, description: param.description,
         }]));

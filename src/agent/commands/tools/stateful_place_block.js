@@ -5,7 +5,24 @@ import { Vec3 } from 'vec3';
 import { blockSnapshot } from './block_state.js';
 import { assertActionOwner } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
-import { normalizeMinecraftName } from '../../../utils/mcdata.js';
+import { normalizeMinecraftName, placedBlockName, placingItemName } from '../../../utils/mcdata.js';
+
+const offsets = {north: [0, 0, -1], south: [0, 0, 1], east: [1, 0, 0], west: [-1, 0, 0]};
+// A door or bed is two blocks. The skill's /setblock path sets both, so the
+// explicit-state path must too: the other half, with the same states.
+export function otherHalf(block, desired, x, y, z) {
+    if (block.endsWith('_door')) {
+        const upper = desired.half === 'upper';
+        return {pos: new Vec3(x, y + (upper ? -1 : 1), z), states: {...desired, half: upper ? 'lower' : 'upper'}, ownStates: {...desired, half: upper ? 'upper' : 'lower'}};
+    }
+    if (block.endsWith('_bed')) {
+        const head = desired.part === 'head';
+        const [dx, , dz] = offsets[desired.facing ?? 'north'];
+        const sign = head ? -1 : 1;
+        return {pos: new Vec3(x + sign * dx, y, z + sign * dz), states: {...desired, part: head ? 'foot' : 'head'}, ownStates: {...desired, part: head ? 'head' : 'foot'}};
+    }
+    return null;
+}
 
 class PlaceBlockAtTool extends BaseTool {
     constructor() {
@@ -28,28 +45,48 @@ class PlaceBlockAtTool extends BaseTool {
         type = normalizeMinecraftName(type);
         const bot = agent.bot, pos = new Vec3(x, y, z);
         if (!/^[a-z0-9_]+$/.test(type)) throw new Error('Invalid block type.');
-        const definition = bot.registry?.blocksByName?.[type];
+        const block = bot.registry?.blocksByName?.[type] ? type : placedBlockName(type);
+        const definition = bot.registry?.blocksByName?.[block];
         if (!definition) throw new Error(`Unknown block type: ${type}.`);
         if (!properties || typeof properties !== 'object' || Array.isArray(properties)) throw new Error('properties must be an object.');
         for (const [key, value] of Object.entries(properties)) {
             const state = definition.states?.find(s => s.name === key);
             const allowed = state?.values || (state?.type === 'bool' ? ['true', 'false'] : state?.type === 'int' ? Array.from({length: state.num_values}, (_, i) => String(i)) : []);
-            if (typeof value !== 'string' || !state || !allowed.includes(value)) throw new Error(`Invalid state ${key}=${value} for ${type}.`);
+            if (typeof value !== 'string' || !state || !allowed.includes(value)) throw new Error(`Invalid state ${key}=${value} for ${block}.`);
         }
         const desired = Object.fromEntries(Object.entries(properties));
-        const matches = snapshot => snapshot.loaded && skills.placementMatches(snapshot.name, type) && Object.entries(desired).every(([key,value]) => String(snapshot.properties[key]) === value);
+        const statesMatch = (snapshot, states) => snapshot.loaded && skills.placementMatches(snapshot.name, block) && Object.entries(states).every(([key,value]) => String(snapshot.properties[key]) === String(value));
+        const matches = snapshot => statesMatch(snapshot, desired);
+        // A door or bed is placed only when its other half stands where this
+        // half says it should, with the same states: a lone half, a wrong
+        // facing, or an old door already standing there is not the requested one.
+        const otherHalfOf = snapshot => otherHalf(block, {...snapshot.properties, ...desired}, x, y, z);
+        const halvesMatch = snapshot => {
+            if (!matches(snapshot)) return false;
+            const half = otherHalfOf(snapshot);
+            return !half || statesMatch(blockSnapshot(bot, half.pos), half.states);
+        };
         const before = blockSnapshot(bot, pos);
         if (!before.loaded) return toolResult('failed', `Chunk not loaded at ${pos}.`, 'unloaded');
-        if (matches(before)) return toolResult('ok', `Already matches: ${JSON.stringify(before)}`);
+        if (matches(before)) {
+            const half = otherHalfOf(before);
+            if (half && !blockSnapshot(bot, half.pos).loaded) return toolResult('failed', `Chunk not loaded at ${half.pos}, where the other half goes.`, 'unloaded');
+            if (halvesMatch(before)) return toolResult('ok', `Already matches: ${JSON.stringify(before)}`);
+        }
         if (!bot.modes.isOn('cheat') && Object.keys(desired).length && (!type.endsWith('_stairs') || Object.keys(desired).some(k => !['facing', 'half'].includes(k))))
             return toolResult('failed', 'Normal placement supports explicit facing and half only for stairs; other explicit block states are not supported.', 'unsupported_state');
         const actionFn = async () => {
             assertActionOwner(bot);
             if (Object.keys(desired).length && bot.modes.isOn('cheat')) {
-                if (bot.restrict_to_inventory && !bot.inventory.findInventoryItem(type))
+                if (bot.restrict_to_inventory && !bot.inventory.findInventoryItem(placingItemName(type)))
                     return toolResult('blocked', `Cannot place ${type}: restricted to current inventory.`, 'missing_item');
-                const states = Object.entries(desired).map(([key, value]) => `${key}=${value}`).join(',');
-                bot.chat(`/setblock ${x} ${y} ${z} ${type}[${states}]`);
+                const stateList = states => Object.entries(states).map(([key, value]) => `${key}=${value}`).join(',');
+                const partner = otherHalf(block, desired, x, y, z);
+                // One half set without the other would leave a broken door.
+                if (partner && !blockSnapshot(bot, partner.pos).loaded)
+                    return toolResult('failed', `Chunk not loaded at ${partner.pos}, where the other half goes.`, 'unloaded');
+                bot.chat(`/setblock ${x} ${y} ${z} ${block}[${stateList(partner?.ownStates ?? desired)}]`);
+                if (partner) bot.chat(`/setblock ${partner.pos.x} ${partner.pos.y} ${partner.pos.z} ${block}[${stateList(partner.states)}]`);
             } else {
                 const placed = await skills.placeBlock(bot, type, x, y, z, placeOn, false, desired);
                 if (!placed) return toolResult('failed', `Placement failed at ${pos}. ${bot.output || ''}`, 'placement_failed');
@@ -59,10 +96,14 @@ class PlaceBlockAtTool extends BaseTool {
             do {
                 assertActionOwner(bot);
                 actual = blockSnapshot(bot, pos);
-                if (matches(actual)) return toolResult('ok', `Placement verified: ${JSON.stringify(actual)}`);
+                if (halvesMatch(actual)) return toolResult('ok', `Placement verified: ${JSON.stringify(actual)}`);
                 await new Promise(resolve => setTimeout(resolve, 100));
             } while (Date.now() < deadline);
-            return toolResult('failed', `Placement not verified. Expected ${JSON.stringify({name:type, properties:desired})}; observed ${JSON.stringify(actual)}.`, actual.loaded ? 'state_mismatch' : 'unloaded');
+            const half = matches(actual) && otherHalfOf(actual);
+            const otherSnapshot = half && blockSnapshot(bot, half.pos);
+            const other = half ? ` The other half at ${half.pos} is ${JSON.stringify(otherSnapshot)}.` : '';
+            return toolResult('failed', `Placement not verified. Expected ${JSON.stringify({name:block, properties:desired})}; observed ${JSON.stringify(actual)}.${other}`,
+                actual.loaded && (!half || otherSnapshot.loaded) ? 'state_mismatch' : 'unloaded');
         };
         const code_return = await agent.actions.runAction('action:placeBlockAt', actionFn);
         return code_return;

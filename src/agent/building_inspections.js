@@ -1,8 +1,10 @@
 // Recognize only complete inspectBuilding grid results, never arbitrary tool text.
-export function parseBuildingSnapshot(content) {
+// With summaries, a detail:'summary' result (palette without layers) counts too:
+// its palette can hold over a hundred states, more than memory should keep.
+export function parseBuildingSnapshot(content, {summaries = false} = {}) {
     try {
         const value = JSON.parse(content);
-        if (value && value.bounds && Array.isArray(value.palette) && Array.isArray(value.layers)) return value;
+        if (value && value.bounds && Array.isArray(value.palette) && (Array.isArray(value.layers) || (summaries && value.layers === undefined))) return value;
     } catch { /* Not a complete inspection. */ }
     return null;
 }

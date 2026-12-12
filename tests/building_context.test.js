@@ -7,6 +7,7 @@ import {existsSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {setSettings} from '../src/agent/settings.js';
+import {parseBuildingSnapshot} from '../src/agent/building_inspections.js';
 
 test.beforeEach(() => setSettings({building_tools:true}));
 
@@ -99,4 +100,26 @@ test('Brain task loop receives the inspection before taskDone',async()=>{
     assert.equal(result.work_done,true);
     assert.ok(JSON.parse(requests[1].find(m=>m.tool_call_id==='inspection').content).layers);
     assert.doesNotMatch(persisted.find(x=>x.startsWith('inspectBuilding: ')),/"layers"/);
+});
+
+test('summary-detail inspections are bounded for memory and logs but kept whole in the active request',()=>{
+    const palette=Array.from({length:40},(_,i)=>({id:i.toString(36),name:`block_${i}`,count:i+1}));
+    const summary=JSON.stringify({bounds:args,palette});
+    assert.equal(parseBuildingSnapshot(summary),null);
+    assert.ok(parseBuildingSnapshot(summary,{summaries:true}));
+    assert.equal(parseBuildingSnapshot(JSON.stringify({bounds:args,palette,layers:'x'}),{summaries:true}),null);
+    const history=[{role:'tool',name:'inspectBuilding',tool_call_id:'s',content:summary}];
+    assert.equal(compactBuildingInspections(structuredClone(history),2)[0].content,summary);
+    const logged=JSON.parse(compactBuildingInspections(structuredClone(history),0,{summaries:true})[0].content);
+    assert.equal(logged.states.length,8); assert.equal(logged.omitted_states,32); assert.equal(logged.states[0].name,'block_39');
+});
+
+test('building inspection accepts 128 distinct block states besides air and unloaded cells',async()=>{
+    const states=n=>({blockAt:({x,y,z})=>{const i=x+16*z+256*y;
+        if (i===n) return null; if (i===n+1) return {name:'air',getProperties:()=>({})};
+        return {name:'oak_stairs',getProperties:()=>({variant:String(Math.min(i,n-1))})};}});
+    const result=JSON.parse(await executeTool({bot:states(128)},'inspectBuilding',{...args,detail:'summary'}));
+    assert.equal(result.palette.length,130);
+    assert.ok(result.palette[0].count && result.palette[1].count);
+    await assert.rejects(executeTool({bot:states(129)},'inspectBuilding',args),/More than 128 distinct block states/);
 });

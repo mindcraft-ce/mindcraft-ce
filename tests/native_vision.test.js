@@ -199,6 +199,18 @@ test('observeFrom does not capture after movement failure or interruption near t
     }
 });
 
+test('observeFrom stops a walk that makes no progress instead of waiting out its timeout',async t=>{
+    setSettings({building_tools:true,allow_vision:true});
+    t.mock.timers.enable({apis:['setInterval','Date']});
+    const f=observeFixture(()=>new Promise(()=>{}));
+    const pending=executeTool(f.agent,'observeFrom',{x:2,y:64,z:3,timeoutMs:120000});
+    for(let i=0;i<20;i++) await new Promise(resolve=>setImmediate(resolve));
+    t.mock.timers.tick(12500);
+    const result=await pending;
+    assert.equal(result.status,'failed');assert.equal(result.code,'stuck');
+    assert.equal(f.captures(),0);assert.equal(f.bot.pathfinder.movements,f.previous);
+});
+
 test('an unreachable viewpoint suggests separate movement and never retries destructively',async()=>{
     setSettings({building_tools:true,allow_vision:true});
     let calls=0;
@@ -248,8 +260,27 @@ test('a text-only model receives a separate vision model description, not an ima
         actions:{runAction:async (_label,fn)=>await fn()},self_prompter:{handleUserPromptedCmd:()=>{}}};
     await new TaskAgent(agent).runLoop([{role:'user',content:'look'}]);
     const result=secondHistory.find(turn=>turn.role==='tool');
-    assert.match(result.content,/Separate vision model text fallback.*A tree/);
+    assert.match(result.content,/Screenshot described in text by the vision model.*A tree/);
     assert.equal(result.attachments,undefined);
+});
+
+test('without a vision_model the fallback describes the image with the chat model, as legacy vision does', async t => {
+    setSettings({building_tools:true,allow_vision:true,agent_max_steps:3});
+    const dir=await mkdtemp(path.join(os.tmpdir(),'vision-default-')); t.after(()=>rm(dir,{recursive:true,force:true}));
+    await writeFile(path.join(dir,'test.jpg'),'picture');
+    const run=async chat=>{
+        let count=0, secondHistory;
+        const prompter={profile:{native_vision:true},chat_model:chat,vision_model:chat,
+            promptTools:history=>{if (++count===1) return Promise.resolve(['', [{id:'v',name:'observePosition',arguments:{}}]]);secondHistory=structuredClone(history);return Promise.resolve(['Done',[]]);}};
+        const agent={name:'bot',bot:{entity:{position:{x:0,y:64,z:0},height:1.6,yaw:0,pitch:0},players:{}},prompter,routeResponse:async()=>{},history:{add:async()=>{},save:async()=>{}},
+            vision_interpreter:{fp:dir,camera:{width:800,height:512,capture:()=>Promise.resolve('test')}},
+            actions:{runAction:async (_label,fn)=>await fn()},self_prompter:{handleUserPromptedCmd:()=>{}}};
+        await new TaskAgent(agent).runLoop([{role:'user',content:'look'}]);
+        return secondHistory.find(turn=>turn.role==='tool');
+    };
+    assert.match((await run({sendVisionRequest:()=>Promise.resolve('A lake')})).content,/by the vision model\]: A lake/);
+    const none=await run({});
+    assert.match(none.content,/Image saved/);assert.equal(none.attachments,undefined);
 });
 
 test('cancelling a pending separate vision fallback exits before the late result can be recorded', async t => {

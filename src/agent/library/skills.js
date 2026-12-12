@@ -691,10 +691,14 @@ export async function breakBlockAt(bot, x, y, z) {
 }
 
 
+// A torch, sign, banner, head or coral fan placed against a wall becomes its
+// wall variant: oak_sign -> oak_wall_sign, soul_torch -> soul_wall_torch,
+// oak_hanging_sign -> oak_wall_hanging_sign, tube_coral_fan -> tube_coral_wall_fan.
+const wallVariant = name => name?.replace(/(^|_)(torch|hanging_sign|sign|banner|skull|head|fan)$/, '$1wall_$2');
+
 export const placementMatches = (actual, expected) => actual === expected ||
     (actual === 'grass_block' && expected === 'dirt') ||
-    (actual === 'wall_torch' && expected === 'torch') ||
-    (actual === 'redstone_wall_torch' && expected === 'redstone_torch');
+    (actual != null && actual !== expected && actual === wallVariant(expected));
 
 export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontCheat=false, desiredProperties={}) {
     assertActionOwner(bot);
@@ -722,13 +726,15 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     }
 
     if (bot.modes.isOn('cheat') && !dontCheat) {
+        // The inventory holds redstone; /setblock places redstone_wire.
         if (bot.restrict_to_inventory) {
-            let block = bot.inventory.findInventoryItem(blockType);
+            let block = bot.inventory.findInventoryItem(mc.placingItemName(blockType));
             if (!block) {
                 log(bot, `Cannot place ${blockType}, you are restricted to your current inventory.`);
                 return false;
             }
         }
+        blockType = mc.placedBlockName(blockType);
 
         // invert the facing direction
         let face = placeOn === 'north' ? 'south' : placeOn === 'south' ? 'north' : placeOn === 'east' ? 'west' : 'east';
@@ -784,15 +790,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         return true;
     }
 
-    let item_name = blockType;
-    if (item_name == "redstone_wire")
-        item_name = "redstone";
-    else if (item_name === 'water') {
-        item_name = 'water_bucket';
-    }
-    else if (item_name === 'lava') {
-        item_name = 'lava_bucket';
-    }
+    let item_name = mc.placingItemName(blockType);
     let block_item = bot.inventory.findInventoryItem(item_name);
     if (!block_item && bot.game.gameMode === 'creative' && !bot.restrict_to_inventory) {
         await bot.creative.setInventorySlot(36, mc.makeItem(item_name, 1)); // 36 is first hotbar slot
@@ -861,7 +859,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         if (clickableSide && !preferredDirs.has(d) && clickableSide.preferred) break;
         const block = bot.blockAt(target_dest.plus(d));
         if (!block || empty_blocks.includes(block.name)) continue;
-        const side = { buildOffBlock: block, faceVec: new Vec3(-d.x, -d.y, -d.z) };
+        const side = { buildOffBlock: block, faceVec: new Vec3(-d.x, -d.y, -d.z) }; // invert
         if (!mc.actsWhenClicked(block.name)) {
             ({ buildOffBlock, faceVec } = side);
             break;
@@ -904,7 +902,9 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     // will throw error if an entity is in the way, and sometimes even if the block was placed
     try {
         if (item_name.includes('bucket')) {
-            await useToolOnBlock(bot, item_name, buildOffBlock);
+            if (!await useToolOnBlock(bot, item_name, buildOffBlock)) return false;
+            log(bot, `Placed ${blockType} at ${target_dest}.`);
+            return true;
         }
         else {
             await bot.equip(block_item, 'hand');
@@ -916,16 +916,23 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
                 if (yaw !== undefined) await bot.look(yaw, 0, false);
                 else await bot.lookAt(buildOffBlock.position.offset(0.5, 0.5, 0.5));
             } else await bot.lookAt(buildOffBlock.position.offset(0.5, 0.5, 0.5));
-            // Preserve upstream's sneak-before-click behavior for interactive supports.
+            // A click on a chest, a table, a door or a bed uses it rather than building off it, so the bot
+            // sneaks for that click, as a player would. The sneak it had before is put back after: a bot
+            // may be sneaking for a reason of its own.
             const wasSneaking = Boolean(bot.getControlState?.('sneak'));
             const sneak = !wasSneaking && mc.actsWhenClicked(buildOffBlock.name);
             try {
                 if (sneak) {
                     bot.setControlState('sneak', true);
+                    // The sneak reaches the server with the next tick; the click must come after it.
                     if (bot.waitForTicks) await bot.waitForTicks(1);
                     else await new Promise(resolve => setTimeout(resolve, 50));
                 }
                 assertActionOwner(bot);
+                // Mineflayer's public placeBlock takes no options. Its internal
+                // _placeBlockWithOptions is the only way to aim the click at the top
+                // or bottom of the face (half) without turning the bot back toward the
+                // block, which would undo the facing set above (forceLook: 'ignore').
                 if (explicitStairs)
                     await bot._placeBlockWithOptions(buildOffBlock, faceVec, {forceLook:'ignore', half:desiredProperties.half, swingArm:'right'});
                 else await bot.placeBlock(buildOffBlock, faceVec);

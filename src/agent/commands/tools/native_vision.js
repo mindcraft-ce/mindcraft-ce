@@ -3,8 +3,9 @@ import { Vec3 } from 'vec3';
 import pf from 'mineflayer-pathfinder';
 import BaseTool from '../base_tool.js';
 import Property from '../property.js';
-import { cancellable, assertActionOwner, onActionCleanup } from '../../action_context.js';
+import { cancellable, assertActionOwner } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
+import { walkOnFoot } from './walk_to_coordinates.js';
 
 const number = (name, description, required = false) => new Property(name, description, 'number', required);
 const orientation = [
@@ -64,33 +65,20 @@ class ObserveFrom extends BaseTool {
         return await agent.actions.runAction('action:observeFrom', async () => {
             const bot = agent.bot;
             if (!bot.blockAt(new Vec3(Math.floor(x), Math.floor(y), Math.floor(z)))) throw new Error('Destination chunk is not loaded.');
-            const previous = bot.pathfinder.movements;
-            const movements = new pf.Movements(bot);
-            movements.canDig=false; movements.allow1by1towers=false; movements.allowParkour=false;
-            movements.allowSprinting=false; movements.scafoldingBlocks=[]; movements.canOpenDoors=true;
-            let cleaned=false;
-            const cleanup=()=>{
-                if(cleaned) return;
-                cleaned=true;
-                bot.pathfinder.setGoal(null);
-                if(previous) bot.pathfinder.setMovements(previous);
-            };
-            const unregister=onActionCleanup(bot,cleanup);
-            try {
+            assertActionOwner(bot);
+            if(bot.interrupt_code) throw new Error('Movement interrupted.');
+            let moved;
+            // The unstuck mode leaves this action alone (it may teleport in
+            // cheat mode); walkOnFoot stops a walk that stops moving instead.
+            try { moved=await walkOnFoot(bot,new pf.goals.GoalNear(x,y,z,closeness),timeoutMs); }
+            catch(error) {
                 assertActionOwner(bot);
-                if(bot.interrupt_code) throw new Error('Movement interrupted.');
-                bot.pathfinder.setMovements(movements);
-                let moved;
-                try { moved=await cancellable(bot,()=>bot.pathfinder.goto(new pf.goals.GoalNear(x,y,z,closeness)),timeoutMs,cleanup); }
-                catch(error) {
-                    assertActionOwner(bot);
-                    const failure=new Error(`Could not reach the viewpoint without digging or placing blocks: ${error.message}. Choose another viewpoint or move separately, then use observePosition.`,{cause:error});
-                    if(error?.code) failure.code=error.code;
-                    throw failure;
-                }
-                assertActionOwner(bot);
-                if(moved===false||bot.interrupt_code) throw new Error('Movement interrupted.');
-            } finally { cleanup(); unregister(); }
+                const failure=new Error(`Could not reach the viewpoint without digging or placing blocks: ${error.message}. Choose another viewpoint or move separately, then use observePosition.`,{cause:error});
+                if(error?.code) failure.code=error.code;
+                throw failure;
+            }
+            assertActionOwner(bot);
+            if(moved===false||bot.interrupt_code) throw new Error('Movement interrupted.');
             assertActionOwner(bot);
             const p = bot.entity.position;
             if (Math.hypot(p.x-x,p.y-y,p.z-z) > closeness + 1) throw new Error(`Could not reach destination; actual position is ${p.x}, ${p.y}, ${p.z}.`);
