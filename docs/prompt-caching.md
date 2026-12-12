@@ -32,11 +32,12 @@ rewrite would hide the whole conversation after it from the cache. A task keeps 
 covers in its own history, so the model loses nothing by reading it at the end. The examples of the legacy
 `!command` mode are picked for each message.
 
-OpenAI, DeepSeek and Gemini 2.5 and later cache a repeated start by themselves, and local servers (Ollama,
-llama.cpp, LM Studio, vLLM) reuse the work they did for one. They need nothing more than the layout: each call
-can reuse the system prompt and the whole conversation.
-OpenAI also takes a `prompt_cache_key`, which helps it send requests that share a start to the same
-machine; a profile can set it in its model's `params`, which are passed through to the request.
+OpenAI, DeepSeek and Gemini cache a repeated start by themselves, and local servers (Ollama, llama.cpp,
+LM Studio, vLLM) reuse the work they did for one. How much they reuse is up to them. In twelve-call runs on
+GPT-5.4 mini and Gemini 3.5 Flash-Lite, both read only a fixed start of about 2,000 to 2,500 tokens from their
+caches, the same with this layout or without it, and Gemini 3.5 Flash read nothing at these sizes (3,000 to
+5,500 tokens). OpenAI also takes a `prompt_cache_key`, which helps it send requests that share a start to the
+same machine; a profile can set it in its model's `params`, which are passed through to the request.
 
 ## Claude
 
