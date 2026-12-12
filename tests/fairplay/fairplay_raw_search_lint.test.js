@@ -60,6 +60,11 @@ const ALLOWED = [
         why: 'Notes the ids of the item stacks already lying about before a stack is tossed to a player, so that only the new one is counted as the gift. It learns nothing about where anything is.',
     },
     {
+        file: 'src/agent/library/world.js',
+        line: 'return Boolean(bot.world?.getColumn?.(Math.floor(x) >> 4, Math.floor(z) >> 4));',
+        why: "world.isChunkLoaded, which Cartography routing asks before it plans a far go-to's next leg. It answers only whether a chunk column is loaded, never what is in it, and chunks load by distance from the bot, not by what it has seen.",
+    },
+    {
         file: 'src/agent/topography/loaded_columns.js',
         line: 'const columns = bot?.world?.getColumns?.();',
         why: "Cartography's map feed's chunk source (off unless cartography_enabled). It is sent every loaded chunk whether fair play is on or not; docs/fair-play.md lists it under the limits.",
