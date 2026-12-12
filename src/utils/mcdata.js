@@ -265,14 +265,14 @@ export function actsWhenClicked(blockName) {
     return ACTS_WHEN_CLICKED.has(blockName) || ACTS_WHEN_CLICKED_ENDINGS.some(ending => blockName.endsWith(ending));
 }
 
-// The game's own names carry a `minecraft:` namespace, which models often write. The data is keyed by the
-// bare name, so the namespace is dropped before a lookup.
-const AIR_BLOCKS = new Set(['air', 'cave_air', 'void_air']);
 // The three air blocks Minecraft has. A plain name test (includes('air')) also matches *_stairs.
+const AIR_BLOCKS = new Set(['air', 'cave_air', 'void_air']);
 export function isAir(blockName) {
     return AIR_BLOCKS.has(blockName);
 }
 
+// The game's own names carry a `minecraft:` namespace, which models often write. The data is keyed by the
+// bare name, so the namespace is dropped before a lookup.
 export function normalizeMinecraftName(name) {
     return typeof name === 'string' && name.startsWith('minecraft:') ? name.slice('minecraft:'.length) : name;
 }
