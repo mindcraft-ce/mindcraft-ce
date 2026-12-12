@@ -902,7 +902,9 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     // will throw error if an entity is in the way, and sometimes even if the block was placed
     try {
         if (item_name.includes('bucket')) {
-            await useToolOnBlock(bot, item_name, buildOffBlock);
+            if (!await useToolOnBlock(bot, item_name, buildOffBlock)) return false;
+            log(bot, `Placed ${blockType} at ${target_dest}.`);
+            return true;
         }
         else {
             await bot.equip(block_item, 'hand');
