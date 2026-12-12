@@ -78,6 +78,7 @@ world another way answers as stock Mindcraft does, under every value of `fair_pl
 | The routes the bot walks | No | Every loaded block |
 | `!digDown` and `!goToSurface` | No | The blocks straight below and above the bot |
 | Cartography: its commands and the `TOPOGRAPHY` block in the prompt | No | The map service, which is sent every loaded chunk |
+| Building tools (`building_tools`): `inspectBlock`, `inspectBlocks`, `inspectBuilding` | No | Every loaded block at the coordinates they are given, with its block states |
 | Vision: `!lookAtPlayer`, `!lookAtPosition` | Not needed | A picture taken from the bot's eye, where walls hide what is behind them |
 
 **Code the model writes** runs only with `allow_insecure_coding` on, which is off by default. It is handed
@@ -95,6 +96,14 @@ buried ore and sealed rooms included. Its commands (`!topography`, `!area_compos
 prompt answer from that map. `topography_seen_only` tells the service which chunks the bot has loaded, not
 which blocks it has seen. To hold a bot to what it sees, leave Cartography off for it: a profile can set
 `cartography_enabled` for that bot alone.
+
+**Building tools** (`building_tools`, off by default, native function calling only) read block names and
+states straight from the world at coordinates the model chooses: `inspectBlock` one block, `inspectBlocks`
+every block of one type in a cube up to 9 blocks across, `inspectBuilding` a box up to 16 blocks a side.
+They are not limited to what the bot sees, so with both Strict and `building_tools` on they still show
+blocks behind walls and underground, ore included, anywhere in a loaded chunk. To hold a bot to what it
+sees, leave `building_tools` off for it (a profile can set it for that bot alone), or put the three tools in
+`blocked_actions`.
 
 ## The Server's Part
 
@@ -142,6 +151,7 @@ server whose anti-xray never sends buried ore.
   given the block, and routes are planned over every loaded block.
 - **Nothing is remembered,** so a search only finds what is in view now.
 - **Cartography's map** is still sent every loaded chunk (see "What Strict Filters, and What It Doesn't").
+- **The building tools** still read any loaded block they are pointed at, when `building_tools` is on.
 
 ## For Developers
 
