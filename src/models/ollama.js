@@ -1,6 +1,14 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { strictFormat } from '../utils/text.js';
 
+// An answer that comes back empty is asked for once more, as a model that put its whole answer in its
+// reasoning rarely does it twice. The reasoning itself is never sent on as the answer: it can name commands
+// the model weighed and turned down, and the agent would run them.
+const EMPTY_ANSWER_RETRIES = 1;
+
+// What the bot says when a request gives no usable answer, as the other model clients do.
+const NO_ANSWER = 'I thought too hard, sorry, try again.';
+
 export class Ollama {
     static prefix = 'ollama';
     constructor(model_name, url, params) {
@@ -21,6 +29,7 @@ export class Ollama {
         const maxAttempts = 5;
         let attempt = 0;
         let finalRes = null;
+        let emptyAnswers = 0;
 
         while (attempt < maxAttempts) {
             signal?.throwIfAborted();
@@ -55,18 +64,26 @@ export class Ollama {
                 res = 'My brain disconnected, try again.';
             }
 
-            const hasOpenTag = res.includes("<think>");
-            const hasCloseTag = res.includes("</think>");
-
-            if ((hasOpenTag && !hasCloseTag)) {
-                console.warn("Partial <think> block detected. Re-generating...");
-                if (attempt < maxAttempts) continue;
-            }
-            if (hasCloseTag && !hasOpenTag) {
+            const firstOpen = res.indexOf('<think>');
+            const firstClose = res.indexOf('</think>');
+            if (firstClose !== -1 && (firstOpen === -1 || firstClose < firstOpen)) {
                 res = '<think>' + res;
             }
-            if (hasOpenTag && hasCloseTag) {
+            if (res.lastIndexOf('<think>') > res.lastIndexOf('</think>')) {
+                console.warn("Partial <think> block detected. Re-generating...");
+                if (attempt < maxAttempts) continue;
+                res = NO_ANSWER;
+            } else if (res.includes('<think>')) {
                 res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+            }
+            if (res.trim() === '') {
+                if (emptyAnswers < EMPTY_ANSWER_RETRIES && attempt < maxAttempts) {
+                    emptyAnswers++;
+                    console.warn('Empty answer outside the reasoning. Re-generating...');
+                    continue;
+                }
+                console.warn('Still no answer outside the reasoning. Giving up rather than answer from it.');
+                res = NO_ANSWER;
             }
             finalRes = res;
             break;
@@ -74,7 +91,7 @@ export class Ollama {
 
         if (finalRes == null) {
             console.warn("Could not get a valid response after max attempts.");
-            finalRes = 'I thought too hard, sorry, try again.';
+            finalRes = NO_ANSWER;
         }
         return finalRes;
     }
