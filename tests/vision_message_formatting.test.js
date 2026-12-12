@@ -53,6 +53,7 @@ test('strictFormat skips empty or whitespace-only turns when merging into multim
             role: 'user',
             content: [
                 { type: 'text', text: 'Describe the view.' },
+                { type: 'text', text: ' \t\n ' },
                 imageBlock,
             ]
         },
@@ -65,7 +66,7 @@ test('strictFormat skips empty or whitespace-only turns when merging into multim
         imageBlock,
     ]);
     assert.ok(
-        !formatted[0].content.some(part => part.type === 'text' && part.text === ''),
+        !formatted[0].content.some(part => part.type === 'text' && part.text.trim() === ''),
         'empty text blocks must not be emitted'
     );
 });

@@ -42,13 +42,15 @@ function isResponsesPart(part) {
 }
 
 function isEmptyTextPart(part) {
-    return (part?.type === 'text' || part?.type === 'input_text') && part.text === '';
+    return (part?.type === 'text' || part?.type === 'input_text') &&
+        typeof part.text === 'string' && part.text.trim() === '';
 }
 
 function cloneTurnContent(content) {
     if (typeof content === 'string') return content.trim();
     if (Array.isArray(content)) {
-        return content.map(part => (part && typeof part === 'object' ? { ...part } : part));
+        const parts = content.filter(part => !isEmptyTextPart(part));
+        return parts.length ? parts.map(part => (part && typeof part === 'object' ? { ...part } : part)) : '';
     }
     return content;
 }
@@ -60,9 +62,7 @@ function mergeTurnContent(left, right) {
     const combined = [...(Array.isArray(left) ? left : []), ...(Array.isArray(right) ? right : [])];
     const textType = combined.some(isResponsesPart) ? 'input_text' : 'text';
     const toParts = (value) => {
-        if (Array.isArray(value)) {
-            return cloneTurnContent(value).filter(part => !isEmptyTextPart(part));
-        }
+        if (Array.isArray(value)) return value;
         const text = String(value ?? '').trim();
         return text === '' ? [] : [{ type: textType, text }];
     };
