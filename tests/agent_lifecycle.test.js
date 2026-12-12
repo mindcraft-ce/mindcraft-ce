@@ -164,3 +164,37 @@ test('a kick at the summary threshold saves the turns still waiting to be summar
     assert.equal(saved.turns.at(-1).role, 'system');
     assert.match(saved.turns.at(-1).content, /another location/);
 });
+
+test('clearing chat discards pending summaries without dropping newly added turns', async t => {
+    const root = process.cwd();
+    const dir = mkdtempSync(path.join(tmpdir(), 'ce-clear-history-'));
+    process.chdir(dir);
+    t.after(() => { process.chdir(root); rmSync(dir, {recursive: true, force: true}); });
+    const oldSummary = Promise.withResolvers();
+    const newSummary = Promise.withResolvers();
+    let requests = 0;
+    const history = new History({
+        name: 'Andy',
+        prompter: {promptMemSaving: () => (requests++ === 0 ? oldSummary.promise : newSummary.promise)},
+        self_prompter: {state: 'stopped', isStopped: () => true},
+        task: {taskStartTime: 1},
+    });
+    history.max_messages = 2;
+    await history.add('Player', 'old turn');
+    const old = history.add('Andy', 'old answer');
+    history.clear();
+    await history.save();
+    assert.deepEqual(JSON.parse(readFileSync(history.memory_fp, 'utf8')).turns, []);
+
+    await history.add('Player', 'new turn');
+    const newer = history.add('Andy', 'new answer');
+    oldSummary.resolve('cleared material');
+    await old;
+    await history.save();
+    const saved = JSON.parse(readFileSync(history.memory_fp, 'utf8'));
+    assert.equal(saved.memory, '');
+    assert.deepEqual(saved.turns.map(turn => turn.content), ['Player: new turn', 'new answer']);
+    newSummary.resolve('new material');
+    await newer;
+    assert.equal(history.memory, 'new material');
+});

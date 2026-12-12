@@ -36,17 +36,17 @@ export class History {
 
     async summarizeMemories(turns) {
         console.log("Storing memories...");
-        this.memory = await this.agent.prompter.promptMemSaving(turns);
+        let memory = await this.agent.prompter.promptMemSaving(turns);
 
-        if (this.memory.length > 500) {
-            this.memory = this.memory.slice(0, 500);
-            this.memory += '...(Memory truncated to 500 chars. Compress it more next time)';
+        if (memory.length > 500) {
+            memory = memory.slice(0, 500);
+            memory += '...(Memory truncated to 500 chars. Compress it more next time)';
         }
 
-        console.log("Memory updated to: ", this.memory);
+        return memory;
     }
 
-    async appendFullHistory(to_store) {
+    appendFullHistory(to_store) {
         if (this.full_history_fp === undefined) {
             const string_timestamp = new Date().toLocaleString().replace(/[/:]/g, '-').replace(/ /g, '').replace(/,/g, '_');
             this.full_history_fp = `./bots/${this.name}/histories/${string_timestamp}.json`;
@@ -80,10 +80,14 @@ export class History {
 
             this.summarizing.push(chunk);
             try {
-                await this.summarizeMemories(chunk);
-                await this.appendFullHistory(chunk);
+                const memory = await this.summarizeMemories(chunk);
+                if (!this.summarizing.includes(chunk)) return;
+                this.memory = memory;
+                console.log("Memory updated to: ", this.memory);
+                this.appendFullHistory(chunk);
             } finally {
-                this.summarizing.splice(this.summarizing.indexOf(chunk), 1);
+                const index = this.summarizing.indexOf(chunk);
+                if (index !== -1) this.summarizing.splice(index, 1);
             }
         }
     }
@@ -134,6 +138,7 @@ export class History {
 
     clear() {
         this.turns = [];
+        this.summarizing = [];
         this.memory = '';
     }
 }
