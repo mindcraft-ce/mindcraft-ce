@@ -207,6 +207,64 @@ test('cheat placement with explicit states sets both halves of a door or bed', a
     assert.equal(wrong.status,'failed');assert.match(wrong.text,/other half.*west/);
 });
 
+// A world of explicit blocks on a 1.21.11 registry: /setblock writes into it,
+// and a cell in `unloaded` has no chunk.
+function doorWorld({cheat=true}={}) {
+    const world=new Map(), sent=[], unloaded=new Set();
+    const at=(name,properties={})=>({name,getProperties:()=>properties});
+    const parse=message=>{const [, x,y,z,spec]=message.split(' ');const [name,states='']=spec.split('[');
+        return [`${x},${y},${z}`,at(name,Object.fromEntries(states.replace(']','').split(',').filter(Boolean).map(s=>s.split('='))))];};
+    const bot={registry:mcData('1.21.11'),modes:{isOn:()=>cheat},output:'',
+        blockAt:({x,y,z})=>unloaded.has(`${x},${y},${z}`) ? null : world.get(`${x},${y},${z}`)||at('air'),
+        chat:message=>{sent.push(message);world.set(...parse(message));}};
+    return {agent:{bot,actions:{runAction:async (_label,fn)=>await fn()}},world,sent,unloaded,at};
+}
+
+test('a lone door or bed half at the target is not an existing placement', async () => {
+    const {agent,world,sent,at}=doorWorld();
+    world.set('1,64,2',at('oak_door',{facing:'east',half:'lower',hinge:'left',open:false,powered:false}));
+    const door=await executeTool(agent,'placeBlockAt',{type:'oak_door',x:1,y:64,z:2,properties:{facing:'east'}});
+    assert.equal(door.status,'ok',door.text);
+    assert.doesNotMatch(door.text,/Already matches/);
+    assert.deepEqual(sent,['/setblock 1 64 2 oak_door[facing=east,half=lower]','/setblock 1 65 2 oak_door[facing=east,half=upper]']);
+    sent.length=0;
+    world.set('5,64,5',at('red_bed',{facing:'east',part:'foot',occupied:false}));
+    const bed=await executeTool(agent,'placeBlockAt',{type:'red_bed',x:5,y:64,z:5,properties:{facing:'east',part:'foot'}});
+    assert.equal(bed.status,'ok',bed.text);
+    assert.deepEqual(sent,['/setblock 5 64 5 red_bed[facing=east,part=foot]','/setblock 6 64 5 red_bed[facing=east,part=head]']);
+});
+
+test('a whole door already standing matches without commands, with or without explicit states', async () => {
+    const {agent,world,sent,at}=doorWorld();
+    const states={facing:'east',hinge:'left',open:false,powered:false};
+    world.set('1,64,2',at('oak_door',{...states,half:'lower'}));
+    world.set('1,65,2',at('oak_door',{...states,half:'upper'}));
+    for (const properties of [{facing:'east'},{}]) {
+        const result=await executeTool(agent,'placeBlockAt',{type:'oak_door',x:1,y:64,z:2,properties});
+        assert.equal(result.status,'ok',result.text);
+        assert.match(result.text,/Already matches/);
+    }
+    assert.deepEqual(sent,[]);
+});
+
+test('a door or bed whose other half is in an unloaded chunk sends no command', async () => {
+    for (const lowerPresent of [true,false]) {
+        const {agent,world,sent,unloaded,at}=doorWorld();
+        if (lowerPresent) world.set('1,64,2',at('oak_door',{facing:'east',half:'lower'}));
+        unloaded.add('1,65,2');
+        const door=await executeTool(agent,'placeBlockAt',{type:'oak_door',x:1,y:64,z:2,properties:{facing:'east'}});
+        assert.equal(door.status,'failed',door.text);
+        assert.equal(door.code,'unloaded');
+        assert.match(door.text,/1, 65, 2/);
+        assert.deepEqual(sent,[]);
+    }
+    const {agent,sent,unloaded}=doorWorld();
+    unloaded.add('16,64,5');
+    const bed=await executeTool(agent,'placeBlockAt',{type:'red_bed',x:15,y:64,z:5,properties:{facing:'east'}});
+    assert.equal(bed.code,'unloaded');
+    assert.deepEqual(sent,[]);
+});
+
 test('inspectBlocks accepts a namespaced block type like placeBlockAt does', async () => {
     const {agent}=fixture();
     const batch=JSON.parse(await executeTool(agent,'inspectBlocks',{x:1,y:64,z:2,radius:0,type:'minecraft:oak_stairs'}));
