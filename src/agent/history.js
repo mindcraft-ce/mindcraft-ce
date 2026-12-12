@@ -13,6 +13,10 @@ export class History {
         mkdirSync(`./bots/${this.name}/histories`, { recursive: true });
 
         this.turns = [];
+        // Chunks taken out of turns whose summary isn't in memory yet. save() writes them back in front of
+        // turns, so a process that exits while a summary is being written (cleanKill doesn't wait for it)
+        // still keeps them.
+        this.summarizing = [];
 
         // Natural language memory as a summary of recent messages + previous memory
         this.memory = '';
@@ -32,17 +36,17 @@ export class History {
 
     async summarizeMemories(turns) {
         console.log("Storing memories...");
-        this.memory = await this.agent.prompter.promptMemSaving(turns);
+        let memory = await this.agent.prompter.promptMemSaving(turns);
 
-        if (this.memory.length > 500) {
-            this.memory = this.memory.slice(0, 500);
-            this.memory += '...(Memory truncated to 500 chars. Compress it more next time)';
+        if (memory.length > 500) {
+            memory = memory.slice(0, 500);
+            memory += '...(Memory truncated to 500 chars. Compress it more next time)';
         }
 
-        console.log("Memory updated to: ", this.memory);
+        return memory;
     }
 
-    async appendFullHistory(to_store) {
+    appendFullHistory(to_store) {
         if (this.full_history_fp === undefined) {
             const string_timestamp = new Date().toLocaleString().replace(/[/:]/g, '-').replace(/ /g, '').replace(/,/g, '_');
             this.full_history_fp = `./bots/${this.name}/histories/${string_timestamp}.json`;
@@ -74,8 +78,17 @@ export class History {
             while (this.turns.length > 0 && this.turns[0].role === 'assistant')
                 chunk.push(this.turns.shift()); // remove until turns starts with system/user message
 
-            await this.summarizeMemories(chunk);
-            await this.appendFullHistory(chunk);
+            this.summarizing.push(chunk);
+            try {
+                const memory = await this.summarizeMemories(chunk);
+                if (!this.summarizing.includes(chunk)) return;
+                this.memory = memory;
+                console.log("Memory updated to: ", this.memory);
+                this.appendFullHistory(chunk);
+            } finally {
+                const index = this.summarizing.indexOf(chunk);
+                if (index !== -1) this.summarizing.splice(index, 1);
+            }
         }
     }
 
@@ -83,7 +96,7 @@ export class History {
         try {
             const data = {
                 memory: this.memory,
-                turns: this.turns,
+                turns: [...this.summarizing.flat(), ...this.turns],
                 self_prompting_state: this.agent.self_prompter.state,
                 self_prompt: this.agent.self_prompter.isStopped() ? null : this.agent.self_prompter.prompt,
                 taskStart: this.agent.task.taskStartTime,
@@ -125,6 +138,7 @@ export class History {
 
     clear() {
         this.turns = [];
+        this.summarizing = [];
         this.memory = '';
     }
 }

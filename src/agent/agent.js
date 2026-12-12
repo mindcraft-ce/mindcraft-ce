@@ -88,24 +88,12 @@ export class Agent {
         this.seen = this.feed.seen;
         try { this.feed.attach(this.bot); } catch (e) { console.warn('[topography] chunk feed:', e?.message || e); }
         
-        // Connection Handler
-        const onDisconnect = (event, reason) => {
-            if (this._disconnectHandled) return;
-            this._disconnectHandled = true;
-
-            // Log and Analyze
-            // handleDisconnection handles logging to console and server
-            const { type } = handleDisconnection(this.name, reason);
-     
-            process.exit(1);
-        };
-        
         // Bind events
-        this.bot.once('kicked', (reason) => onDisconnect('Kicked', reason));
-        this.bot.once('end', (reason) => onDisconnect('Disconnected', reason));
+        this.bot.once('kicked', (reason) => this.onDisconnect('Kicked', reason));
+        this.bot.once('end', (reason) => this.onDisconnect('Disconnected', reason));
         this.bot.on('error', (err) => {
             if (String(err).includes('Duplicate') || String(err).includes('ECONNREFUSED')) {
-                 onDisconnect('Error', err);
+                 this.onDisconnect('Error', err);
             } else {
                  log(this.name, `[LoginGuard] Connection Error: ${String(err)}`);
             }
@@ -132,6 +120,8 @@ export class Agent {
         this.bot.once('spawn', async () => {
             try {
                 clearTimeout(spawnTimeout);
+                // From here on the session's history is worth saving if the connection drops.
+                this.spawned = true;
                 addBrowserViewer(this.bot, count_id);
                 console.log('Initializing vision intepreter...');
                 this.vision_interpreter = new VisionInterpreter(this, settings.allow_vision);
@@ -581,7 +571,26 @@ export class Agent {
     isIdle() {
         return !this.taskAgent?.is_running && !this.actions.executing;
     }
-    
+
+    // Ends the process when the bot is kicked, its connection ends, or it can't connect. Handled once, for
+    // whichever of those comes first. A bot that has spawned exits through cleanKill, which saves the
+    // session's history first; one that never spawned has nothing new to save, and leaves the history
+    // file as it was.
+    onDisconnect(event, reason) {
+        if (this._disconnectHandled) return;
+        this._disconnectHandled = true;
+
+        // handleDisconnection logs the reason to the console and the MindServer.
+        const { msg } = handleDisconnection(this.name, reason);
+        if (this.spawned) {
+            try {
+                this.cleanKill(msg);
+            } catch (error) {
+                console.error(`[onDisconnect] ${this.name}: failed to save before exiting`, error?.message || error);
+            }
+        }
+        process.exit(1);
+    }
 
     cleanKill(msg='Killing agent process...', code=1) {
         this.agentSystem?.cancelTask();
