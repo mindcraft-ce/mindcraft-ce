@@ -2,13 +2,14 @@ import { getBlockId, getItemId, normalizeMinecraftName } from "../../utils/mcdat
 import { actionsList } from './actions.js';
 import { queryList } from './queries.js';
 import { topographyList } from './topography.js';
+import { memoryList } from '../memory/index.js';
 import settings from '../settings.js';
 import { terrainUnavailableMessage } from '../topography/service.js';
 import { cameraIsFair } from '../fairplay/vision_rule.js';
 
 let suppressNoDomainWarning = true;
 
-const commandList = queryList.concat(topographyList, actionsList);
+const commandList = queryList.concat(topographyList, memoryList, actionsList);
 const commandMap = {};
 for (let command of commandList) {
     commandMap[command.name] = command;
@@ -30,13 +31,17 @@ function topographyDisabled(agent) {
 // The camera's commands, hidden while fair play limits sight (fairplay/vision_rule.js).
 const CAMERA_COMMANDS = new Set(['!lookAtPlayer', '!lookAtPosition']);
 
+// What the bot remembers (memory/commands.js), hidden while world memory is off: then there is nothing to ask.
+const MEMORY_COMMANDS = new Set(memoryList.map(command => command.name));
+
 /**
- * True when a command is hidden for this agent: the map commands while `cartography_enabled` is off, and the
- * camera's while fair play limits sight (its pictures show dark places lit).
+ * True when a command is hidden for this agent: the map commands while `cartography_enabled` is off, the
+ * camera's while fair play limits sight (its pictures show dark places lit), and world memory's while it is off.
  */
 export function isCommandHidden(agent, name) {
     const commandName = name.startsWith('!') ? name : `!${name}`;
     if (CAMERA_COMMANDS.has(commandName)) return !cameraIsFair(agent?.prompter?.profile, settings);
+    if (MEMORY_COMMANDS.has(commandName)) return !agent?.worldMemory;
     return TOPOGRAPHY_COMMANDS.has(commandName) && topographyDisabled(agent);
 }
 

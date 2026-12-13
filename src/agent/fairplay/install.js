@@ -2,7 +2,9 @@
 //
 // What it installs:
 //   1. On spawn (and on a respawn into another dimension): the perception service, and the fair query
-//      provider for world.js, so every search answers only from what the bot can see.
+//      provider for world.js, so every search answers only from what the bot can see. With world memory on
+//      (memory/install.js, installed first), the perception is memory's, so a search also finds what the bot
+//      remembers seeing.
 //   2. For the model: a sentence added to an empty-handed search explaining that "not found" now means
 //      "not seen".
 // With `fair_play: "off"` (the default, also when the setting is absent) nothing is installed.
@@ -27,7 +29,7 @@ export function installFairPlay(agent, { config = settings, perceptionOptions = 
     // An empty-handed search gets one sentence explaining what "not found" means under fair play.
     if (agent.actions?.runAction) {
         const runAction = agent.actions.runAction.bind(agent.actions);
-        agent.actions.runAction = async (label, fn, options) => withSearchHint(await runAction(label, fn, options));
+        agent.actions.runAction = async (label, fn, options) => withSearchHint(await runAction(label, fn, options), { remembers: Boolean(agent.worldMemory) });
     }
 
     const handle = {
@@ -36,19 +38,30 @@ export function installFairPlay(agent, { config = settings, perceptionOptions = 
         dimension: null,
     };
 
-    // Each spawn may be a new dimension, which gets a perception of its own.
-    const onSpawn = () => {
-        const dimension = bot.game?.dimension ?? null;
-        if (handle.perception && handle.dimension === dimension) return;
-        handle.perception?.stop();
-        handle.dimension = dimension;
-        handle.perception = createPerception({ bot, rules: policy, ...perceptionOptions });
-        registerFairPlay(bot, { perception: handle.perception, policy });
+    const seeWith = perception => {
+        handle.perception = perception;
+        registerFairPlay(bot, { perception, policy });
         setWorldQueries(fairQueries);
     };
-    bot.on('spawn', onSpawn);
-    if (bot.entity?.position && bot.registry) onSpawn(); // already spawned (tests, late install)
-    bot.on('end', () => handle.perception?.stop());
+    if (agent.worldMemory) {
+        // World memory opens a perception for each world and dimension, under these same rules, and stops it.
+        agent.worldMemory.onPerception(perception => {
+            handle.dimension = bot.game?.dimension ?? null;
+            seeWith(perception);
+        });
+    } else {
+        // Each spawn may be a new dimension, which gets a perception of its own.
+        const onSpawn = () => {
+            const dimension = bot.game?.dimension ?? null;
+            if (handle.perception && handle.dimension === dimension) return;
+            handle.perception?.stop();
+            handle.dimension = dimension;
+            seeWith(createPerception({ bot, rules: policy, ...perceptionOptions }));
+        };
+        bot.on('spawn', onSpawn);
+        if (bot.entity?.position && bot.registry) onSpawn(); // already spawned (tests, late install)
+        bot.on('end', () => handle.perception?.stop());
+    }
 
     agent.fairPlay = handle;
     console.log(`[fair play] ${policy.mode} mode is on.`);

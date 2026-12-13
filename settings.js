@@ -141,6 +141,10 @@ const settings = {
     "fair_play_custom": {
         // "ores_through_walls": true,   // example: ores are found through walls, everything else only in view
     },
+    // World memory: the bot remembers every block it has seen, chests and their contents, places, and notices
+    // when a place has changed. Adds !recall, !places and !namePlace; with fair play on, searches find what it
+    // remembers as well as what it sees. It records only what was in view either way. See docs/world-memory.md.
+    "world_memory": false,
 
     // Allows generated executable code (newAction/executeCode/augments) with host access.
     // Ordinary mining, crafting and building tools work while this is false.

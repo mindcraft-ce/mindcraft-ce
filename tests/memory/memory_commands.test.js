@@ -1,0 +1,261 @@
+// What the model can ask of world memory (!recall, !places, !namePlace), change notes on action results, and
+// turning the whole thing on with the `world_memory` setting, with fair play on or off.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import Vec3 from 'vec3';
+import { fixtureWorld, stubBot, NO_BUDGETS } from '../helpers/fixture_world.js';
+import { initModes } from '../../src/agent/modes.js';
+import { getCommand, isCommandHidden } from '../../src/agent/commands/index.js';
+import { topographyList } from '../../src/agent/commands/topography.js';
+import { setWorldQueries, worldQueries } from '../../src/agent/library/world_queries.js';
+import { installFairPlay } from '../../src/agent/fairplay/install.js';
+import { SEARCH_HINT } from '../../src/agent/fairplay/commands.js';
+import { openMemory } from '../../src/agent/memory/store.js';
+import { scopeDir } from '../../src/agent/scope/files.js';
+import { installWorldMemory } from '../../src/agent/memory/install.js';
+import { namePlace, placesText, recallText, withNotes } from '../../src/agent/memory/commands.js';
+import { recorderOf, storeOf } from '../../src/agent/memory/handle.js';
+
+// The handle's public keys: its parts, and the questions code outside memory asks (docs/world-memory.md).
+const HANDLE_KEYS = ['perception', 'scope', 'rules', 'withNotes', 'onPerception', 'save',
+    'isOpen', 'dir', 'blockAt', 'seenOpen', 'tagOf', 'nearestBlocks', 'lookedAt', 'hasCells', 'eachCell',
+    'contentsAt', 'thingsWithin', 'findItem', 'fieldsNear', 'viewTakenIn'];
+
+const SCOPE = 'local:55916/w1/overworld';
+const HERE = { x: 0.5, y: 64, z: 0.5 };
+
+function clock(start = 1_000_000) {
+    let t = start;
+    const now = () => t;
+    now.advance = ms => { t += ms; };
+    return now;
+}
+
+/** A memory filled by hand: a base with chests to the east, sand to the north, cows, wheat and a trail. */
+function filled() {
+    const now = clock();
+    const memory = openMemory({ baseDir: mkdtempSync(path.join(tmpdir(), 'recall-')), scope: SCOPE, now });
+    for (let x = 0; x <= 20; x += 0.25) { now.advance(50); memory.trail.visit({ x: x + 0.5, y: 64, z: 0.5 }); }
+    const crumb = memory.trail.current;
+    for (const [pos, name] of [[[20, 64, 2], 'chest'], [[22, 64, 2], 'chest'], [[21, 64, 4], 'furnace'], [[20, 64, 5], 'red_bed'], [[24, 64, 3], 'oak_door']]) {
+        const { thing } = memory.things.see({ x: pos[0], y: pos[1], z: pos[2] }, name, { from: crumb });
+        memory.places.noteThing(thing);
+        memory.cells.write(...pos, name);
+    }
+    memory.things.setContents({ x: 20, y: 64, z: 2 }, [{ name: 'iron_ingot', count: 30 }, { name: 'bread', count: 4 }]);
+    memory.things.see({ x: 3, y: 12, z: -40 }, 'diamond_ore');
+    for (let x = 0; x < 6; x++) memory.cells.write(x, 63, -30, 'sand');
+    memory.cells.markLooked(0, 3, -2, null);
+    memory.things.setHerds(2, 4, 0, [{ kind: 'cow', count: 4, x: 40, y: 64, z: 3 }]);
+    memory.things.setField(1, 4, 1, 'wheat', { count: 12, ripe: 5, min: { x: 16, y: 64, z: 16 }, max: { x: 19, y: 64, z: 18 } });
+    now.advance(600_000);
+    return { memory, now };
+}
+
+test('!recall answers for a block, a thing, a kind, an item, an animal, a crop, a place and changes', () => {
+    const { memory, now } = filled();
+    const recall = what => recallText(memory, HERE, what, { now });
+
+    const sand = recall('sand').split('\n');
+    assert.equal(sand[0], 'REMEMBERED sand (nearest first)');
+    assert.match(sand[1], /^- at 0, 63, -30: 30 blocks north, seen 10 minutes ago$/);
+    assert.equal(sand.at(-1), '- and more farther away');
+
+    const chest = recall('chest').split('\n');
+    assert.match(chest[1], /^- at 20, 64, 2: 20 blocks east, seen 10 minutes ago, about \d+ seconds on foot by a way you know; inside 10 minutes ago: iron_ingot 30, bread 4$/);
+    assert.equal(chest.length, 3);
+
+    assert.match(recall('containers'), /- chest at 20, 64, 2.*\n- furnace at 21, 64, 4.*\n- chest at 22, 64, 2/);
+    assert.match(recall('doors'), /- oak_door at 24, 64, 3/);
+
+    const iron = recall('iron');
+    assert.match(iron, /^IN CONTAINERS YOU LOOKED INTO\n- chest at 20, 64, 2: iron_ingot 30 \(looked 10 minutes ago\), 20 blocks east, about \d+ seconds on foot/);
+    assert.match(recall('diamond_ore'), /- at 3, 12, -40: \d+ blocks north/);
+    assert.match(recall('cow'), /^ANIMALS YOU REMEMBER\n- cow x4 near 40, 64, 3: 40 blocks east, seen 10 minutes ago/);
+    assert.match(recall('wheat'), /FIELDS YOU REMEMBER\n- wheat x12 \(5 ripe when last seen\) near 18, 64, 17/);
+    assert.match(recall('unobtainium'), /^You don't remember any "unobtainium"\./);
+    assert.equal(recall('changes'), 'You have not noticed any place changing.');
+
+    memory.places.name(1, 'the base');
+    assert.match(recall('The Base'), /^PLACE\n- "the base" near 22, 64, 4: chest 2, furnace 1, oak_door 1, red_bed 1 \(2\d blocks east\), about \d+ seconds on foot by a way you know$/);
+
+    memory.changes.see({ x: 20, y: 64, z: 2, before: 'chest', after: 'air', place: 1, lookedBefore: true });
+    now.advance(2000);
+    memory.changes.settle();
+    assert.equal(recall('changes'), 'CHANGES YOU NOTICED (newest first)\n- just now: Noticed at the base: Gone: chest 1.');
+});
+
+test('!places lists what is where, and !namePlace names the place the bot stands in', () => {
+    const { memory } = filled();
+    assert.equal(placesText(memory, HERE), 'PLACES YOU KNOW (nearest first)\n- an unnamed site near 22, 64, 4: chest 2, furnace 1, oak_door 1, red_bed 1 (22 blocks east)');
+    assert.equal(namePlace(memory, { x: 21.5, y: 64, z: 3.5 }, ' home '), 'This place is now called "home".');
+    assert.match(placesText(memory, { x: 21.5, y: 64, z: 3.5 }), /- "home" near 22, 64, 4: .* \(you are here\)$/);
+    assert.equal(namePlace(memory, { x: -200.5, y: 70, z: 9.5 }, 'lookout'), 'There is no known site here, so this spot is saved as "lookout".');
+    assert.match(placesText(memory, HERE), /- "lookout" near -201, 70, 9: nothing remembered there \(\d+ blocks west\)$/);
+
+    const empty = openMemory({ baseDir: mkdtempSync(path.join(tmpdir(), 'recall-')), scope: SCOPE });
+    assert.match(placesText(empty, HERE), /^You don't know of any places yet\./);
+});
+
+test('a change note is added to an action result once, and never when there is none', () => {
+    const { memory, now } = filled();
+    const result = { success: true, text: 'You have reached the base.', message: 'You have reached the base.' };
+    assert.equal(withNotes(result, memory), result, 'nothing noticed: the result is untouched');
+    memory.changes.see({ x: 20, y: 64, z: 2, before: 'chest', after: 'air', place: 1, lookedBefore: true });
+    now.advance(2000);
+    memory.changes.settle();
+    assert.equal(withNotes(result, memory).text, 'You have reached the base.\nNoticed at a site near 20, 64, 2: Gone: chest 1.');
+    assert.equal(withNotes(result, memory), result, 'each note is passed on once');
+    assert.equal(withNotes(result, null), result);
+    assert.equal(withNotes('plain text', memory), 'plain text');
+});
+
+/** A bot standing on a stone floor beside a chest, with a wall between it and some sand, and an agent round it. */
+function standing(name, { worldIdentity, gameMode = 'survival', runAction = async () => ({ success: true, text: 'done', message: 'done' }) }) {
+    const w = fixtureWorld({ min: [-16, -4, -16], max: [16, 16, 16] });
+    w.fill('stone', [-16, 0, -16], [16, 0, 16]);
+    w.set('chest', 3, 1, 3);
+    w.set('chest', -3, 1, -3);                       // behind the bot
+    w.fill('stone', [5, 1, -3], [5, 3, 3]);
+    w.set('sand', 8, 1, 0);                          // behind the wall
+    const bot = stubBot(w);
+    bot._client = new EventEmitter();
+    bot.game = { gameMode, dimension: 'overworld', minY: -64, height: 384 };
+    bot.worldIdentity = worldIdentity;
+    bot.chat = () => {};
+    bot.entity.onGround = true;
+    const agent = { name, bot, task: null, openChat: () => {}, prompter: { profile: {}, getInitModes: () => ({}) }, actions: { runAction } };
+    initModes(agent);
+    return { agent, bot };
+}
+
+test('world_memory: true with fair play on: fair play sees with memory\'s eyes, per world, and it is saved', () => {
+    let reply = 'done';
+    const { agent, bot } = standing('Fairy', { worldIdentity: 'w1', runAction: async () => ({ success: true, text: reply, message: reply }) });
+    const memoryDir = mkdtempSync(path.join(tmpdir(), 'fair-memory-'));
+    // Seeing all around: the chests are on different sides of the bot.
+    const config = { fair_play: 'custom', fair_play_custom: { fov_degrees: 360 }, world_memory: true, host: 'localhost', port: 1 };
+    // As agent.js does: memory first, then fair play.
+    const memory = installWorldMemory(agent, { config, memoryDir, perceptionOptions: { ...NO_BUDGETS } });
+    const fair = installFairPlay(agent, { config, perceptionOptions: { ...NO_BUDGETS } });
+    try {
+        assert.equal(memory.rules.fov_degrees, 360, 'memory records under fair play\'s rules');
+        assert.equal(fair.perception, memory.perception, 'and fair play sees with memory\'s perception');
+        assert.ok(storeOf(agent), 'world memory is open');
+        assert.equal(storeOf(agent).scope, 'world:w1/overworld');
+        recorderOf(agent).tick({ budgetMs: Infinity });
+        assert.equal(storeOf(agent).cells.read(3, 1, 3), 'chest');
+        assert.equal(storeOf(agent).cells.read(8, 1, 0), null, 'the sand behind the wall was not seen');
+
+        // The model's commands answer from it.
+        assert.equal(isCommandHidden(agent, '!recall'), false);
+        assert.match(getCommand('!recall').perform(agent, 'chest'), /^REMEMBERED chest \(nearest first\)\n- at 3, 1, 3/);
+        assert.match(getCommand('!recall').perform(agent, 'sand'), /^You don't remember any "sand"/);
+        assert.match(getCommand('!places').perform(agent), /an unnamed site near 0, 1, 0: chest 2/);
+        assert.equal(getCommand('!namePlace').perform(agent, 'hut'), 'This place is now called "hut".');
+
+        // A new dimension gets a memory of its own, and fair play its perception; the old one is saved on the way out.
+        const before = fair.perception;
+        bot.game.dimension = 'the_nether';
+        bot.emit('spawn');
+        assert.equal(storeOf(agent).scope, 'world:w1/the_nether');
+        assert.equal(storeOf(agent).cells.read(3, 1, 3), null);
+        assert.notEqual(fair.perception, before);
+        assert.equal(fair.perception, memory.perception);
+        assert.equal(existsSync(path.join(scopeDir(memoryDir, 'world:w1/overworld'), 'things.json')), true);
+        assert.equal(openMemory({ baseDir: memoryDir, scope: 'world:w1/overworld' }).places.byName('hut').id, 1);
+    } finally {
+        bot.emit('end');
+        setWorldQueries(null);
+    }
+});
+
+test('a search in vain and a change noticed both reach the model, each on a line of its own', async () => {
+    let reply = 'done';
+    const { agent, bot } = standing('Notes', { worldIdentity: 'w3', runAction: async () => ({ success: false, text: reply, message: reply }) });
+    const config = { fair_play: 'strict', world_memory: true, host: 'localhost', port: 1 };
+    installWorldMemory(agent, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'notes-memory-')), perceptionOptions: { ...NO_BUDGETS } });
+    installFairPlay(agent, { config, perceptionOptions: { ...NO_BUDGETS } });
+    try {
+        // A note settled while the action ran (notes are worded and timed in memory_changes.test.js).
+        const changes = storeOf(agent).changes;
+        let waiting = [{ text: 'Noticed at a site near 3, 1, 3: Gone: chest 1.' }];
+        changes.fresh = () => { const out = waiting; waiting = []; return out; };
+        reply = 'Could not find any sand in 64 blocks.';
+        const result = await agent.actions.runAction('action:search', async () => {});
+        assert.deepEqual(result.message.split('\n'), ['Could not find any sand in 64 blocks.' + SEARCH_HINT, 'Noticed at a site near 3, 1, 3: Gone: chest 1.'],
+            'the sentence that points at !recall follows the search, and the note has a line of its own');
+        assert.equal((await agent.actions.runAction('action:search', async () => {})).message.split('\n').length, 1, 'a note is told once');
+    } finally {
+        bot.emit('end');
+        setWorldQueries(null);
+    }
+});
+
+test('with fair play off, world_memory still records only what was in view, and brings nothing else of fair play', async () => {
+    const { agent, bot } = standing('Plain', { worldIdentity: 'w2', gameMode: 'creative' });
+    const memoryDir = mkdtempSync(path.join(tmpdir(), 'plain-memory-'));
+    const config = { fair_play: 'off', world_memory: true, host: 'localhost', port: 1 };
+    const handle = installWorldMemory(agent, { config, memoryDir, perceptionOptions: { ...NO_BUDGETS } });
+    assert.equal(installFairPlay(agent, { config }), null, 'fair play is off');
+    try {
+        assert.equal(agent.worldMemory, handle);
+        assert.equal(installWorldMemory(agent, { config, memoryDir }), handle, 'opened once');
+        assert.equal(handle.rules.fov_degrees, 360, 'all round the bot');
+        assert.equal(handle.rules.sight, 'rays', 'but never through a wall');
+        recorderOf(agent).tick({ budgetMs: Infinity });
+        assert.equal(storeOf(agent).cells.read(3, 1, 3), 'chest');
+        assert.equal(storeOf(agent).cells.read(-3, 1, -3), 'chest');
+        assert.equal(storeOf(agent).cells.read(8, 1, 0), null, 'the sand behind the wall was not seen');
+        assert.match(getCommand('!recall').perform(agent, 'chest'), /^REMEMBERED chest \(nearest first\)/);
+
+        // Code outside memory asks the handle's questions, and finds no store or recorder to reach into.
+        assert.deepEqual(Object.keys(handle).sort(), [...HANDLE_KEYS].sort(), 'the handle holds the documented keys and no others');
+        assert.equal(handle.isOpen, true);
+        assert.equal(handle.dir, storeOf(agent).dir);
+        assert.equal(handle.blockAt(3, 1, 3), 'chest');
+        assert.equal(handle.blockAt(8, 1, 0), null);
+        assert.deepEqual(handle.nearestBlocks(['chest'], { x: 0, y: 1, z: 0 }, { limit: 2 }).map(hit => hit.name), ['chest', 'chest']);
+        assert.equal(handle.thingsWithin({ x: 2, y: 0, z: 2 }, { x: 4, y: 2, z: 4 }).length, 1);
+        assert.equal(handle.viewTakenIn, recorderOf(agent).viewTakenIn);
+
+        // Nothing of fair play: world.js answers as the stock bot does.
+        assert.equal(agent.fairPlay, undefined);
+        assert.equal(worldQueries().blockAt(bot, new Vec3(8, 1, 0))?.name, 'sand', 'world.js still sees the sand');
+        assert.equal((await agent.actions.runAction('action:test', async () => {})).message, 'done');
+    } finally {
+        bot.emit('end');
+        setWorldQueries(null);
+    }
+});
+
+test('world_memory left out or false opens nothing, and its commands are hidden', () => {
+    const { agent, bot } = standing('Off', { worldIdentity: 'w4' });
+    assert.equal(installWorldMemory(agent, { config: { host: 'localhost', port: 1 } }), null, 'off unless asked for');
+    assert.equal(installWorldMemory(agent, { config: { world_memory: false, host: 'localhost', port: 1 } }), null);
+    assert.equal(agent.worldMemory, undefined);
+    for (const name of ['!recall', '!places', '!namePlace']) assert.equal(isCommandHidden(agent, name), true, name);
+    bot.emit('end');
+});
+
+test('!recall shows with the map off, and passes the map a spot when the map is on', () => {
+    const map = topographyList.find(command => command.name === '!mapRecall');
+    const perform = map.perform;
+    map.perform = (agent, x, z) => `the map at ${x}, ${z}`;
+    try {
+        const agent = name => ({ prompter: { profile: { cartography_enabled: name === 'on' } }, worldMemory: {}, bot: { entity: { position: { x: 0, y: 64, z: 0 } } } });
+        const recall = getCommand('!recall');
+        assert.equal(isCommandHidden(agent('off'), '!recall'), false, 'the map being off does not hide memory\'s command');
+        assert.equal(isCommandHidden(agent('off'), '!overview'), true, 'it still hides the map\'s own');
+        assert.equal(recall.perform(agent('on'), '120 -40'), 'the map at 120, -40');
+        assert.equal(recall.perform(agent('on'), '120, -40'), 'the map at 120, -40');
+        assert.match(recall.perform(agent('off'), '120 -40'), /You have not seen this world yet/, 'with the map off a spot is asked of memory');
+        assert.match(recall.perform(agent('on'), 'sand'), /You have not seen this world yet/, 'anything else is asked of memory');
+    } finally {
+        map.perform = perform;
+    }
+});
