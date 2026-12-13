@@ -58,7 +58,7 @@ while it wasn't looking. A memory has `get`, `recall`, `sawOpen`, `observeBlock`
 have `hidesState` and `keepsState`; what each does is at `createPerception` in `perception.js`. A memory
 that keeps the state each block was seen in says so with `keepsState`, and a search for a block in a
 state (ripe wheat, a lit furnace) then finds the ones remembered in it.
-Without one the bot knows only what it touches and sees now.
+Without one the bot knows only what it touches and sees now. [World memory](world-memory.md) is one.
 
 ## The Files
 

@@ -46,8 +46,9 @@ Details that matter:
 - **A mob that steps out of view stays known for 3 seconds,** so the modes don't flicker when something
   walks behind a tree. It is known where it was last seen, standing still: the bot can't follow it
   behind the wall.
-- **The bot remembers nothing:** it knows what it touches and sees now. A chest it walked past is not
-  found once it is out of view.
+- **The bot remembers nothing,** unless [world memory](world-memory.md) is on: it knows what it touches and
+  sees now. A chest it walked past is not found once it is out of view. With world memory on, a search also
+  finds what the bot saw before, and `!recall` asks what it remembers.
 - **Coordinates are fair.** Players have them on the debug screen.
 
 ## What Changes
@@ -163,7 +164,7 @@ server whose anti-xray never sends buried ore.
 
 - **Only searches and inspections are fair so far.** The bot can still click, dig or open what it can't see when it is
   given the block, and routes are planned over every loaded block.
-- **Nothing is remembered,** so a search only finds what is in view now.
+- **Nothing is remembered** without [world memory](world-memory.md), so a search only finds what is in view now.
 - **Cartography's map** is still sent every loaded chunk (see "What Strict Filters, and What It Doesn't").
 - **The camera** is off under fair play until it can draw real light.
 
