@@ -9,6 +9,7 @@ import { resolvePolicy } from '../../src/agent/fairplay/policy.js';
 import { executeTool } from '../../src/agent/commands/tool_registry.js';
 import { setSettings } from '../../src/agent/settings.js';
 import { fixtureWorld, stubBot, NO_BUDGETS } from '../helpers/fixture_world.js';
+import mcData from 'minecraft-data';
 
 // Sees all round, so the test doesn't hang on which way the bot faces; walls still block the view.
 const ALL_ROUND = resolvePolicy({ fair_play: 'custom', fair_play_custom: { fov_degrees: 360 } });
@@ -78,4 +79,48 @@ test('placeBlockAt answers nothing about an unseen spot: no "Already matches" fo
     const open = await executeTool(s.agent, 'placeBlockAt', { type: 'oak_stairs', x: 2, y: 1, z: 0 });
     assert.match(open.text, /Already matches/, 'a stair in view is still recognised');
     assert.equal(placing, 1);
+});
+
+// A door's two halves under a provider that has seen every cell but those in `unseen`; /setblock writes into it.
+function doorWorld(t) {
+    setSettings({ building_tools: true });
+    const world = new Map(), sent = [], unseen = new Set();
+    const at = (name, properties = {}) => ({ name, getProperties: () => properties });
+    const key = ({ x, y, z }) => `${x},${y},${z}`;
+    const parse = message => { const [, x, y, z, spec] = message.split(' '); const [name, states = ''] = spec.split('[');
+        return [`${x},${y},${z}`, at(name, Object.fromEntries(states.replace(']', '').split(',').filter(Boolean).map(s => s.split('='))))]; };
+    const live = pos => world.get(key(pos)) || at('air');
+    setWorldQueries({
+        blockAt: (_bot, pos) => unseen.has(key(pos)) ? null : live(pos),
+        believedAt: (_bot, pos) => unseen.has(key(pos)) ? null : live(pos),
+        whyNoBlock: (_bot, pos) => unseen.has(key(pos)) ? 'unseen' : 'unloaded',
+    });
+    t.after(() => setWorldQueries(null));
+    const bot = { registry: mcData('1.21.11'), modes: { isOn: () => true }, output: '', blockAt: live,
+        chat: message => { sent.push(message); world.set(...parse(message)); } };
+    return { agent: { bot, actions: { runAction: async (_label, fn) => await fn() } }, world, sent, unseen, at };
+}
+
+test('placeBlockAt won\'t call a door in place when the bot hasn\'t seen its other half', async t => {
+    const { agent, world, sent, unseen, at } = doorWorld(t);
+    const states = { facing: 'east', hinge: 'left', open: false, powered: false };
+    world.set('1,64,2', at('oak_door', { ...states, half: 'lower' }));
+    world.set('1,65,2', at('oak_door', { ...states, half: 'upper' }));
+    unseen.add('1,65,2');
+    const door = await executeTool(agent, 'placeBlockAt', { type: 'oak_door', x: 1, y: 64, z: 2, properties: { facing: 'east' } });
+    assert.equal(door.status, 'failed', door.text);
+    assert.equal(door.code, 'unseen', 'not unloaded: the chunk is there, the bot just hasn\'t looked');
+    assert.match(door.text, /1, 65, 2/);
+    assert.doesNotMatch(door.text, /Already matches/);
+    assert.deepEqual(sent, []);
+});
+
+test('cheat placeBlockAt sets a door whose other half\'s spot the bot hasn\'t seen, as it does the target', async t => {
+    const { agent, sent, unseen } = doorWorld(t);
+    unseen.add('1,65,2');
+    const door = await executeTool(agent, 'placeBlockAt', { type: 'oak_door', x: 1, y: 64, z: 2, properties: { facing: 'east' } });
+    assert.deepEqual(sent, ['/setblock 1 64 2 oak_door[facing=east,half=lower]', '/setblock 1 65 2 oak_door[facing=east,half=upper]']);
+    // Still out of sight once set, so the other half can't be verified: unseen, not unloaded.
+    assert.equal(door.status, 'failed', door.text);
+    assert.equal(door.code, 'unseen');
 });

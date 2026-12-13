@@ -108,8 +108,10 @@ what the bot sees, as the searches do. A cell it hasn't seen comes back as `unse
 never as the block the server sent, and apart from `unloaded`, so the model knows to go and look. From
 outside, a house shows its outer walls and whatever is in view through the door and the windows; the rooms
 and the far walls are unseen until the bot walks in. `placeBlockAt` no longer answers "Already matches" for a
-spot the bot hasn't seen: it goes to place there, as at any other. A walk that fails reports only the blocks
-round the bot that it touches or sees.
+spot the bot hasn't seen: it goes to place there, as at any other. A door or bed half already in place whose
+other half's spot the bot hasn't seen is reported as `unseen`, not "Already matches"; otherwise cheat mode
+sets both halves, seen or not, as it does the target. A walk that fails reports only the blocks round the bot
+that it touches or sees.
 
 **The camera** is off while fair play limits sight: native vision's tools and prompt text, and the older
 `!lookAtPlayer` and `!lookAtPosition`. Its pictures are drawn by prismarine-viewer from the blocks the server
