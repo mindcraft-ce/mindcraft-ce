@@ -129,6 +129,16 @@ test('naming the spot the bot stands on: inside a place it names the place, else
     assert.equal(places.get(1), null);
 });
 
+test('a name moved to a found site leaves nothing behind where it was', () => {
+    const places = createPlaces({ scope: SCOPE, now: clock() });
+    places.remember('home', { x: 300.5, y: 64, z: 0.5 });   // a bare spot, only ever the name
+    places.noteThing({ x: 0, y: 64, z: 0 });
+    places.name(places.at({ x: 0, y: 64, z: 0 }).id, 'home');
+    assert.equal(places.size, 1, 'the old spot was only the name, so it is gone');
+    assert.equal(places.byName('home').kind, 'found');
+    assert.equal(places.at({ x: 300, y: 64, z: 0 }), null, 'no nameless place is left at the old spot');
+});
+
 test('a named spot is never swallowed by a site growing next to it', () => {
     const places = createPlaces({ scope: SCOPE, now: clock() });
     places.noteThing({ x: 0, y: 64, z: 0 });

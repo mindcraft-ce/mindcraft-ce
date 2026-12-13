@@ -128,7 +128,14 @@ export function createPlaces({ scope, now = Date.now, joinDistance = 24 } = {}) 
         name(id, name, { by = null } = {}) {
             const place = places.get(resolve(id));
             if (!place) return null;
-            for (const other of places.values()) if (other !== place && sameName(other, String(name).trim())) other.name = null;
+            // A name belongs to one place, so it moves here. A bare named spot was only ever the name, and goes
+            // with it, as in remember().
+            for (const other of places.values()) {
+                if (other === place || !sameName(other, String(name).trim())) continue;
+                other.name = null;
+                delete other.spot;
+                if (other.kind === 'named') places.delete(other.id);
+            }
             place.name = String(name).trim();
             place.namedBy = by;
             dirty = true;
