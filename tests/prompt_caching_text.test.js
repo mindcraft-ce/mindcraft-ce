@@ -160,3 +160,10 @@ test('on the tool path, Claude gets the memory summary with the fresh state, not
     assert.match(textOf(last.content), /MEMORY \(a summary of older conversation[^\n]*\nMEMORY TEXT/);
     assert.ok(!JSON.stringify(last).includes('cache_control'), 'the fresh part is not marked');
 });
+
+test('a whitespace-only turn or system prompt never produces a blank text block when fresh state is appended', async () => {
+    const {model, packs} = claude();
+    await model.sendRequest([{role: 'user', content: '   '}, fresh('STATE')], '   ');
+    assert.equal(packs[0].system, '   ');
+    assert.deepEqual(packs[0].messages[0].content, [{type: 'text', text: `${FRESH_HEADING}\nSTATE`}]);
+});

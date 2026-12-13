@@ -74,7 +74,7 @@ export function markForCache(body, { uncachedTail = 0, setting } = {}) {
     if (!marker) return body;
     if (Array.isArray(body.tools) && body.tools.length)
         body.tools = [...body.tools.slice(0, -1), { ...body.tools.at(-1), cache_control: marker }];
-    if (typeof body.system === 'string' && body.system)
+    if (typeof body.system === 'string' && body.system.trim())
         body.system = [{ type: 'text', text: body.system, cache_control: marker }];
     if (Array.isArray(body.messages)) {
         body.messages = body.messages.map(message => ({ ...message }));
@@ -113,8 +113,12 @@ export function markTextRequest(body, { fresh = '', setting } = {}) {
     const messages = body.messages.map(message => ({ ...message }));
     const last = messages.at(-1);
     if (last?.role !== 'user') messages.push({ role: 'user', content: fresh });
-    else last.content = [...(typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content),
-        { type: 'text', text: fresh }];
+    else {
+        const prior = typeof last.content === 'string'
+            ? (last.content.trim() ? [{ type: 'text', text: last.content }] : [])
+            : last.content.filter(block => block?.type !== 'text' || block.text?.trim());
+        last.content = [...prior, { type: 'text', text: fresh }];
+    }
     body.messages = messages;
     return body;
 }
