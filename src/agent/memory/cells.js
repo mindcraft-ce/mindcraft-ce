@@ -565,8 +565,8 @@ export function createCells({ storage = memoryStorage(), now = Date.now, maxLoad
         },
 
         /**
-         * Writes changed regions, then the index. With a budget it stops when the time is used up and
-         * carries on at the next call, so saving never holds the game up.
+         * Writes changed regions, then the index if it changed. With a budget it stops writing regions when the
+         * time is used up and carries on at the next call, so saving never holds the game up.
          * @returns {number} regions still waiting to be written
          */
         save({ budgetMs = Infinity, clock = () => performance.now() } = {}) {
@@ -577,7 +577,10 @@ export function createCells({ storage = memoryStorage(), now = Date.now, maxLoad
                 if (clock() > deadline) { waiting++; continue; }
                 saveRegion(region);
             }
-            if (indexDirty && waiting === 0) {
+            // The index is written whenever it changed, even with regions still waiting: it lists every name a
+            // region holds in memory, which is all it holds on disk and maybe more, and a name too many only costs
+            // opening a region. Waiting for every region left a region written with names the index didn't list.
+            if (indexDirty) {
                 storage.saveIndex({ version: FORMAT_VERSION, regions: Object.fromEntries([...regionNames].map(([key, names]) => [key, [...names]])) });
                 indexDirty = false;
             }

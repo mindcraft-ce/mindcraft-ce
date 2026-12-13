@@ -209,6 +209,24 @@ test('a block that is gone when its region is saved, and then comes back, is fou
     assert.ok(cells.namesWithin({ x: 0, y: 64, z: 0 }, 16).has('furnace'));
 });
 
+test('a region saved while another still waits is found by its new names after a restart', () => {
+    // A save with a budget can write one region and leave the next for later. The index must follow the region
+    // it wrote: one that waited for every region was left behind, and sand written to disk was never looked for.
+    const storage = memoryStorage();
+    const first = createCells({ storage });
+    first.write(1, 64, 0, 'stone');
+    assert.equal(first.save(), 0);
+
+    const second = createCells({ storage });
+    second.write(1, 64, 0, 'sand');      // the indexed region gains a name
+    second.write(200, 64, 0, 'stone');   // and a second region is waiting to be written
+    const ticks = [0, 0, 100];
+    assert.equal(second.save({ budgetMs: 8, clock: () => ticks.shift() ?? 100 }), 1, 'one region still waits');
+
+    const third = createCells({ storage });
+    assert.deepEqual(third.nearest(['sand'], { x: 0, y: 64, z: 0 }).map(h => [h.x, h.y, h.z]), [[1, 64, 0]]);
+});
+
 test('only a few regions stay in memory, and one pushed out is written first', () => {
     const storage = memoryStorage();
     const cells = createCells({ storage, maxLoadedRegions: 2 });
