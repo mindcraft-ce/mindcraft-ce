@@ -183,6 +183,54 @@ test('a double chest is one thing, and opening either half updates the same cont
     assert.equal(things.setContents({ x: 50, y: 64, z: 0 }, []), null, 'no container is remembered there');
 });
 
+test('a double chest broken in half is one single chest, with nothing left in the broken cell', () => {
+    const left = { x: 5, y: 64, z: 5 }, right = { x: 6, y: 64, z: 5 };
+    const single = { facing: 'north', type: 'single' };
+    const doubleChest = () => {
+        const things = createThings({ scope: SCOPE, now: clock() });
+        things.see(left, 'chest', { state: { facing: 'north', type: 'left' }, partner: right });
+        things.see(right, 'chest', { state: { facing: 'north', type: 'right' }, partner: left });
+        things.setContents(left, [{ name: 'bread', count: 6 }]);
+        return things;
+    };
+
+    // The broken half is seen first, then the half still standing, now a single chest.
+    let things = doubleChest();
+    assert.equal(things.seeCell(right, 'air').provenance, 'gone');
+    things.see(left, 'chest', { state: single, partner: null });
+    assert.equal(things.get(6, 64, 5), null, 'no chest is remembered where the broken half was');
+    assert.equal(things.get(5, 64, 5).provenance, 'observed');
+    assert.equal(things.get(5, 64, 5).also, undefined);
+    assert.equal(things.count('chest'), 1);
+
+    // The standing half is seen first: its own state says it has no partner any more.
+    things = doubleChest();
+    things.see(left, 'chest', { state: single, partner: null });
+    assert.equal(things.get(6, 64, 5), null);
+    assert.deepEqual(things.get(5, 64, 5).contents.items, { bread: 6 }, 'what it held is kept');
+
+    // Something else stands in one half: the other half is still the chest, with what it held.
+    things = doubleChest();
+    things.see(right, 'barrel', { state: { facing: 'up' } });
+    assert.equal(things.get(6, 64, 5).name, 'barrel');
+    assert.equal(things.get(5, 64, 5).name, 'chest');
+    assert.deepEqual(things.get(5, 64, 5).contents.items, { bread: 6 });
+    assert.equal(things.get(5, 64, 5).also, undefined);
+
+    // And when that half was the one the chest was kept under, the chest moves to the half still standing.
+    things = doubleChest();
+    things.see(left, 'barrel', { state: { facing: 'up' } });
+    const rest = things.get(6, 64, 5);
+    assert.deepEqual([rest.name, rest.x, rest.also], ['chest', 6, undefined]);
+    assert.deepEqual(rest.state, { facing: 'north', type: 'right' }, 'with that half\'s state');
+    assert.deepEqual(rest.contents.items, { bread: 6 });
+
+    // A half seen with no word on its partner (an edition that can't tell) leaves the pair as it was.
+    things = doubleChest();
+    things.see(left, 'chest', { state: { facing: 'north' } });
+    assert.deepEqual(things.get(5, 64, 5).also, right);
+});
+
 test('kinds.js says where the other half of a chest, a bed and a door is', () => {
     // A chest facing north has its front to the north; the half marked left has its partner to the east.
     assert.deepEqual(partnerOffset('chest', { facing: 'north', type: 'left' }), { x: 1, y: 0, z: 0 });

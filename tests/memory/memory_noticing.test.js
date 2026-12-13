@@ -80,7 +80,8 @@ test('the second cell of a thing already seen gone is not a second loss', () => 
     things.see({ x: 1, y: 64, z: 0 }, 'chest', { partner: { x: 0, y: 64, z: 0 } });
     noticing.noteDifference(0, 64, 0, 'chest', 'air', null, false, true, null, false);
     noticing.noteDifference(1, 64, 0, 'chest', 'air', null, false, true, null, false);
-    assert.equal(things.get(0, 64, 0)?.provenance, 'gone');
+    assert.equal(things.get(1, 64, 0)?.provenance, 'gone', 'the chest is remembered gone');
+    assert.equal(things.get(0, 64, 0), null, 'and a cell seen holding something else is no part of it');
     assert.deepEqual(settle().map(note => note.gone), [{ chest: 1 }]);
 });
 

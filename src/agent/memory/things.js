@@ -78,6 +78,29 @@ export function createThings({ scope, now = Date.now, kindOf = defaultKindOf, ma
         return out;
     }
 
+    const isCell = (p, x, y, z) => Math.floor(p.x) === x && Math.floor(p.y) === y && Math.floor(p.z) === z;
+
+    /**
+     * Takes one cell out of a two-block thing, when that cell is seen to be no part of it any more: half a
+     * double chest broken, or a block of another kind there. The other half stays the thing, with its own
+     * state and what the thing held. Returns false for a cell that isn't one of the thing's two.
+     */
+    function dropHalf(thing, x, y, z) {
+        if (!thing.also) return false;
+        const main = isCell(thing, x, y, z);
+        if (!main && !isCell(thing.also, x, y, z)) return false;
+        unindex(thing);
+        if (main) {
+            Object.assign(thing, thing.also);
+            thing.state = thing.alsoState ?? null;
+        }
+        delete thing.also;
+        delete thing.alsoState;
+        index(thing);
+        dirty = true;
+        return true;
+    }
+
     function markGone(thing, t) {
         if (thing.provenance === 'gone') return;
         thing.provenance = 'gone';
@@ -101,16 +124,27 @@ export function createThings({ scope, now = Date.now, kindOf = defaultKindOf, ma
          *   the one it was seen from closest up: that is the spot to walk back to, not wherever it last
          *   caught sight of the thing from across a field
          * @param {number|null} [seen.day] - the game day
-         * @param {object|null} [seen.partner] - the cell of its other half (double chest, bed, door)
+         * @param {object|null} [seen.partner] - the cell of its other half (double chest, bed, door); null when it
+         *   has none (a single chest), and left out when that isn't known
          * @param {string} [seen.text] - what a sign says
          * @param {boolean} [seen.touched] - known by touch, not by sight
          * @returns {{thing: object, isNew: boolean}} `isNew` when the bot didn't already believe it was there
          */
-        see(pos, name, { state = null, from = null, fromDistance = null, day = null, partner = null, text = undefined, touched = false } = {}) {
+        see(pos, name, { state = null, from = null, fromDistance = null, day = null, partner = undefined, text = undefined, touched = false } = {}) {
             const { x, y, z } = cellOf(pos);
             const t = now();
             let thing = byKey.get(keyOf(x, y, z));
-            if (thing && thing.name !== name) { unindex(thing); thing = null; } // something else stands here now
+            if (thing && thing.name !== name) {
+                // Something else stands here now. Half of a two-block thing may still stand in the other cell.
+                if (!dropHalf(thing, x, y, z)) unindex(thing);
+                thing = null;
+            }
+            // This half no longer pairs with the cell remembered as its other half (a double chest with one half
+            // broken is a single chest now): that cell is no part of it.
+            if (thing?.also && partner !== undefined) {
+                const otherCell = isCell(thing, x, y, z) ? thing.also : thing;
+                if (!partner || !isCell(partner, otherCell.x, otherCell.y, otherCell.z)) dropHalf(thing, otherCell.x, otherCell.y, otherCell.z);
+            }
 
             // The other half of a two-block thing that is already known: this cell joins it.
             const other = partner ? byKey.get(keyOf(Math.floor(partner.x), Math.floor(partner.y), Math.floor(partner.z))) : null;
@@ -165,7 +199,10 @@ export function createThings({ scope, now = Date.now, kindOf = defaultKindOf, ma
                 delete thing.goneAt;
                 dirty = true;
             } else {
+                // Either half seen to be gone means the thing is gone, and that cell is no part of it any more:
+                // a double chest with one half broken may yet be seen as the single chest left standing.
                 markGone(thing, t);
+                dropHalf(thing, x, y, z);
             }
             return copy(thing);
         },
