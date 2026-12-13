@@ -231,8 +231,8 @@ export function createSight({ getStateId, stopsSight }) {
      * on b's cell even when floating point rounds a crossing the wrong way. When a line crosses exactly
      * through an edge or corner, it grazes the cells on either side of it: it is blocked only when the
      * seam is closed (both cells beside an edge are walls), so two solid blocks touching at an edge stay
-     * a wall, and a single block's edge doesn't hide what lies past it. Which axis came first used to
-     * decide it, so the same line was seen or not by which way it ran.
+     * a wall, and a single block's edge doesn't hide what lies past it. So the same line is clear or not
+     * whichever way it runs.
      */
     function segmentClear(ax, ay, az, bx, by, bz) {
         let x = Math.floor(ax), y = Math.floor(ay), z = Math.floor(az);

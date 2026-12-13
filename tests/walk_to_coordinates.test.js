@@ -89,3 +89,16 @@ test('a walk onto a block lower than full counts the floor above it as reached',
     assert.deepEqual(feetBlock(new Vec3(2.5,65.5,3.5)),new Vec3(2,65,3)); // bottom slab keeps its cell
     assert.deepEqual(feetBlock(new Vec3(2.5,64,3.5)),new Vec3(2,64,3)); // a full block below is not the floor above
 });
+
+test('under fair play a failed walk reports only the blocks the bot knows round it',async t=>{
+    const { setWorldQueries } = await import('../src/agent/library/world_queries.js');
+    // the bot knows nothing round it: every spot is unseen, whatever the server sent
+    setWorldQueries({ blockAt:()=>null, believedAt:()=>null, whyNoBlock:()=>'unseen' });
+    t.after(()=>setWorldQueries(null));
+    setSettings({building_tools:true});
+    const f=fixture(()=>Promise.reject(new Error('No path to the goal!')));
+    const result=await executeTool(f.agent,'walkToCoordinates',{x:2,y:65,z:3});
+    assert.equal(result.code,'unreachable');
+    assert.doesNotMatch(result.text,/oak_stairs/);
+    assert.match(result.text,/"seen":false/);
+});

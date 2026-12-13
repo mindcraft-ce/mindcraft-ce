@@ -5,6 +5,7 @@ import Property from '../property.js';
 import { assertActionOwner, cancellable, onActionCleanup } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
 import { isAir } from '../../../utils/mcdata.js';
+import { blockSnapshot } from './block_state.js';
 
 const number = (name, description, required=false) => new Property(name, description, 'number', required);
 const point = p => ({x:Math.round(p.x*100)/100,y:Math.round(p.y*100)/100,z:Math.round(p.z*100)/100});
@@ -64,10 +65,11 @@ function nearbyObstacles(bot, target) {
     for (const [ox,oz] of [[0,0],...offsets]) for (let dy=0;dy<=2;dy++) {
         const pos=new Vec3(Math.floor(p.x)+ox,Math.floor(p.y)+dy,Math.floor(p.z)+oz);
         const key=pos.toString(); if (seen.has(key)) continue; seen.add(key);
-        const block=bot.blockAt(pos);
-        if (!block) result.push({position:point(pos),loaded:false});
+        // What the bot knows is there, through world.js's provider: under fair play, only what it touches or sees.
+        const block=blockSnapshot(bot,pos);
+        if (!block.loaded) result.push({position:point(pos),loaded:false,...(block.seen===false?{seen:false}:{})});
         else if (!isAir(block.name))
-            result.push({position:point(pos),name:block.name,properties:block.getProperties?.()||{}});
+            result.push({position:point(pos),name:block.name,properties:block.properties});
     }
     return result;
 }

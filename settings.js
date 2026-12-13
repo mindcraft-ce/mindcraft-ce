@@ -128,6 +128,15 @@ const settings = {
     "language": "en", // translate to/from this language. Supports these language names: https://cloud.google.com/translate/docs/languages
     "render_bot_view": false, // show bot's view in browser at localhost:3000, 3001...
 
+    // Fair play: the bot knows only what a survival player could see. With it on, block and mob searches
+    // find only what is in the bot's line of sight, nothing through walls.
+    // "strict" = every rule on; "off" = stock Mindcraft; "custom" = strict, loosened by fair_play_custom.
+    // Rules and defaults are listed in src/agent/fairplay/policy.js (STRICT_RULES) and docs/fair-play.md.
+    "fair_play": "off",
+    "fair_play_custom": {
+        // "ores_through_walls": true,   // example: ores are found through walls, everything else only in view
+    },
+
     // Allows generated executable code (newAction/executeCode/augments) with host access.
     // Ordinary mining, crafting and building tools work while this is false.
     "allow_insecure_coding": false,

@@ -156,19 +156,21 @@ try {
     });
 
     // A server sends a moo only now and then, so the cow is made to cry out: the walls of its pen close in on it.
+    // A stopped perception is done for good, so this step listens with one of its own, made for it.
     await step('the cow in the sealed pen is heard crying out, from the north, though it is not seen', async () => {
         await face(-5, 71, -8);
-        perception.start();
+        const listening = createPerception({ bot, rules: sightRules(), searchBudgetMs: Infinity });
+        listening.start();
         try {
             const started = Date.now();
-            const heardSince = () => perception.heard({ withinMs: Date.now() - started });
+            const heardSince = () => listening.heard({ withinMs: Date.now() - started });
             await cmd(`fill ${HIDDEN_COW.join(' ')} ${HIDDEN_COW[0]} ${HIDDEN_COW[1] + 1} ${HIDDEN_COW[2]} stone`);
             await waitFor(() => heardSince().some(h => h.subject === 'cow' && h.direction === 'north'), 6000,
                 () => `no cow heard: ${JSON.stringify(heardSince())}`);
-            assert.equal(cows(perception.entities()).length, 1, 'still only the cow behind glass is seen');
+            assert.equal(cows(listening.entities()).length, 1, 'still only the cow behind glass is seen');
             return { heard: heardSince().map(h => `${h.subject} (${h.text})`) };
         } finally {
-            perception.stop();
+            listening.stop();
         }
     });
 

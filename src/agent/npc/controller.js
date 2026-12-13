@@ -17,6 +17,7 @@ export class NPCContoller {
         this.build_goal = new BuildGoal(agent);
         this.constructions = {};
         this.last_goals = {};
+        this.running_next = false;
     }
 
     getBuiltPositions() {
@@ -102,7 +103,20 @@ export class NPCContoller {
         }
     }
 
+    // One step toward the goals at a time. The idle handler starts a step without waiting for it, and the
+    // bot is idle between the step's own actions, so another call can come while a step is running. That
+    // call is let go: the step asks for the next one when it ends, by going idle.
     async executeNext() {
+        if (this.running_next) return;
+        this.running_next = true;
+        try {
+            await this.executeStep();
+        } finally {
+            this.running_next = false;
+        }
+    }
+
+    async executeStep() {
         if (!this.agent.isIdle()) return;
         await this.agent.actions.runAction('npc:moveAway', async () => {
             await skills.moveAway(this.agent.bot, 2);
