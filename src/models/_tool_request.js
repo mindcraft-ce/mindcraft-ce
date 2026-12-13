@@ -161,6 +161,7 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
                 : [...(turn.content ? [{ text: turn.content }] : []), ...(turn.tool_calls || []).map(call => ({ functionCall: { name: call.function.name, args: JSON.parse(call.function.arguments) } }))]),
         }));
         const response = await provider.genAI.models.generateContent({ model, contents, config: {
+            ...(provider.safetySettings ? { safetySettings: provider.safetySettings } : {}),
             ...params, abortSignal: signal,
             systemInstruction: schemaInstructions(systemMessage, responseFormat),
             ...(tools.length ? { tools: [{ functionDeclarations: tools.map(t => ({ name: t.function.name, description: t.function.description, parametersJsonSchema: t.function.parameters })) }] } : {}),

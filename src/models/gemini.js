@@ -7,12 +7,9 @@ export class Gemini {
     static prefix = 'google';
     constructor(model_name, url, params) {
         this.model_name = model_name;
+        this.url = url;
         this.params = params;
         this.safetySettings = [
-            {
-                "category": "HARM_CATEGORY_DANGEROUS",
-                "threshold": "BLOCK_NONE",
-            },
             {
                 "category": "HARM_CATEGORY_HARASSMENT",
                 "threshold": "BLOCK_NONE",
@@ -31,7 +28,10 @@ export class Gemini {
             },
         ];
 
-        this.genAI = new GoogleGenAI({apiKey: getKey('GEMINI_API_KEY')});
+        this.genAI = new GoogleGenAI({
+            apiKey: getKey('GEMINI_API_KEY'),
+            ...(url ? { httpOptions: { baseUrl: url } } : {}),
+        });
     }
 
     async sendRequest(turns, systemMessage) {
@@ -49,9 +49,9 @@ export class Gemini {
         const result = await this.genAI.models.generateContent({
             model: this.model_name || "gemini-2.5-flash",
             contents: contents,
-            safetySettings: this.safetySettings,
             config: {
-                systemInstruction: systemMessage,
+                safetySettings: this.safetySettings,
+                ...(systemMessage ? { systemInstruction: systemMessage } : {}),
                 ...(this.params || {})
             }
         });
@@ -69,7 +69,7 @@ export class Gemini {
                 mimeType: 'image/jpeg'
             }
         };
-       
+
         turns = strictFormat(turns);
         let contents = [];
         for (let turn of turns) {
@@ -87,19 +87,20 @@ export class Gemini {
         try {
             console.log('Awaiting Google API vision response...');
             const result = await this.genAI.models.generateContent({
-                model: this.model_name,
+                model: this.model_name || "gemini-2.5-flash",
                 contents: contents,
-                safetySettings: this.safetySettings,
-                generationConfig: {
+                config: {
+                    safetySettings: this.safetySettings,
+                    ...(systemMessage ? { systemInstruction: systemMessage } : {}),
                     ...(this.params || {})
-                },
-                systemInstruction: systemMessage
+                }
             });
             res = await result.text;
             console.log('Received.');
         } catch (err) {
             console.log(err);
-            if (err.message.includes("Image input modality is not enabled for models/")) {
+            const message = err instanceof Error ? err.message : String(err ?? '');
+            if (message.includes("Image input modality is not enabled for models/")) {
                 res = "Vision is only supported by certain models.";
             } else {
                 res = "An unexpected error occurred, please try again.";
@@ -123,10 +124,13 @@ export class Gemini {
 }
 
 const sendAudioRequest = async (text, model, voice, url) => {
-    const ai = new GoogleGenAI({apiKey: getKey('GEMINI_API_KEY')});
+    const ai = new GoogleGenAI({
+        apiKey: getKey('GEMINI_API_KEY'),
+        ...(url ? { httpOptions: { baseUrl: url } } : {}),
+    });
 
     const response = await ai.models.generateContent({
-        model: model,
+        model: model || "gemini-2.5-flash-preview-tts",
         contents: [{ parts: [{text: text}] }],
         config: {
             responseModalities: ['AUDIO'],
