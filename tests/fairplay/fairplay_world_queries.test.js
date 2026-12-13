@@ -24,8 +24,10 @@ function scene() {
     const rawCalls = [];
     const bot = {
         username: 'Fairy', entity: me, entities: { 1: me, 2: cow, 3: zombie, 4: alex, 5: item, 6: arrow, 7: armorStand },
-        findBlocks: ({ matching, count = 1 }) => {
+        findBlocks: ({ matching, count = 1, point } = {}) => {
             rawCalls.push('findBlocks');
+            const origin = (point ?? bot.entity.position).floored();
+            if (!origin) return [];
             return raw.filter(b => (typeof matching === 'function' ? matching(b) : [].concat(matching).includes(b.type)))
                 .slice(0, count).map(b => b.position);
         },
@@ -33,11 +35,14 @@ function scene() {
         nearestEntity: () => { rawCalls.push('nearestEntity'); return null; },
     };
     const perception = {
-        findBlocks: ({ matching, count = 1 }) => raw.filter(b => visibleBlocks.has(`${b.position.x},${b.position.y},${b.position.z}`))
-            .filter(b => (typeof matching === 'function' ? matching(b) : [].concat(matching).includes(b.type)))
-            .slice(0, count).map(b => b.position),
-        blockAt: pos => raw.find(b => b.position.equals(pos.floored()) && visibleBlocks.has(`${b.position.x},${b.position.y},${b.position.z}`)) ?? null,
-        entities: () => [cow],
+        findBlocks: ({ matching, count = 1 } = {}) => !bot.entity?.position ? []
+            : raw.filter(b => visibleBlocks.has(`${b.position.x},${b.position.y},${b.position.z}`))
+                .filter(b => (typeof matching === 'function' ? matching(b) : [].concat(matching).includes(b.type)))
+                .slice(0, count).map(b => b.position),
+        blockAt: pos => !bot.entity?.position ? null
+            : raw.find(b => b.position.equals(pos.floored()) && visibleBlocks.has(`${b.position.x},${b.position.y},${b.position.z}`)) ?? null,
+        believedAt: (x, y, z) => perception.blockAt(new Vec3(x, y, z)),
+        entities: () => !bot.entity?.position ? [] : [cow],
     };
     return { bot, perception, rawCalls, me, cow, zombie, alex };
 }
@@ -155,12 +160,53 @@ test('raw entities allowed by a switch still respect the entity distance', () =>
     setWorldQueries(null);
 });
 
-test('a bot not yet in the world knows of no mobs, even with a switch that lets them through walls', () => {
-    const { bot, perception } = scene();
-    registerFairPlay(bot, { perception, policy: resolvePolicy({ fair_play: 'custom', fair_play_custom: { mobs_through_walls: true } }) });
-    perception.entities = () => [];
-    const entity = bot.entity;
-    bot.entity = null; // between a death and the respawn, or before the first spawn
-    assert.deepEqual(fairQueries.entities(bot), []);
-    bot.entity = entity;
+test('a bot not yet in the world knows of no blocks or mobs, even with switches that let them through walls', t => {
+    setWorldQueries(fairQueries);
+    t.after(() => setWorldQueries(null));
+    const { bot, perception, rawCalls } = scene();
+    registerFairPlay(bot, {
+        perception,
+        policy: resolvePolicy({
+            fair_play: 'custom',
+            fair_play_custom: {
+                ores_through_walls: true,
+                containers_through_walls: true,
+                mobs_through_walls: true,
+                players_through_walls: true,
+            },
+        }),
+    });
+
+    for (const unspawned of [null, { id: 1 }]) {
+        bot.entity = unspawned; // before the first spawn, or between a death and the respawn
+        assert.deepEqual(fairQueries.entities(bot), []);
+        assert.equal(fairQueries.nearestEntity(bot), null);
+        assert.equal(world.getNearestEntityWhere(bot, all, 64), null);
+        assert.deepEqual(world.getNearbyEntities(bot, 64), []);
+        assert.deepEqual(world.getNearbyPlayers(bot, 64), []);
+        assert.deepEqual(fairQueries.findBlocks(bot), []);
+        assert.deepEqual(world.getNearestBlocksWhere(bot, all, 64, 10), []);
+        assert.equal(fairQueries.blockAt(bot, new Vec3(5, 40, 5)), null);
+        assert.equal(fairQueries.believedAt(bot, new Vec3(5, 40, 5)), null);
+    }
+    assert.deepEqual(rawCalls, [], 'no raw block or entity query ran before the bot had a position');
+});
+
+test('tracked entities whose position has not arrived yet are skipped rather than crashing through-walls queries', t => {
+    setWorldQueries(fairQueries);
+    t.after(() => setWorldQueries(null));
+    const { bot, perception, cow, zombie } = scene();
+    bot.entities[99] = { id: 99, type: 'hostile', name: 'skeleton', position: undefined };
+    bot.entities[100] = { id: 100, type: 'player', username: 'PendingPlayer', position: null };
+    registerFairPlay(bot, {
+        perception,
+        policy: resolvePolicy({
+            fair_play: 'custom',
+            fair_play_custom: { mobs_through_walls: true, players_through_walls: true },
+        }),
+    });
+
+    assert.deepEqual(fairQueries.entities(bot).map(e => e.id).sort((a, b) => a - b), [1, 2, 3, 4]);
+    assert.equal(fairQueries.nearestEntity(bot, e => e.type === 'hostile'), zombie);
+    assert.equal(world.getNearestEntityWhere(bot, e => e.name === 'cow', 32), cow);
 });
