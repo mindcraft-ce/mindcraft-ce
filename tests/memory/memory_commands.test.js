@@ -93,9 +93,18 @@ test('!places lists what is where, and !namePlace names the place the bot stands
     const { memory } = filled();
     assert.equal(placesText(memory, HERE), 'PLACES YOU KNOW (nearest first)\n- an unnamed site near 22, 64, 4: chest 2, furnace 1, oak_door 1, red_bed 1 (22 blocks east)');
     assert.equal(namePlace(memory, { x: 21.5, y: 64, z: 3.5 }, ' home '), 'This place is now called "home".');
-    assert.match(placesText(memory, { x: 21.5, y: 64, z: 3.5 }), /- "home" near 22, 64, 4: .* \(you are here\)$/);
+    // Named where the bot stood, the place is told from that spot.
+    assert.match(placesText(memory, { x: 21.5, y: 64, z: 3.5 }), /- "home" near 21, 64, 3: .* \(you are here\)$/);
     assert.equal(namePlace(memory, { x: -200.5, y: 70, z: 9.5 }, 'lookout'), 'There is no known site here, so this spot is saved as "lookout".');
     assert.match(placesText(memory, HERE), /- "lookout" near -201, 70, 9: nothing remembered there \(\d+ blocks west\)$/);
+
+    // A name already given nearby is not taken over: the new name is a spot of its own beside it.
+    assert.equal(namePlace(memory, { x: -197.5, y: 70, z: 9.5 }, 'mine'),
+        'Saved this spot as "mine". "lookout" nearby keeps its name.');
+    assert.equal(memory.places.byName('lookout').spot.x, -200.5, 'the doorstep is still "lookout"');
+    assert.equal(memory.places.byName('mine').spot.x, -197.5);
+    assert.equal(namePlace(memory, { x: 22.5, y: 64, z: 4.5 }, 'kitchen'), 'Saved this spot as "kitchen". "home" nearby keeps its name.');
+    assert.equal(memory.places.byName('home').kind, 'found', 'a named site keeps its name too');
 
     const empty = openMemory({ baseDir: mkdtempSync(path.join(tmpdir(), 'recall-')), scope: SCOPE });
     assert.match(placesText(empty, HERE), /^You don't know of any places yet\./);

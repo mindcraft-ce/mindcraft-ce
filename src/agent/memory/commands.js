@@ -148,15 +148,17 @@ export function placesText(memory, here, { limit = 10 } = {}) {
     return `PLACES YOU KNOW (nearest first)\n${places.map(place => placeLine(memory, here, place)).join('\n')}`;
 }
 
-/** Names the place the bot is standing in, or the bare spot when it is in none. */
+/**
+ * Names the place the bot is standing in when it has no name yet, or else the bare spot. A place that already has
+ * a name keeps it (places.remember), so naming a spot beside "home" never renames home.
+ */
 export function namePlace(memory, here, name) {
-    const place = memory.places.at(here);
-    if (place) {
-        memory.places.name(place.id, name);
-        return `This place is now called "${String(name).trim()}".`;
-    }
-    memory.places.remember(name, here, { crumb: memory.trail.current });
-    return `There is no known site here, so this spot is saved as "${String(name).trim()}".`;
+    const label = String(name).trim();
+    const site = memory.places.at(here);
+    const place = memory.places.remember(label, here, { crumb: memory.trail.current });
+    if (site && place.id === site.id) return `This place is now called "${label}".`;
+    if (site?.name && site.name.toLowerCase() !== label.toLowerCase()) return `Saved this spot as "${label}". "${site.name}" nearby keeps its name.`;
+    return `There is no known site here, so this spot is saved as "${label}".`;
 }
 
 /** Adds any change notes not yet shown to an action's result, so the model hears of them once, in passing. */
@@ -201,7 +203,7 @@ export const memoryList = [
     },
     {
         name: '!namePlace',
-        description: 'Give a name to the place you are standing in (a site you found, or just this spot).',
+        description: 'Give a name to the place you are standing in (a site you found, or just this spot). A place that already has a name keeps it.',
         params: { 'name': { type: 'string', description: 'The name for this place.' } },
         perform: (agent, name) => (storeOf(agent) ? namePlace(storeOf(agent), agent.bot.entity.position, name) : NOT_YET),
     },

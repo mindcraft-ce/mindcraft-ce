@@ -73,7 +73,7 @@ however much the bot remembers.
 |---|---|
 | `!recall(what)` | What the bot remembers, nearest first. `what` can be a block type (`sand`, `iron_ore`), a kind of thing (`chest`, `door`, `bed`, `containers`), an item (`iron`, answered from the containers it opened and the shelves whose fronts it saw), an animal (`cow`), a crop (`wheat`), a place name, or `changes` |
 | `!places` | The places it knows, nearest first, and what is at each |
-| `!namePlace(name)` | Names the place the bot is standing in: a site it found, or just this spot |
+| `!namePlace(name)` | Names the place the bot is standing in: a site it found, or just this spot. A place that already has a name keeps it, and the new name is a spot of its own beside it |
 
 An answer says where, how far and which way, how long ago, and, when the trail joins the bot to the spot,
 how long the walk is:
