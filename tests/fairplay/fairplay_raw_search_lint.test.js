@@ -90,6 +90,11 @@ const ALLOWED = [
         line: 'const column = bot?.world?.getColumn?.(cx, cz);',
         why: "The same source's chunk read.",
     },
+    {
+        file: 'src/agent/memory/recorder.js',
+        line: 'for (const entity of perception.entities()) {',
+        why: 'Asks perception, which gives only the animals the bot can perceive. It is the fair list, not the raw entity table.',
+    },
 ];
 
 function* sourceFiles(dir) {
