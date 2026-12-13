@@ -284,6 +284,13 @@ test('!recall shows with the map off, and passes the map a spot when the map is 
         assert.equal(recall.perform(agent('on'), '120, -40'), 'the map at 120, -40');
         assert.match(recall.perform(agent('off'), '120 -40'), /You have not seen this world yet/, 'with the map off a spot is asked of memory');
         assert.match(recall.perform(agent('on'), 'sand'), /You have not seen this world yet/, 'anything else is asked of memory');
+
+        // The map's own checks go with the question, as they would for !mapRecall itself.
+        const inNether = { ...agent('on'), bot: { entity: { position: { x: 0, y: 64, z: 0 } }, game: { dimension: 'the_nether' } } };
+        assert.match(recall.perform(inNether, '120 -40'), /^Terrain data is only available in the overworld/,
+            'outside the overworld the map is not asked, so the model never gets the overworld\'s ground for the Nether');
+        const blocked = { ...agent('on'), blocked_actions: ['!mapRecall'] };
+        assert.match(recall.perform(blocked, '120 -40'), /You have not seen this world yet/, 'a blocked !mapRecall is not reached through !recall');
     } finally {
         map.perform = perform;
     }

@@ -11,6 +11,7 @@
 // Everything here is text built from the store. Nothing reads the live world.
 import settings from '../settings.js';
 import { topographyList } from '../commands/topography.js';
+import { terrainUnavailableMessage } from '../topography/service.js';
 import { STORE } from './handle.js';
 import { isCrop, isHerdAnimal, kindOf } from './kinds.js';
 
@@ -173,9 +174,11 @@ const storeOf = agent => agent.worldMemory?.[STORE] ?? null;
 const NOT_YET = 'You have not seen this world yet.';
 
 // The map's !mapRecall (Cartography) tells what the ground was like at a spot given by x and z. A question put
-// to !recall as a spot goes on to the map whenever the map is on.
+// to !recall as a spot goes on to the map whenever the map is on, with the checks !mapRecall itself gets: a
+// !mapRecall blocked for this agent is not reached this way, and outside the overworld the map has no ground to tell.
 const mapRecall = topographyList.find(command => command.name === '!mapRecall');
 const mapOn = agent => (agent.prompter?.profile?.cartography_enabled ?? settings.cartography_enabled ?? false) !== false;
+const mapBlocked = agent => (agent.blocked_actions ?? settings.blocked_actions ?? []).includes('!mapRecall');
 const SPOT = /^\s*(-?\d+)\s*[\s,]\s*(-?\d+)\s*$/;
 
 export const memoryList = [
@@ -186,8 +189,8 @@ export const memoryList = [
             + 'With the map on, a spot as "x z" tells what the ground there was like.',
         params: { 'what': { type: 'string', description: 'What to recall.' } },
         perform: (agent, what) => {
-            const spot = mapRecall && mapOn(agent) ? String(what ?? '').match(SPOT) : null;
-            if (spot) return mapRecall.perform(agent, Number(spot[1]), Number(spot[2]));
+            const spot = mapRecall && mapOn(agent) && !mapBlocked(agent) ? String(what ?? '').match(SPOT) : null;
+            if (spot) return terrainUnavailableMessage(agent) ?? mapRecall.perform(agent, Number(spot[1]), Number(spot[2]));
             return storeOf(agent) ? recallText(storeOf(agent), agent.bot.entity.position, what) : NOT_YET;
         },
     },
