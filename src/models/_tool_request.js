@@ -1,5 +1,6 @@
 // Separate from sendRequest: develop's text, vision and embedding contracts stay intact.
 import { randomUUID } from 'node:crypto';
+import { markForCache } from './prompt_cache.js';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
 import { readFile, stat } from 'node:fs/promises';
 import { parseBuildingSnapshot, buildingSnapshotSummary } from '../agent/building_inspections.js';
@@ -133,15 +134,18 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
         });
         if (!messages.length || messages[0].role !== 'user') messages.unshift({ role: 'user', content: '_' });
         // Claude 4.6 and later reject a request that ends on an assistant turn (a prefill).
-        if (messages[messages.length - 1].role === 'assistant') messages.push({ role: 'user', content: '_' });
+        const closed = messages[messages.length - 1].role === 'assistant';
+        if (closed) messages.push({ role: 'user', content: '_' });
         // Without a thinking budget, newer models still think by default and that thinking counts toward
         // max_tokens: 4,096 ended long turns as "truncated". Older models cap output lower, so the
         // default is model-aware (see claude_limits.js).
-        const response = await provider.anthropic.messages.create({
+        const body = {
             ...params, model, max_tokens: params.max_tokens || defaultClaudeMaxTokens(model, params.thinking?.budget_tokens),
             system: schemaInstructions(systemMessage, responseFormat),
             messages, ...(tools.length ? { tools: tools.map(t => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters })) } : {}),
-        }, {signal});
+        };
+        // Cache markers (prompt_cache.js). The closing turn and the fresh block are sent once only.
+        const response = await provider.anthropic.messages.create(markForCache(body, { uncachedTail: closed ? 1 : 0 }), {signal});
         if (response.stop_reason === 'max_tokens') throw new Error('Tool response was truncated; increase the output token limit');
         if (response.stop_reason === 'refusal')
             throw new Error(`Provider declined completion${response.stop_details?.category ? `: ${response.stop_details.category}` : ''}`);
