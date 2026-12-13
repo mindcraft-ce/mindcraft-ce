@@ -38,7 +38,7 @@ export function assertSupportedViewerVersion(serverVersion) {
 export async function pruneScreenshots(directory, maxContextImages, currentFilename) {
     // A legacy vision request still needs to read its just-captured image when
     // no native images are retained in context.
-    const limit = Math.max(1, Math.min(8, Number.isInteger(maxContextImages) ? maxContextImages : 4));
+    const limit = Math.max(1, maxContextImages);
     const entries = await fs.readdir(directory, {withFileTypes:true});
     const names = entries.filter(entry => entry.isFile() && screenshotName.test(entry.name))
         .map(entry => entry.name).sort().reverse();
@@ -64,9 +64,10 @@ export class Camera extends EventEmitter {
         this.fp = fp;
         this.viewDistance = 12;
         this.nativeVision = options.nativeVision === true;
-        this.width = Math.max(128, Math.min(1600, this.nativeVision ? (options.width ?? 800) : 800));
-        this.height = Math.max(128, Math.min(1024, this.nativeVision ? (options.height ?? 512) : 512));
-        this.quality = Math.max(1, Math.min(100, this.nativeVision ? (options.quality ?? 85) : 100));
+        // Native options come checked from visionSettings; legacy keeps its fixed capture.
+        this.width = this.nativeVision ? options.width : 800;
+        this.height = this.nativeVision ? options.height : 512;
+        this.quality = this.nativeVision ? options.quality : 100;
         this.maxContextImages = options.maxContextImages;
         this.viewerVersion = this.nativeVision ? assertSupportedViewerVersion(this.bot.version) : null;
         this.canvas = createCanvas(this.width, this.height);

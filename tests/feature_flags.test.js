@@ -10,8 +10,9 @@ import { setSettings } from '../src/agent/settings.js';
 import { sendToolRequest } from '../src/models/_tool_request.js';
 import { visionSettings } from '../src/agent/vision/vision_settings.js';
 
-// The command and legacy extra contracts remain those of upstream develop.
-function upstreamDefinitions(agent, allowCode) {
+// With both switches off, commands and the original extra tools keep the
+// definitions they had before native vision and building tools existed.
+function baselineDefinitions(agent, allowCode) {
     const blocked = new Set((agent.blocked_actions || []).map(n => n.replace(/^!/, '')));
     const code = new Set(['newAction', 'executeCode', 'generateAugment']);
     const enabled = name => (allowCode || !code.has(name)) &&
@@ -31,11 +32,11 @@ function upstreamDefinitions(agent, allowCode) {
     return result;
 }
 
-test('disabled features preserve every upstream tool name, description and schema', () => {
+test('disabled features preserve every original tool name, description and schema', () => {
     for (const allowCode of [false,true]) for (const blocked_actions of [[],['!placeBlockAt','!goToCoordinates','!inventory']]) {
         setSettings({allow_insecure_coding:allowCode,allow_vision:true,native_vision:false,building_tools:false});
         const agent = {prompter:{profile:{}},blocked_actions};
-        assert.deepEqual(getToolDefinitions(agent),upstreamDefinitions(agent,allowCode));
+        assert.deepEqual(getToolDefinitions(agent),baselineDefinitions(agent,allowCode));
     }
 });
 
@@ -77,7 +78,7 @@ test('legacy placement executes the original skill and preserves its result with
     await assert.rejects(executeTool(agent,'placeBlockAt',{type:'stone',x:1,y:2,z:3,properties:{}}),/Unknown argument/);
 });
 
-test('default model request and response keep the upstream wire contract', async () => {
+test('default model request and response keep the existing wire contract', async () => {
     const history=[{role:'user',content:'hello'},{role:'assistant',content:'',tool_calls:[{id:'s',type:'function',function:{name:'stats',arguments:'{}'}}]},
         {role:'tool',name:'stats',tool_call_id:'s',content:'ok'}];
     const tools=[{type:'function',function:{name:'stats',description:'stats',parameters:{type:'object',properties:{}}}}];
