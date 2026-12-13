@@ -233,6 +233,35 @@ test('with fair play off, world_memory still records only what was in view, and 
     }
 });
 
+test('what the bot saw since the last timed save is saved as the process ends, however it ends', () => {
+    // agent.js ends the process on a disconnect before memory's 'end' listener runs, and a stop ends it with no
+    // 'end' at all, so the last save is made on the process's own exit and stop signals.
+    const fakeProcess = () => Object.assign(new EventEmitter(), { pid: 4242, killed: [], kill(pid, signal) { this.killed.push([pid, signal]); } });
+    const config = { fair_play: 'off', world_memory: true, host: 'localhost', port: 1 };
+    const savedPlace = (memoryDir, name) => openMemory({ baseDir: memoryDir, scope: 'world:w5/overworld' }).places.byName(name);
+
+    for (const ending of ['exit', 'SIGINT', 'SIGTERM']) {
+        const { agent, bot } = standing(`Ends-${ending}`, { worldIdentity: 'w5' });
+        const memoryDir = mkdtempSync(path.join(tmpdir(), 'exit-memory-'));
+        const proc = fakeProcess();
+        installWorldMemory(agent, { config, memoryDir, proc, saveEveryMs: 3_600_000, perceptionOptions: { ...NO_BUDGETS } });
+        recorderOf(agent).tick({ budgetMs: Infinity });
+        getCommand('!namePlace').perform(agent, 'doorstep');
+        assert.equal(savedPlace(memoryDir, 'doorstep'), null, 'nothing is on disk before the timer');
+
+        proc.emit(ending);
+        assert.equal(savedPlace(memoryDir, 'doorstep')?.name, 'doorstep', `saved on ${ending}`);
+        assert.equal(openMemory({ baseDir: memoryDir, scope: 'world:w5/overworld' }).cells.read(3, 1, 3), 'chest');
+        if (ending !== 'exit') {
+            assert.deepEqual(proc.killed, [[4242, ending]], 'the signal is raised again, so the process still ends by it');
+            assert.equal(proc.listenerCount(ending), 0, 'with nothing of memory left to catch it');
+        }
+        bot.emit('end');
+        assert.equal(proc.listenerCount('exit') + proc.listenerCount('SIGINT') + proc.listenerCount('SIGTERM'), 0,
+            'a bot that ends lets the process go');
+    }
+});
+
 test('world_memory left out or false opens nothing, and its commands are hidden', () => {
     const { agent, bot } = standing('Off', { worldIdentity: 'w4' });
     assert.equal(installWorldMemory(agent, { config: { host: 'localhost', port: 1 } }), null, 'off unless asked for');

@@ -56,10 +56,11 @@ export const RECORDING_RULES = sightRules({ fov_degrees: 360 });
  * @param {object} [options.rules] - the rules of sight to record under: fair play's when it is on, else
  *   RECORDING_RULES
  * @param {string} [options.memoryDir] - where each world's memory is kept
+ * @param {object} [options.proc] - the process whose exit and stop signals make the last save (tests pass their own)
  * @returns {object|null} the memory handle (also on agent.worldMemory), or null when `world_memory` is off
  */
 export function installWorldMemory(agent, { config = settings, rules = null, memoryDir = null, perceptionOptions = {},
-    saveEveryMs = 60_000 } = {}) {
+    saveEveryMs = 60_000, proc = process } = {}) {
     if (agent.worldMemory) return agent.worldMemory;
     const merged = { ...config, ...(agent.prompter?.profile ?? {}) };
     if (merged.world_memory !== true) return null;
@@ -113,11 +114,25 @@ export function installWorldMemory(agent, { config = settings, rules = null, mem
 
     const saveTimer = setInterval(() => handle.save(), saveEveryMs);
     saveTimer.unref?.();
+    // The last save is made as the process ends. A bot's 'end' is not enough: agent.js ends the process on a
+    // disconnect before memory's own 'end' listener runs, and a stop (cleanKill, or the MindServer's SIGINT)
+    // ends it with no 'end' at all. Every save is synchronous, so one made on 'exit' is written whole. A stop
+    // signal is caught for the save and raised again, so the process still ends by that signal.
+    const saveAll = () => handle.save({ budgetMs: Infinity });
+    const onSignal = signal => { saveAll(); releaseProcess(); proc.kill(proc.pid, signal); };
+    const signals = { SIGINT: () => onSignal('SIGINT'), SIGTERM: () => onSignal('SIGTERM') };
+    const releaseProcess = () => {
+        proc.off('exit', saveAll);
+        for (const [signal, listener] of Object.entries(signals)) proc.off(signal, listener);
+    };
+    proc.on('exit', saveAll);
+    for (const [signal, listener] of Object.entries(signals)) proc.on(signal, listener);
     bot.on('end', () => {
         clearInterval(saveTimer);
+        releaseProcess();
         handle[RECORDER]?.stop();
         handle.perception?.stop();
-        handle.save({ budgetMs: Infinity });
+        saveAll();
     });
 
     // What the bot noticed had changed is told with the result of the action it was doing at the time.

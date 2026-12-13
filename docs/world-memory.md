@@ -154,7 +154,8 @@ World memory is built so it never slows the game.
   off screen, and looks again when it turns.
 - **No model calls.** Recording and noticing changes are plain code.
 - **Reading and writing a remembered block** take tens of nanoseconds.
-- **Saving** happens once a minute, only for what changed, a few milliseconds at a time.
+- **Saving** happens once a minute, only for what changed, a few milliseconds at a time, and in full as
+  the bot stops.
 
 Measured with the bot standing in a normal world (one laptop; your numbers will differ):
 
@@ -266,7 +267,7 @@ holds nothing else:
 | `perception`, `scope`, `rules` | Memory's perception, the world and dimension, and the rules of sight memory records under |
 | `withNotes(result)` | An action's result with any change the bot noticed along the way added, once each |
 | `onPerception(listener)` | Calls `listener` with each perception memory opens (one per world and dimension) and the one open now; returns a function that stops it |
-| `save({budgetMs})` | Saves what changed, the cells within `budgetMs`; memory saves on a timer and when the bot leaves, so this is for a host that needs it sooner |
+| `save({budgetMs})` | Saves what changed, the cells within `budgetMs`; memory saves on a timer, when the bot's connection ends and when the process exits or is stopped, so this is for a host that needs it sooner |
 
 **Tests.** `tests/memory/*.test.js` cover each layer, the recorder on hand-built worlds, and the commands.
 `tests/live/memory_scenarios.js` runs the whole thing on a real server with no model calls:
