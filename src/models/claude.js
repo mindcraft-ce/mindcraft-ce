@@ -28,7 +28,8 @@ export class Claude {
         // sent once each (the memory summary, the bot-to-bot check, image descriptions) carry no fresh block and
         // no markers.
         const fresh = isFreshTurn(turns.at(-1)) ? turns.at(-1).content : '';
-        const messages = strictFormat(fresh ? turns.slice(0, -1).map(asBlocks) : turns);
+        const prior = fresh ? turns.slice(0, -1) : turns;
+        const messages = fresh && !prior.length ? [] : strictFormat(fresh ? prior.map(asBlocks) : prior);
         // Claude 4.6 and later reject a request that ends on an assistant turn (a prefill), so close it with
         // a user turn, unless the fresh block does. Ported from r77tchan/mindcraft (MIT), as are the retry and
         // refusal handling below.
