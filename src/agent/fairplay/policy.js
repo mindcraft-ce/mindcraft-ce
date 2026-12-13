@@ -74,6 +74,9 @@ const CONTAINERS = new Set(['chest', 'trapped_chest', 'ender_chest', 'barrel', '
 const STATIONS = new Set(['crafting_table', 'anvil', 'chipped_anvil', 'damaged_anvil', 'enchanting_table',
     'smithing_table', 'stonecutter', 'grindstone', 'loom', 'cartography_table', 'fletching_table', 'lectern',
     'cauldron', 'composter', 'beacon', 'respawn_anchor', 'lodestone', 'bell', 'jukebox']);
+// minecraft-data's entity `type` distinguishes living mobs from objects and projectiles. The
+// mobs_through_walls switch must not make dropped items, arrows, boats or armor stands searchable too.
+const MOBS = new Set(['ambient', 'animal', 'hostile', 'mob', 'passive']);
 
 /** 'ore' | 'container' | 'station' | 'other', for deciding which through-walls switch applies. */
 export function blockCategory(name) {
@@ -104,5 +107,5 @@ export function anyRawBlocks(policy) {
 /** True when the policy lets this entity be known through walls. Players under 'nametag' are perception's call. */
 export function allowsRawEntity(policy, entity) {
     if (entity?.type === 'player') return policy.players_through_walls === true;
-    return policy.mobs_through_walls === true;
+    return MOBS.has(entity?.type) && policy.mobs_through_walls === true;
 }

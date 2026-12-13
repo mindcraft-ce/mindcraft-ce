@@ -18,9 +18,12 @@ function scene() {
     const cow = { id: 2, type: 'animal', name: 'cow', position: new Vec3(4, 64, 0) };
     const zombie = { id: 3, type: 'hostile', name: 'zombie', position: new Vec3(-5, 64, 0) };
     const alex = { id: 4, type: 'player', username: 'Alex', name: 'player', position: new Vec3(0, 64, -8) };
+    const item = { id: 5, type: 'other', name: 'item', position: new Vec3(-2, 64, 0) };
+    const arrow = { id: 6, type: 'projectile', name: 'arrow', position: new Vec3(-3, 64, 0) };
+    const armorStand = { id: 7, type: 'living', name: 'armor_stand', position: new Vec3(-4, 64, 0) };
     const rawCalls = [];
     const bot = {
-        username: 'Fairy', entity: me, entities: { 1: me, 2: cow, 3: zombie, 4: alex },
+        username: 'Fairy', entity: me, entities: { 1: me, 2: cow, 3: zombie, 4: alex, 5: item, 6: arrow, 7: armorStand },
         findBlocks: ({ matching, count = 1 }) => {
             rawCalls.push('findBlocks');
             return raw.filter(b => (typeof matching === 'function' ? matching(b) : [].concat(matching).includes(b.type)))
