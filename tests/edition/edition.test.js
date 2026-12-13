@@ -1,6 +1,7 @@
 // The edition seam (src/agent/edition/): how block states are numbered, how a chunk section lists its
-// blocks and which sound packets a server sends, asked for by name. Sight and the block search stand on
-// these answers, so a wrong one shows up as a bot that sees through walls or finds nothing at all.
+// blocks, which sound packets a server sends, and what a double chest, a sign or a shelf holds, asked for by
+// name. Sight, the block search and world memory's look-around stand on these answers, so a wrong one shows up
+// as a bot that sees through walls, finds nothing at all, or remembers the wrong thing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -144,4 +145,41 @@ test('a state is found from a block name and the properties given, the rest left
         'a property it lacks, or a value it cannot take, changes nothing');
     assert.equal(javaEdition.stateOfProps(registry, 'stone', { age: 7 }), registry.blocksByName.stone.defaultState);
     assert.equal(javaEdition.stateOfProps(registry, 'no_such_block', {}), null);
+});
+
+test('a state is read back into its named properties, each value a string, as stateOfProps builds it', () => {
+    const registry = minecraftData(GAME_VERSION);
+    const door = javaEdition.stateOfProps(registry, 'oak_door', { facing: 'east', half: 'upper', open: true, hinge: 'right' });
+    assert.deepEqual(javaEdition.propsOfState(registry, door), { facing: 'east', half: 'upper', hinge: 'right', open: 'true', powered: 'false' });
+    assert.deepEqual(javaEdition.propsOfState(registry, registry.blocksByName.wheat.maxStateId), { age: '7' });
+    assert.equal(javaEdition.propsOfState(registry, registry.blocksByName.stone.defaultState), null, 'a block with no properties');
+    for (const name of ['chest', 'oak_stairs', 'red_bed', 'redstone_wire']) {
+        const block = registry.blocksByName[name];
+        for (let state = block.minStateId; state <= block.maxStateId; state++)
+            assert.equal(javaEdition.stateOfProps(registry, name, javaEdition.propsOfState(registry, state)), state, `${name} state ${state} round trip`);
+    }
+});
+
+test('Java keeps a double chest\'s pairing in the state, so there is nothing more to say about the other half', () => {
+    assert.equal(javaEdition.otherHalfOf({ position: { x: 0, y: 64, z: 0 }, entity: { pairx: 1 } }), null);
+});
+
+test('Java\'s signs read their own text, which the seam passes on side by side', () => {
+    assert.deepEqual(javaEdition.signSidesOf({ getSignText: () => ['Wheat\nfarm', ''] }), ['Wheat\nfarm', '']);
+    assert.deepEqual(javaEdition.signSidesOf({ name: 'stone' }), [], 'a block with no text');
+    assert.deepEqual(javaEdition.signSidesOf(null), [], 'nothing there');
+});
+
+test('a Java shelf shows its three slots, read from the block entity the server sends every player', () => {
+    // As mineflayer keeps it: the probe of a live shelf gave exactly this shape.
+    const shelf = (props, blockEntity) => ({ name: 'oak_shelf', getProperties: () => props, blockEntity });
+    const seen = javaEdition.shelfOf(shelf({ facing: 'south', powered: false },
+        { align_items_to_bottom: 0, Items: [{ count: 7, Slot: 0, id: 'minecraft:iron_ingot' }, { count: 4, Slot: 2, id: 'minecraft:string' }] }));
+    assert.deepEqual(seen, { facing: 'south', powered: false, slots: [{ name: 'iron_ingot', count: 7 }, null, { name: 'string', count: 4 }] });
+    assert.deepEqual(javaEdition.shelfOf(shelf({ facing: 'east', powered: true }, { align_items_to_bottom: 0 })),
+        { facing: 'east', powered: true, slots: [null, null, null] }, 'an empty shelf, powered');
+    assert.equal(javaEdition.shelfOf(shelf({ facing: 'north', powered: false }, undefined)).slots, null, 'items not known: a remembered block');
+    assert.equal(javaEdition.shelfOf({ name: 'chest' }), null);
+    assert.equal(javaEdition.shelfOf({ name: 'shelf_mushroom' }), null, 'a mushroom on a tree is no shelf');
+    assert.equal(javaEdition.shelfOf(null), null);
 });

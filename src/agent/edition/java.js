@@ -51,6 +51,25 @@ function soundNameOf(registry, packet) {
     return Number.isInteger(id) ? registry?.sounds?.[id + base]?.name ?? null : null;
 }
 
+/** Is this block a shelf? Every wood's shelf is named `<wood>_shelf`; a `shelf_mushroom` grows on trees. */
+const isShelfBlock = name => typeof name === 'string' && name.endsWith('_shelf');
+
+/**
+ * A shelf's three slots from its block entity's items, each `{slot, name, count}` in the game's own
+ * spelling: the slots in order, the item names without the `minecraft:` prefix, an empty slot null.
+ */
+function shelfSlots(items) {
+    const slots = [null, null, null];
+    for (const { slot, name, count } of items) {
+        const at = Number(slot);
+        const n = Number(count);
+        if (!Number.isInteger(at) || at < 0 || at > 2 || typeof name !== 'string' || !(n > 0)) continue;
+        const item = name.replace(/^minecraft:/, '');
+        if (item && item !== 'air') slots[at] = { name: item, count: n };
+    }
+    return slots;
+}
+
 // The values a block property can take, as strings, in the order the state number counts them.
 const valuesOf = property => property.values
     ?? (property.type === 'bool' ? ['true', 'false'] : Array.from({ length: property.num_values }, (_, i) => String(i)));
@@ -112,6 +131,24 @@ export const javaEdition = Object.freeze({
         return block.minStateId + offset;
     },
 
+    /**
+     * The named properties of a block state, every value a string, or null for a block with none
+     * (src/agent/memory/block_state.js). A Java state number is the block's first number plus an offset
+     * that packs one digit per property, the last property in the lowest place.
+     */
+    propsOfState(registry, stateId) {
+        const block = registry.blocksByStateId[stateId];
+        if (!block?.states?.length) return null;
+        let rest = stateId - block.minStateId;
+        const props = {};
+        for (let i = block.states.length - 1; i >= 0; i--) {
+            const property = block.states[i];
+            props[property.name] = valuesOf(property)[rest % property.num_values];
+            rest = Math.floor(rest / property.num_values);
+        }
+        return props;
+    },
+
     /** An empty table with one entry per block state of this game data (see StateTable). */
     stateTable(registry) {
         return new StateTable(tableSize(registry));
@@ -162,5 +199,50 @@ export const javaEdition = Object.freeze({
         // then it holds plain air (state 0) as far as a scan is concerned.
         const states = Array.isArray(section.palette) ? section.palette : empty ? [0] : null;
         return { empty, states };
+    },
+
+    /**
+     * Where the other half of a two-block thing is, when the game keeps that outside the block's state.
+     * Java keeps it in the state (a chest's `type`, a door's `half`), where world memory's kinds.js reads
+     * it, so here there is never anything more to say.
+     *
+     * @param {{position: {x:number, y:number, z:number}, entity?: object}} block - a block the bot can see
+     * @returns {{x:number, y:number, z:number}|null}
+     */
+    otherHalfOf(block) {
+        return null;
+    },
+
+    /**
+     * What a sign says: one string per side, the front first, each with its lines on separate rows. The
+     * game keeps the text in the sign's block entity, whose shape differs by edition; Java's blocks read
+     * their own (`getSignText`), so here that is only passed on.
+     *
+     * @param {object} block - a sign the bot can see
+     * @returns {string[]} the sides' text; empty when the block has none
+     */
+    signSidesOf(block) {
+        return block?.getSignText?.() ?? [];
+    },
+
+    /**
+     * What a shelf shows, as a player in front of it sees: which way its front faces, whether it is
+     * powered (a click on a powered shelf swaps the player's whole hotbar section, not one stack), and the
+     * stack in each of its three slots, left to right as seen from in front. A shelf has no screen: its
+     * items stand on its front for anyone to see, and the game sends them to every player in its block
+     * entity (`Items`, slots 0 to 2), which mineflayer keeps on the block (`blockEntity`).
+     *
+     * @param {object} block - a block the bot can see, or one it remembers
+     * @returns {{facing: string|null, powered: boolean, slots: ({name: string, count: number}|null)[]|null}|null}
+     *   null for a block that is no shelf; `slots` null when its items aren't known (a remembered block,
+     *   or one whose block entity hasn't come yet)
+     */
+    shelfOf(block) {
+        if (!isShelfBlock(block?.name)) return null;
+        let props = {};
+        try { props = block.getProperties?.() ?? {}; } catch { /* a shape without properties: none known */ }
+        const entity = block.blockEntity ?? null;
+        const slots = entity ? shelfSlots((entity.Items ?? []).map(item => ({ slot: item.Slot, name: item.id, count: item.count }))) : null;
+        return { facing: props.facing ?? null, powered: props.powered === true || props.powered === 'true', slots };
     },
 });
