@@ -553,6 +553,53 @@ export function calculateLimitingResource(availableItems, requiredItems, discret
     return {num, limitingResource}
 }
 
+/**
+ * Plans how to make something `num` times when several recipes make it, such as sticks from oak or birch
+ * planks, or torches from coal or charcoal. Each step takes the first recipe that can make all that is
+ * still wanted, or else the one that can make the most, and the next step works from what is left. So one
+ * recipe does it all when one can, and otherwise the others make up the rest. Recipes that share an
+ * ingredient (the stick of a torch) draw on the same count of it.
+ * @template T - doesn't have to be an item. This could be any resource.
+ * @param {Object.<T, number>} availableItems - The resources available; e.g, `{'oak_planks': 2, 'birch_planks': 4}`
+ * @param {Object.<T, number>[]} recipes - The resources each recipe takes once, in the order to prefer them; e.g, `[{'oak_planks': 2}, {'birch_planks': 2}]`
+ * @param {number} num - The number of times to craft, over all the recipes.
+ * @returns {{crafts: {recipe: number, num: number}[], num: number, limitingResources: T[]}} the steps, each a
+ * recipe's place in `recipes` and how many times to craft it; how many times they craft in all; and, when that
+ * falls short of `num`, the resource each recipe ran out of; e.g, `{crafts: [{recipe: 1, num: 2}, {recipe: 0, num: 1}], num: 3, limitingResources: []}`
+ */
+export function planCrafts(availableItems, recipes, num) {
+    const left = { ...availableItems };
+    // A resource the inventory doesn't list counts as none.
+    const limitOf = required => calculateLimitingResource(
+        Object.fromEntries(Object.keys(required).map(name => [name, left[name] ?? 0])), required);
+    const crafts = [];
+    let made = 0;
+    // Each step either makes all that is still wanted or uses up its recipe, so there is at most one step
+    // for each recipe.
+    for (let step = 0; step < recipes.length && made < num; step++) {
+        let best = null;
+        let bestLimit = null;
+        for (let i = 0; i < recipes.length; i++) {
+            const limit = limitOf(recipes[i]);
+            if (!bestLimit || limit.num > bestLimit.num) {
+                best = i;
+                bestLimit = limit;
+            }
+            if (bestLimit.num >= num - made) break;
+        }
+        if (!bestLimit || bestLimit.num <= 0) break;
+        const times = Math.min(bestLimit.num, num - made);
+        crafts.push({ recipe: best, num: times });
+        made += times;
+        for (const [name, count] of Object.entries(recipes[best]))
+            left[name] = (left[name] ?? 0) - count * times;
+    }
+    const limitingResources = made < num
+        ? [...new Set(recipes.map(required => limitOf(required).limitingResource).filter(name => name !== null))]
+        : [];
+    return { crafts, num: made, limitingResources };
+}
+
 let loopingItems = new Set();
 
 export function initializeLoopingItems() {
