@@ -7,6 +7,7 @@ import * as skills from './library/skills.js';
 import * as world from './library/world.js';
 import { Vec3 } from 'vec3';
 import {ESLint} from "eslint";
+import { guardLoops } from './loop_guard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -165,6 +166,8 @@ export class Coder {
         console.log(`Generated code: """${code}"""`);
 
         code = code.replaceAll(';\n', '; if(bot.interrupt_code) {log(bot, "Code interrupted.");return;}\n');
+        // A loop that never awaits would hold the thread past every stop and time limit; each one checks for a stop.
+        code = guardLoops(code);
         for (let line of code.split('\n')) {
             src += `    ${line}\n`;
         }
