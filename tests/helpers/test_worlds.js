@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Clears away the worlds of earlier live runs.
 //
 // Every Java live script starts a throwaway server in a new folder under server_data, so no run sees what

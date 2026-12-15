@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Each Java live run makes a throwaway world folder; pruneTestWorlds clears away those of earlier runs, leaving
 // alone the ones still young and keeping what a script wrote into the others.
 import test from 'node:test';
