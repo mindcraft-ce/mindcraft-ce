@@ -48,6 +48,7 @@ await (async () => {
 
         console.log('Starting agent');
         const agent = new Agent();
+        agent.exitOnStopSignals();
         serverProxy.setAgent(agent);
         await agent.start(argv.load_memory, argv.init_message, argv.count_id);
     } catch (error) {
