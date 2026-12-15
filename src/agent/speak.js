@@ -2,8 +2,12 @@ import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import { TTSConfig as gptTTSConfig } from '../models/gpt.js';
-import { TTSConfig as geminiTTSConfig } from '../models/gemini.js';
+
+// The providers' speech settings, loaded with their libraries only when a bot speaks through one.
+const ttsConfigs = {
+    openai: async () => (await import('../models/gpt.js')).TTSConfig,
+    google: async () => (await import('../models/gemini.js')).TTSConfig,
+};
 
 let speakingQueue = []; // each item: {text, model, audioData, ready}
 let isSpeaking = false;
@@ -26,30 +30,25 @@ export function speak(text, speak_model) {
     if (!isSpeaking) void processQueue();
 }
 
-function fetchRemoteAudio(txt, model) {
-    function getModelUrl(prov) {
-        if (prov === 'openai') return gptTTSConfig.baseUrl;
-        if (prov === 'google') return geminiTTSConfig.baseUrl;
+async function fetchRemoteAudio(txt, model) {
+    async function getModelUrl(prov) {
+        if (ttsConfigs[prov]) return (await ttsConfigs[prov]()).baseUrl;
         return 'https://api.openai.com/v1';
     }
 
     let prov, mdl, voice, url;
     if (typeof model === 'string') {
         [prov, mdl, voice] = model.split('/');
-        url = getModelUrl(prov);
+        url = await getModelUrl(prov);
     } else {
         prov = model.api;
         mdl = model.model;
         voice = model.voice;
-        url = model.url || getModelUrl(prov);
+        url = model.url || await getModelUrl(prov);
     }
 
-    if (prov === 'openai') {
-        return gptTTSConfig.sendAudioRequest(txt, mdl, voice, url);
-    } else if (prov === 'google') {
-        return geminiTTSConfig.sendAudioRequest(txt, mdl, voice, url);
-    }
-    throw new Error(`TTS Provider ${prov} is not supported.`);
+    if (!ttsConfigs[prov]) throw new Error(`TTS Provider ${prov} is not supported.`);
+    return (await ttsConfigs[prov]()).sendAudioRequest(txt, mdl, voice, url);
 }
 
 function cleanSystemTtsText(txt) {

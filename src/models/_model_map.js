@@ -1,34 +1,67 @@
-import { promises as fs } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
+import { createRequire } from 'module';
 import path from 'path';
-import { fileURLToPath, pathToFileURL } from 'url';
+import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const require = createRequire(import.meta.url);
 
-// Dynamically discover model classes in this directory.
-// Each model class must export a static `prefix` string.
-const apiMap = await (async () => {
-    const map = Object.create(null);
-    const files = (await fs.readdir(__dirname))
-        .filter(f => f.endsWith('.js') && f !== '_model_map.js' && f !== 'prompter.js');
-    for (const file of files) {
-        try {
-            const moduleUrl = pathToFileURL(path.join(__dirname, file)).href;
-            const mod = await import(moduleUrl);
-            for (const exported of Object.values(mod)) {
-                if (typeof exported === 'function' && Object.prototype.hasOwnProperty.call(exported, 'prefix')) {
-                    const prefix = exported.prefix;
-                    if (typeof prefix === 'string' && prefix.length > 0) {
-                        map[prefix] = exported;
-                    }
+// Discover the model classes in this directory without loading them. Each model class declares
+// `static prefix = '<api>'`, which is read from its file's text; the file, and the provider library it
+// imports, is loaded only when a model of that api is made. A bot uses one or two providers, and loading every
+// provider's library in each bot process costs far more memory and start-up time than the bot needs.
+const providerFiles = readdirSync(__dirname)
+    .filter(f => f.endsWith('.js') && f !== '_model_map.js' && f !== 'prompter.js')
+    .map(f => path.join(__dirname, f));
+const PREFIX = /static\s+prefix\s*=\s*['"]([^'"]+)['"]/g;
+const apiFiles = Object.create(null);
+for (const file of providerFiles) {
+    for (const [, prefix] of readFileSync(file, 'utf8').matchAll(PREFIX)) apiFiles[prefix] ??= file;
+}
+
+// The classes loaded so far, by prefix.
+const apiMap = Object.create(null);
+
+// Loads a provider's file, synchronously (require of an ES module), and keeps every model class it exports.
+function loadFile(file) {
+    try {
+        const mod = require(file);
+        for (const exported of Object.values(mod)) {
+            if (typeof exported === 'function' && Object.prototype.hasOwnProperty.call(exported, 'prefix')) {
+                const prefix = exported.prefix;
+                if (typeof prefix === 'string' && prefix.length > 0) {
+                    apiMap[prefix] = exported;
+                    apiFiles[prefix] ??= file;
                 }
             }
-        } catch (e) {
-            console.warn('Failed to load model module:', file, e?.message || e);
         }
+    } catch (e) {
+        console.warn('Failed to load model module:', path.basename(file), e?.message || e);
     }
-    return map;
-})();
+}
+
+// Whether a model class for this api was found, loaded or not.
+const foundAPI = api => Boolean(api && (apiFiles[api] || apiMap[api]));
+
+// Whether there is a model class for this api. A name not found in the files' text may still be a class that
+// sets its prefix another way: then every provider file is loaded once, to look.
+let allLoaded = false;
+function knownAPI(api) {
+    if (!api) return false;
+    if (foundAPI(api)) return true;
+    if (!allLoaded) {
+        allLoaded = true;
+        for (const file of providerFiles) loadFile(file);
+    }
+    return Boolean(apiMap[api]);
+}
+
+// The model class for an api, loaded the first time it is asked for.
+function classOf(api) {
+    if (!apiMap[api] && apiFiles[api]) loadFile(apiFiles[api]);
+    return apiMap[api];
+}
 
 const apiAliases = {
     local: 'ollama',
@@ -45,7 +78,9 @@ export function selectAPI(profile) {
     const prefixAPI = apiAliases[modelPrefix] || modelPrefix;
     if (!profile.api) {
         // Match a whole provider name, so ollama_cloud cannot resolve to ollama.
-        const api = apiMap[prefixAPI] ? prefixAPI : null;
+        // A model named with a prefix ("ollama/...") names its api; a bare model name is only looked up.
+        const named = profile.model?.includes('/');
+        const api = (named ? knownAPI(prefixAPI) : foundAPI(prefixAPI)) ? prefixAPI : null;
         if (api) {
             profile.api = api;
         }
@@ -70,7 +105,7 @@ export function selectAPI(profile) {
             throw new Error(`Unknown model: ${profile.model}`);
         }
     }
-    if (!apiMap[profile.api]) {
+    if (!knownAPI(profile.api)) {
         throw new Error(`Unknown api: ${profile.api}`);
     }
     let model_name = profile.model;
@@ -83,15 +118,16 @@ export function selectAPI(profile) {
 
 export function createModel(profile) {
     if (profile.api) profile.api = apiAliases[profile.api] || profile.api;
-    if (apiMap[profile.model]) {
+    if (foundAPI(profile.model)) {
         // if the model value is an api (instead of a specific model name)
         // then set model to null so it uses the default model for that api
         profile.model = null;
     }
-    if (!apiMap[profile.api]) {
-        throw new Error('Unknown api:', profile.api);
+    const ModelClass = knownAPI(profile.api) ? classOf(profile.api) : null;
+    if (!ModelClass) {
+        throw new Error(`Unknown api: ${profile.api}`);
     }
-    const model = new apiMap[profile.api](profile.model, profile.url, profile.params);
+    const model = new ModelClass(profile.model, profile.url, profile.params);
     // Capabilities describe this particular configured model, not the adapter.
     if (profile.capabilities) model.capabilities = profile.capabilities;
     return model;
