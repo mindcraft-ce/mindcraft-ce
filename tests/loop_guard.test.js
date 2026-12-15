@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Every loop in model-written code checks for a stop at the top of its body, so a loop that never awaits ends at
 // the action's time limit, and one that does await ends when the action is stopped.
 //

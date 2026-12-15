@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // An action's time limit holds for code that never waits. Such code keeps the action's timer from firing, so the
 // action also keeps its deadline: past it, `bot.interrupt_code` reads true inside the action, and the action is
 // reported as timed out however it ends.

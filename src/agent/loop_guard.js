@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // Puts a stop check at the top of every loop in model-written code.
 //
 // A loop that never awaits holds the thread: no timer can fire and no stop command can be read until it ends.
