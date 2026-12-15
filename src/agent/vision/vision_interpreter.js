@@ -4,22 +4,18 @@ import * as world from '../library/world.js';
 import fs from 'fs';
 import settings from '../settings.js';
 import { visionSettings } from './vision_settings.js';
+import { viewerLoadError } from './viewer_packages.js';
 
 const require = createRequire(import.meta.url);
 
-// The packages the camera draws with (prismarine-viewer, three and a headless WebGL canvas), an optional
-// install: `npm ci --omit=optional` leaves them out.
-export const VIEWER_PACKAGES = 'prismarine-viewer, three, canvas and node-canvas-webgl';
-
-// The camera is loaded only when vision is on, with the packages it draws with. Loaded synchronously
-// (require of an ES module), so the interpreter is ready as soon as it is made.
+// The camera is loaded only when vision is on, with the packages it draws with (an optional install,
+// viewer_packages.js). Loaded synchronously (require of an ES module), so the interpreter is ready as soon as it
+// is made.
 function loadCamera() {
     try {
         return require('./camera.js').Camera;
     } catch (cause) {
-        const error = new Error(`vision needs the optional packages ${VIEWER_PACKAGES}, which are not installed (${cause.message.split('\n')[0]}). Install them with npm install, without --omit=optional.`);
-        error.code = 'viewer_not_installed';
-        throw error;
+        throw viewerLoadError(cause, 'vision');
     }
 }
 

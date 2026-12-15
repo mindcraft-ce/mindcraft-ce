@@ -1,5 +1,6 @@
 import settings from '../settings.js';
 import { createRequire } from 'module';
+import { viewerLoadError } from './viewer_packages.js';
 
 const require = createRequire(import.meta.url);
 
@@ -11,7 +12,7 @@ export function addBrowserViewer(bot, count_id) {
     try {
         prismarineViewer = require('prismarine-viewer');
     } catch (error) {
-        console.error(`render_bot_view needs the optional package prismarine-viewer, which is not installed (${error.message.split('\n')[0]}). Install it with npm install, without --omit=optional.`);
+        console.error(viewerLoadError(error, 'render_bot_view').message);
         return;
     }
     prismarineViewer.mineflayer(bot, { port: 3000+count_id, firstPerson: true, });
