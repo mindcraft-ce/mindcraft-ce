@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // A Java test server goes with the script that started it (tests/helpers/test_servers.js), and one that doesn't
 // start is stopped and its folder removed (tests/live/vanilla_fixture.js). Stand-in processes play the server
 // and its script; no Minecraft server is started.

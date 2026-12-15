@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: CC0-1.0
 // A Java test server goes with the script that started it.
 //
 // The live scripts start a throwaway server as a child process and stop it when they are done. A server must not
