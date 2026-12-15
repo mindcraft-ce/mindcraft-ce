@@ -1,6 +1,8 @@
 import {spawn} from 'node:child_process';
 import {mkdirSync,writeFileSync,existsSync} from 'node:fs';
 import path from 'node:path';
+// Clears away the worlds of earlier runs (see the helper).
+import {pruneTestWorlds} from '../helpers/test_worlds.js';
 import {once} from 'node:events';
 export const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function waitFor(check,timeout=30000,detail=()=> '') {
@@ -12,6 +14,7 @@ export async function waitFor(check,timeout=30000,detail=()=> '') {
 }
 export async function vanillaFixture(port=55918) {
     const dir=path.resolve(`server_data/agent-verification-${Date.now()}-${port}`);
+    pruneTestWorlds();
     const jar=path.resolve(process.env.MC_TEST_SERVER_JAR||'server_data/local-test/server.jar');
     if(!existsSync(jar)) throw new Error('Set MC_TEST_SERVER_JAR to a Minecraft Java 1.21.11 server jar');
     mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,'eula.txt'),'eula=true\n');
