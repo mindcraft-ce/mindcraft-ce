@@ -1,9 +1,27 @@
 import { Vec3 } from 'vec3';
-import { Camera } from "./camera.js";
+import { createRequire } from 'module';
 import * as world from '../library/world.js';
 import fs from 'fs';
 import settings from '../settings.js';
 import { visionSettings } from './vision_settings.js';
+
+const require = createRequire(import.meta.url);
+
+// The packages the camera draws with (prismarine-viewer, three and a headless WebGL canvas), an optional
+// install: `npm ci --omit=optional` leaves them out.
+export const VIEWER_PACKAGES = 'prismarine-viewer, three, canvas and node-canvas-webgl';
+
+// The camera is loaded only when vision is on, with the packages it draws with. Loaded synchronously
+// (require of an ES module), so the interpreter is ready as soon as it is made.
+function loadCamera() {
+    try {
+        return require('./camera.js').Camera;
+    } catch (cause) {
+        const error = new Error(`vision needs the optional packages ${VIEWER_PACKAGES}, which are not installed (${cause.message.split('\n')[0]}). Install them with npm install, without --omit=optional.`);
+        error.code = 'viewer_not_installed';
+        throw error;
+    }
+}
 
 export class VisionInterpreter {
     constructor(agent, allow_vision) {
@@ -11,6 +29,14 @@ export class VisionInterpreter {
         this.allow_vision = allow_vision;
         this.fp = './bots/'+agent.name+'/screenshots/';
         if (allow_vision) {
+            let Camera;
+            try {
+                Camera = loadCamera();
+            } catch (error) {
+                this.cameraError = error;
+                console.error('Camera unavailable:', error.message);
+                return;
+            }
             const profile = agent.prompter?.profile || {};
             const options = visionSettings(profile, settings);
             if (!options.nativeVision) {

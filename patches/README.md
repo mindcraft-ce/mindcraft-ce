@@ -96,3 +96,9 @@ allows callers to distinguish Silk Touch from Fortune.
 
 Treat only actual air block names as invisible. A substring check for `air`
 also matched every `*_stairs` block, leaving staircases out of screenshots.
+
+## Applying them
+
+`npm install` and `npm ci` run `patches/apply.js` after installing, which runs patch-package over this folder:
+every patch must apply, or the install fails. A patch for an optional dependency left out of the install
+(`npm install --omit=optional`, today prismarine-viewer's) is passed over, since there is nothing to patch.

@@ -14,7 +14,7 @@ hide:
 
 - Many issues are caused by out-of-date node modules or patches, especially after updates. Run `npm run reinstall` to clean `node_modules` and reinstall the locked dependency tree.
 
-- **`npm install` fails with Python or C++ build errors**: This typically happens when building native modules like `gl`. Common solutions:
+- **`npm install` fails with Python or C++ build errors**: This typically happens when building native modules like `gl`. `gl` and `canvas` are needed only for vision and the browser view (`allow_vision`, `render_bot_view`), and are an optional install: a failed build of either is skipped, and `npm install --omit=optional` leaves them out altogether. If the install still stops, common solutions:
   - **Python not found** (macOS/Linux): If you see `python: command not found`, create a symlink: `sudo ln -s $(which python3) /usr/local/bin/python`
   - **C++20 errors or Node version issues**: Make sure you are using the supported Node 22 LTS release. You can switch versions with:
     ```bash
