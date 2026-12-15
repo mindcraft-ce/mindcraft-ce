@@ -92,6 +92,9 @@ export class Coder {
             try {
                 console.log('Executing code...');
                 await executionModule.main(this.agent.bot);
+                // Code the loop checks stopped returns as finished code does: it was stopped all the same.
+                if (this.agent.bot.interrupt_code)
+                    return null;
 
                 const code_output = this.agent.actions.getBotOutputSummary();
                 const summary = "Agent wrote this code: \n```" + this._sanitizeCode(code) + "```\nCode Output:\n" + code_output;

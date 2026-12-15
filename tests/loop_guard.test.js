@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { guardLoops, LOOP_CHECK } from '../src/agent/loop_guard.js';
+import { guardLoops, LOOP_CHECK, LOOP_CHECK_THROWS } from '../src/agent/loop_guard.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const src = file => JSON.stringify(new URL(`../src/agent/${file}`, import.meta.url).href);
@@ -51,7 +51,7 @@ test('every kind of loop gets the check at the top of its body', () => {
     ].join('\n');
     const guarded = guardLoops(body);
     assert.equal(count(guarded, LOOP_CHECK), 6);
-    for (const line of guarded.split('\n')) assert.match(line, /\{ if \(bot\.interrupt_code\) throw new Error\("Code interrupted\."\);/);
+    for (const line of guarded.split('\n')) assert.match(line, /\{ if \(bot\.interrupt_code\) return;/);
 });
 
 test('a loop body without braces gets them, and the code still means the same', async () => {
@@ -83,11 +83,33 @@ test('the checks go on the lines the loops are on, so line numbers still match',
         'loops in strings and comments are not loops');
 });
 
-test('a stopped loop throws, even when its body catches errors', async () => {
-    const guarded = guardLoops('let n = 0;\nwhile (true) { try { n++; } catch { /* keep going */ } }');
+test('a stopped loop leaves its function, even when its body catches errors', async () => {
+    const guarded = guardLoops('let n = 0;\nwhile (true) { try { n++; } catch { /* keep going */ } }\nreturn "went on";');
     const bot = { get interrupt_code() { return Date.now() > this.until; }, until: Date.now() + 20 };
     const run = new Function('bot', `return (async () => {\n${guarded}\n})();`);
-    await assert.rejects(run(bot), /Code interrupted/);
+    assert.equal(await run(bot), undefined, 'the code after the loop did not run');
+});
+
+test('a loop in a listener left behind ends that call quietly once the bot is stopped', () => {
+    // After a stop the flag stays up until the next action; a listener the code left on the bot still fires.
+    const guarded = guardLoops('bot.on("entityMoved", entity => { for (const key in entity) bot.seen.push(key); });');
+    const listeners = [];
+    const bot = { interrupt_code: false, seen: [], on: (_name, listener) => listeners.push(listener) };
+    new Function('bot', guarded)(bot);
+    listeners[0]({ id: 1 });
+    assert.deepEqual(bot.seen, ['id']);
+    bot.interrupt_code = true;
+    assert.doesNotThrow(() => listeners[0]({ id: 2 }), 'an error here would reach no one and stop the agent');
+    assert.deepEqual(bot.seen, ['id']);
+});
+
+test('a loop in a class static block, with no function to return from, throws', () => {
+    const guarded = guardLoops('class Counter { static { for (;;) Counter.n = 1; } }\nreturn Counter;');
+    assert.equal(guarded.split(LOOP_CHECK_THROWS).length - 1, 1);
+    assert.equal(guarded.split(LOOP_CHECK).length - 1, 0);
+    assert.throws(() => new Function('bot', guarded)({ interrupt_code: true }), /Code interrupted/);
+    const inMethod = guardLoops('class A { static { this.f = () => { while (true) {} }; } }');
+    assert.equal(inMethod.split(LOOP_CHECK).length - 1, 1, 'a function inside the block returns as usual');
 });
 
 test('code that does not parse is handed back as it was', () => {
@@ -160,5 +182,5 @@ test('a generated augment gets the checks in the module it is written to', async
     let written;
     coder._saveAndRegister = async (_name, source) => { written = source; return { name: 'spin' }; };
     await coder.generateAugment({ augment_name: 'spin', description: 'Spins.', parameters: [], task_context: '' });
-    assert.match(written, /while \(true\) \{ if \(bot\.interrupt_code\) throw new Error\("Code interrupted\."\);/);
+    assert.match(written, /while \(true\) \{ if \(bot\.interrupt_code\) return;/);
 });
