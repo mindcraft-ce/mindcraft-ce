@@ -1,7 +1,7 @@
 // Fair play as a module of the agent: when it is on, and what it sets up, right after the modes are.
 //
 // What it installs:
-//   1. On spawn (and on a respawn into another dimension): the perception service, and the fair query
+//   1. In each world and dimension the bot comes to: the perception service, and the fair query
 //      provider for world.js, so every search answers only from what the bot can see. With world memory on
 //      (memory/install.js, installed first), the perception is memory's, so a search also finds what the bot
 //      remembers seeing.
@@ -66,25 +66,23 @@ function setup(ctx) {
     };
     if (agent.worldMemory) {
         // World memory opens a perception for each world and dimension, under these same rules, and stops it.
-        agent.worldMemory.onPerception(perception => {
+        ctx.own(agent.worldMemory.onPerception(perception => {
+            handle.dimension = bot.game?.dimension ?? null;
+            seeWith(perception);
+        }));
+    } else {
+        // Each world and dimension the bot comes to gets a perception of its own, stopped when the bot leaves it.
+        ctx.at('scope', life => {
+            const perception = createPerception({ bot, rules: policy, ...perceptionOptions });
+            life.own(() => perception.stop());
             handle.dimension = bot.game?.dimension ?? null;
             seeWith(perception);
         });
-    } else {
-        // Each spawn may be a new dimension, which gets a perception of its own.
-        const onSpawn = () => {
-            const dimension = bot.game?.dimension ?? null;
-            if (handle.perception && handle.dimension === dimension) return;
-            handle.perception?.stop();
-            handle.dimension = dimension;
-            seeWith(createPerception({ bot, rules: policy, ...perceptionOptions }));
-        };
-        bot.on('spawn', onSpawn);
-        if (bot.entity?.position && bot.registry) onSpawn(); // already spawned (tests, late install)
-        bot.on('end', () => handle.perception?.stop());
+        ctx.listen(bot, 'end', () => handle.perception?.stop());
     }
 
     agent.fairPlay = handle;
+    ctx.own(() => { if (agent.fairPlay === handle) delete agent.fairPlay; });
     console.log(`[fair play] ${policy.mode} mode is on.`);
     if (config.allow_vision && !cameraIsFair(agent.prompter?.profile ?? {}, config))
         console.warn('[fair play] The camera is off (!lookAtPlayer, !lookAtPosition and native_vision): it draws dark caves and night as if in daylight.');

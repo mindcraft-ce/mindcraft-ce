@@ -68,20 +68,18 @@ export const worldMemory = defineModule({
 export const installWorldMemory = (agent, options) => agent.worldMemory ?? runAlone(worldMemory, agent, options);
 
 /**
- * Opens memory at every spawn into a new world or dimension, records what the bot sees, saves it, and adds what
+ * Opens memory in every world and dimension the bot comes to, records what the bot sees, saves it, and adds what
  * the bot noticed had changed to the result of the action it noticed it during. Listed before fair play
  * (src/agent/modules.js), so that fair play can see with memory's eyes.
  * @param {object} ctx - the module's context. Its options: `rules`, the rules of sight to record under (fair
  *   play's when it is on, else RECORDING_RULES); `memoryDir`, where each world's memory is kept;
- *   `perceptionOptions`, passed on to createPerception; `saveEveryMs`; `proc`, the process whose exit and stop
- *   signals make the last save (tests pass their own)
+ *   `perceptionOptions`, passed on to createPerception; `saveEveryMs`
  * @returns {object} the memory handle (also on agent.worldMemory)
  */
 function setup(ctx) {
-    const { agent } = ctx;
-    const { rules = null, memoryDir = null, perceptionOptions = {}, saveEveryMs = 60_000, proc = process } = ctx.options;
+    const { agent, bot } = ctx;
+    const { rules = null, memoryDir = null, perceptionOptions = {}, saveEveryMs = 60_000 } = ctx.options;
     const merged = { ...ctx.config, ...ctx.profile };
-    const bot = agent.bot;
     const policy = resolvePolicy(merged);
     const sight = rules ?? (policy.mode === 'off' ? RECORDING_RULES : policy);
     const worldDir = memoryDir ?? `./bots/${agent.name}/memory`;
@@ -112,45 +110,36 @@ function setup(ctx) {
     };
     Object.defineProperties(handle, Object.getOwnPropertyDescriptors(memoryQuestions(handle)));
 
-    // Each spawn may be a new dimension (or a new world identity), and each scope has its own memory.
-    const onSpawn = () => {
-        const scope = scopeOf(bot, merged);
-        if (handle.scope === scope && handle.perception) return;
-        handle.save({ budgetMs: Infinity });
+    /**
+     * Stops looking and saves everything. The kernel calls it when the world's stretch ends (another world is
+     * opened, or the module is taken off), and it is called at the end and when the bot's connection ends.
+     * Every save is synchronous, so it is written whole by the time this returns.
+     */
+    const close = () => {
         handle[RECORDER]?.stop();
         handle.perception?.stop();
+        handle.save({ budgetMs: Infinity });
+    };
+
+    // Every world and dimension has its own memory, opened when the bot comes to it, and closed by the kernel
+    // when the bot leaves it. A respawn in the same one is not a new scope, and changes nothing.
+    ctx.at('scope', life => {
+        const scope = scopeOf(bot, merged);
         handle.scope = scope;
         const { memory, recorder, perception } = attachWorldMemory({ bot, rules: sight, scope, baseDir: worldDir, perceptionOptions });
         Object.assign(handle, { [STORE]: memory, [RECORDER]: recorder, perception });
         recorder.start();
         perception.start();
+        life.own(close);
         for (const listener of perceptionListeners) listener(perception);
-    };
-    bot.on('spawn', onSpawn);
-    if (bot.entity?.position && bot.registry) onSpawn(); // already spawned (tests, late install)
-
-    const saveTimer = setInterval(() => handle.save(), saveEveryMs);
-    saveTimer.unref?.();
-    // The last save is made as the process ends. A bot's 'end' is not enough: agent.js ends the process on a
-    // disconnect before memory's own 'end' listener runs, and a stop (cleanKill, or the MindServer's SIGINT)
-    // ends it with no 'end' at all. Every save is synchronous, so one made on 'exit' is written whole. A stop
-    // signal is caught for the save and raised again, so the process still ends by that signal.
-    const saveAll = () => handle.save({ budgetMs: Infinity });
-    const onSignal = signal => { saveAll(); releaseProcess(); proc.kill(proc.pid, signal); };
-    const signals = { SIGINT: () => onSignal('SIGINT'), SIGTERM: () => onSignal('SIGTERM') };
-    const releaseProcess = () => {
-        proc.off('exit', saveAll);
-        for (const [signal, listener] of Object.entries(signals)) proc.off(signal, listener);
-    };
-    proc.on('exit', saveAll);
-    for (const [signal, listener] of Object.entries(signals)) proc.on(signal, listener);
-    bot.on('end', () => {
-        clearInterval(saveTimer);
-        releaseProcess();
-        handle[RECORDER]?.stop();
-        handle.perception?.stop();
-        saveAll();
     });
+
+    const saveTimer = ctx.every(saveEveryMs, () => handle.save());
+    saveTimer.unref?.();
+    // The last save: when the bot's connection ends, and at the agent's end, which comes without it when the
+    // agent is told to stop. The agent waits for the end before it lets the process go (agent.js `exit`).
+    ctx.listen(bot, 'end', close);
+    ctx.at('end', close);
 
     // What the bot noticed had changed is told with the result of the action it was doing at the time.
     if (agent.actions?.runAction) {
@@ -159,6 +148,7 @@ function setup(ctx) {
     }
 
     agent.worldMemory = handle;
+    ctx.own(() => { if (agent.worldMemory === handle) delete agent.worldMemory; });
     console.log('[world memory] On.');
     return handle;
 }

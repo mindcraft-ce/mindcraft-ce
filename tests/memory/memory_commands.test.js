@@ -17,6 +17,7 @@ import { SEARCH_HINT } from '../../src/agent/fairplay/commands.js';
 import { openMemory } from '../../src/agent/memory/store.js';
 import { scopeDir } from '../../src/agent/scope/files.js';
 import { installWorldMemory } from '../../src/agent/memory/install.js';
+import { kernelOf } from '../../src/agent/framework/index.js';
 import { namePlace, placesText, recallText, withNotes } from '../../src/agent/memory/commands.js';
 import { recorderOf, storeOf } from '../../src/agent/memory/handle.js';
 
@@ -242,33 +243,44 @@ test('with fair play off, world_memory still records only what was in view, and 
     }
 });
 
-test('what the bot saw since the last timed save is saved as the process ends, however it ends', () => {
-    // agent.js ends the process on a disconnect before memory's 'end' listener runs, and a stop ends it with no
-    // 'end' at all, so the last save is made on the process's own exit and stop signals.
-    const fakeProcess = () => Object.assign(new EventEmitter(), { pid: 4242, killed: [], kill(pid, signal) { this.killed.push([pid, signal]); } });
+test('what the bot saw since the last timed save is saved at the end, however the agent ends', async () => {
+    // A lost connection ends the bot; a stop (cleanKill, a stop signal) ends the agent with no bot 'end' at all.
+    // The agent waits for its modules' end before it lets the process go, and memory makes its last save there.
     const config = { fair_play: 'off', world_memory: true, host: 'localhost', port: 1 };
     const savedPlace = (memoryDir, name) => openMemory({ baseDir: memoryDir, scope: 'world:w5/overworld' }).places.byName(name);
+    const endings = {
+        'the agent\'s end': agent => kernelOf(agent).end({ deadlineMs: 1000 }),
+        'the bot\'s end': agent => agent.bot.emit('end'),
+    };
 
-    for (const ending of ['exit', 'SIGINT', 'SIGTERM']) {
-        const { agent, bot } = standing(`Ends-${ending}`, { worldIdentity: 'w5' });
+    for (const [ending, end] of Object.entries(endings)) {
+        const { agent } = standing('Ends', { worldIdentity: 'w5' });
         const memoryDir = mkdtempSync(path.join(tmpdir(), 'exit-memory-'));
-        const proc = fakeProcess();
-        installWorldMemory(agent, { config, memoryDir, proc, saveEveryMs: 3_600_000, perceptionOptions: { ...NO_BUDGETS } });
+        installWorldMemory(agent, { config, memoryDir, saveEveryMs: 3_600_000, perceptionOptions: { ...NO_BUDGETS } });
         recorderOf(agent).tick({ budgetMs: Infinity });
         getCommand('!namePlace').perform(agent, 'doorstep');
         assert.equal(savedPlace(memoryDir, 'doorstep'), null, 'nothing is on disk before the timer');
 
-        proc.emit(ending);
-        assert.equal(savedPlace(memoryDir, 'doorstep')?.name, 'doorstep', `saved on ${ending}`);
+        const ended = end(agent);
+        // The save is synchronous: it is whole by the time the end has been called. So it is made as well when
+        // nothing can be waited for, in a process that is going by itself (an uncaught error).
+        assert.equal(savedPlace(memoryDir, 'doorstep')?.name, 'doorstep', `saved at ${ending}`);
+        await ended;
         assert.equal(openMemory({ baseDir: memoryDir, scope: 'world:w5/overworld' }).cells.read(3, 1, 3), 'chest');
-        if (ending !== 'exit') {
-            assert.deepEqual(proc.killed, [[4242, ending]], 'the signal is raised again, so the process still ends by it');
-            assert.equal(proc.listenerCount(ending), 0, 'with nothing of memory left to catch it');
-        }
-        bot.emit('end');
-        assert.equal(proc.listenerCount('exit') + proc.listenerCount('SIGINT') + proc.listenerCount('SIGTERM'), 0,
-            'a bot that ends lets the process go');
+        kernelOf(agent).dispose();
     }
+});
+
+test('memory hooks nothing on the process: the agent\'s one exit is what waits for the last save', () => {
+    const { agent } = standing('NoHooks', { worldIdentity: 'w7' });
+    const before = ['exit', 'SIGINT', 'SIGTERM'].map(event => process.listenerCount(event));
+    installWorldMemory(agent, {
+        config: { fair_play: 'off', world_memory: true, host: 'localhost', port: 1 },
+        memoryDir: mkdtempSync(path.join(tmpdir(), 'no-hooks-memory-')), perceptionOptions: { ...NO_BUDGETS },
+    });
+    assert.deepEqual(['exit', 'SIGINT', 'SIGTERM'].map(event => process.listenerCount(event)), before);
+    kernelOf(agent).dispose();
+    assert.equal(agent.worldMemory, undefined, 'taken off the agent, memory leaves no handle on it');
 });
 
 test('world_memory left out or false opens nothing, and its commands are hidden', () => {
