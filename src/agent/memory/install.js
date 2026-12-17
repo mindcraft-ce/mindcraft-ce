@@ -12,6 +12,7 @@
 import { ask, defineModule, runAlone } from '../framework/index.js';
 import { PERCEPTION, SIGHT_RULES } from '../perception/points.js';
 import { WORLD_MEMORY } from './points.js';
+import { OPEN_BLOCK } from '../body/points.js';
 import { createPerception } from '../perception/perception.js';
 import { sightRules } from '../perception/rules.js';
 import { scopeOf } from '../scope/scope.js';
@@ -22,7 +23,9 @@ import { RECORDER, STORE, memoryQuestions } from './handle.js';
 
 /**
  * Opens the memory for a scope, and makes the recorder that fills it and the perception that answers
- * from it.
+ * from it. Nothing is started, and nothing is attached to the bot. Whoever calls this starts the two, and tells
+ * the recorder of each container the bot opens (`recorder.opened(block, window)`), as the module does from an
+ * observer of the bot's openBlock (`OPEN_BLOCK`, src/agent/body/points.js).
  * @param {object} options
  * @param {object} options.bot - the mineflayer bot, spawned
  * @param {object} options.rules - the rules of sight perception works under (perception/rules.js)
@@ -64,6 +67,10 @@ export const worldMemory = defineModule({
  * already is handed the handle it has. With fair play as well, on a bot already in the world, set the two up
  * together (`runTogether`, with the agent's list of modules): memory asks for the rules of sight as it opens a
  * world, and on such a bot it opens at once.
+ *
+ * The last save is made at the end of the agent's kernel, and when the bot's connection ends. An Agent comes to
+ * that end on every way out of its process; a host of its own calls `kernelOf(agent).end()` before it lets its
+ * process go.
  * @param {object} agent - the CE Agent, after initModes
  * @param {object} [options] - the module's options (see `setup`), and `config`, the settings to go by; the
  *   profile's own win
@@ -136,6 +143,12 @@ function setup(ctx) {
     // agent is told to stop. The agent waits for the end before it lets the process go (agent.js `exit`).
     ctx.listen(bot, 'end', close);
     ctx.at('end', close);
+
+    // Every way of opening a container block goes through the bot's openBlock, so one observer of it sees them
+    // all, and tells whichever recorder is open now.
+    ctx.observe(OPEN_BLOCK, ({ outcome, args, result }) => {
+        if (outcome === 'done') handle[RECORDER]?.opened(args[0], result);
+    });
 
     // What the bot noticed had changed is told with the result of the action it was doing at the time.
     if (agent.actions?.runAction) {

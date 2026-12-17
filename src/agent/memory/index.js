@@ -13,7 +13,8 @@ export { worldMemory as default } from './install.js';
 // Turning it on for an agent by hand.
 export { installWorldMemory, attachWorldMemory, RECORDING_RULES } from './install.js';
 // The pieces, for a host that puts them together its own way: the store, and the recorder that fills it from what
-// the bot sees.
+// the bot sees. Such a host tells the recorder of the containers the bot opens (`recorder.opened`), which the
+// module does for an agent; the recorder does not wrap the bot's openBlock itself.
 export { openMemory } from './store.js';
 export { createRecorder } from './recorder.js';
 // The commands that ask it, for the command list, and how they put what the bot remembers into words.

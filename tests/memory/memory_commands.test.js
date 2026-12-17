@@ -240,6 +240,28 @@ test('with fair play off, world_memory still records only what was in view, and 
     }
 });
 
+test('every container the bot opens is recorded, in whichever world it is, and its openBlock is its own again after', async () => {
+    const { agent, bot } = standing('Opens', { worldIdentity: 'w9' });
+    const window = { inventoryStart: 27, containerItems: () => [{ name: 'bread', count: 5 }] };
+    const openBlock = () => Promise.resolve(window);
+    bot.openBlock = openBlock;
+    const config = { fair_play: 'off', world_memory: true, host: 'localhost', port: 1 };
+    const handle = installWorldMemory(agent, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'opens-memory-')), perceptionOptions: { ...NO_BUDGETS } });
+
+    assert.equal(await bot.openBlock({ position: new Vec3(3, 1, 3) }), window, 'the caller gets its window');
+    assert.deepEqual(handle.contentsAt(3, 1, 3).items, { bread: 5 });
+
+    // Another dimension has a recorder of its own, and the same one observer tells it.
+    bot.game.dimension = 'the_nether';
+    bot.emit('spawn');
+    assert.equal(handle.contentsAt(3, 1, 3), null, 'nothing is remembered of this world yet');
+    await bot.openBlock({ position: new Vec3(3, 1, 3) });
+    assert.deepEqual(handle.contentsAt(3, 1, 3).items, { bread: 5 });
+
+    kernelOf(agent).dispose();
+    assert.equal(bot.openBlock, openBlock, 'with memory taken off, the bot\'s method is as it was');
+});
+
 test('fair play set up after world memory has opened a world says so, and is not left half on', () => {
     const { agent } = standing('Late', { worldIdentity: 'w8' });
     const config = { fair_play: 'strict', world_memory: true, host: 'localhost', port: 1 };
