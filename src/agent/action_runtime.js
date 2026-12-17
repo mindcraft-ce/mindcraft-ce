@@ -54,20 +54,26 @@ export class ActionManager {
             if (cancelledBeforeStart()) return this._cancelledBeforeStart();
             this.agent.clearBotLogs();
             const controller = new AbortController();
-            owner = {id: ++this.sequence, bot: this.agent.bot, controller, signal: controller.signal, cleanups:new Set()};
+            // The deadline is kept on the owner as well as in a timer: code that never waits keeps the timer from
+            // firing, but it still reads `bot.interrupt_code`, which turns true once the deadline has passed.
+            owner = {id: ++this.sequence, bot: this.agent.bot, controller, signal: controller.signal, cleanups:new Set(),
+                deadline: timeout > 0 ? Date.now() + timeout * 60000 : Infinity};
             this.owner = owner;
             this.executing = true;
             this.currentActionLabel = label;
             this.currentActionFn = fn;
             this.progress.reset();
         } finally { release(); }
-        const timer = timeout > 0 ? setTimeout(() => {
-            if (this.owner === owner) {
+        const timeUp = () => {
+            if (this.owner === owner && !owner.signal.aborted) {
                 owner.timedout = true;
                 owner.controller.abort(Object.assign(new Error(`Action timed out after ${timeout} minutes`), {code: 'timeout'}));
                 withoutAction(() => this.agent.requestInterrupt());
             }
-        }, timeout * 60000) : null;
+        };
+        // True when the action ended after its deadline but before its timer could fire; it is timed out all the same.
+        const overran = () => !owner.signal.aborted && Date.now() >= owner.deadline;
+        const timer = timeout > 0 ? setTimeout(timeUp, timeout * 60000) : null;
         this.agent.bot.emit('action_start', {action: label, id: owner.id});
         let abort;
         try {
@@ -79,13 +85,16 @@ export class ActionManager {
                     if (owner.signal.aborted) abort();
                 }),
             ]);
+            if (overran()) { timeUp(); throw owner.signal.reason; }
             // A resumable action that failed is not resumed: idle would run it again at once, and again after
             // that, failing each time.
             if (resume && value === false && this.resumeVersion === resumeVersion) this.cancelResume();
             const output = this.getBotOutputSummary();
             const result = value?.status ? value : toolResult(value === false ? 'failed' : 'ok', output);
             return this._finish(owner, result, output);
-        } catch (error) {
+        } catch (thrown) {
+            let error = thrown;
+            if (overran()) { timeUp(); error = owner.signal.reason; }
             const cancelled = owner.signal.aborted;
             if (!cancelled) {
                 if (resume && this.resumeVersion === resumeVersion) this.cancelResume();

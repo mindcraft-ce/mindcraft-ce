@@ -25,10 +25,15 @@ export function releaseAction(owner) {
 
 // A cancelled action may finish an awaited operation later. It must never start
 // another operation after a newer action has taken ownership of the bot.
+// An action past its deadline reads as interrupted too, so code that never waits, and
+// so never lets the action's timer fire, still sees that its time is up.
 export function guardBotActions(bot) {
     let interrupt = Boolean(bot.interrupt_code);
     Object.defineProperty(bot, 'interrupt_code', {configurable:true,
-        get() { return interrupt || Boolean(actionContext(bot)?.signal.aborted); },
+        get() {
+            const owner = actionContext(bot);
+            return interrupt || Boolean(owner?.signal.aborted) || Date.now() >= (owner?.deadline ?? Infinity);
+        },
         set(value) { if (!actionContext(bot)?.signal.aborted) interrupt = Boolean(value); },
     });
     for (const name of ['dig', 'equip', 'placeBlock', '_placeBlockWithOptions', 'activateBlock', 'look', 'lookAt', 'toss', 'tossStack',

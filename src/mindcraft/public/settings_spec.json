@@ -233,7 +233,7 @@
     "code_timeout_mins": {
         "type": "number",
         "description": "Number of minutes to allow code execution. -1 for no timeout",
-        "default": -1
+        "default": 10
     },
     "block_place_delay": {
         "type": "number",

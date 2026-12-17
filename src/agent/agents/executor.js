@@ -6,6 +6,7 @@ import { visionSettings } from '../vision/vision_settings.js';
 import * as skills from '../library/skills.js';
 import * as world from '../library/world.js';
 import { Vec3 } from 'vec3';
+import { guardLoops } from '../loop_guard.js';
 
 const log = createLogger('ExecutorAgent');
 
@@ -100,6 +101,8 @@ export class ExecutorCodeAgent {
 
     async _executeCode(functionBody) {
         if (!settings.allow_insecure_coding) throw new Error('Code execution is disabled');
+        // A loop that never awaits would hold the thread past every stop and time limit; each one checks for a stop.
+        functionBody = guardLoops(functionBody);
         const agent = this.agent;
         const bot = agent.bot;
 
