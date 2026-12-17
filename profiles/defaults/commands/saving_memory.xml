@@ -7,7 +7,7 @@
         <rules>
             - Prioritize preserving important facts, things you've learned, useful tips, and long term reminders.
             - Do Not record stats, inventory, or docs! Only save transient information from your chat history.
-            - You're limited to 500 characters, so be extremely brief and minimize words.
+            - You're limited to $MAX_MEMORY_CHARS characters, so be concise and minimize words.
             - Compress useful information.
         </rules>
     </instructions>
