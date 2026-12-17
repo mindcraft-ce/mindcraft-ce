@@ -21,10 +21,14 @@ export class History {
         this.memory = '';
 
         // Maximum number of messages to keep in context before saving chunk to memory
-        this.max_messages = settings.max_messages;
+        this.max_messages = settings.max_messages ?? 15;
+
+        // Length the model is asked to keep its memory summary under
+        this.max_memory_chars = settings.max_memory_chars ?? 4000;
 
         // Number of messages to remove from current history and save into memory
-        this.summary_chunk_size = 5; 
+        const percent_to_compact = 0.75;
+        this.summary_chunk_size = Math.max(1, Math.floor(this.max_messages * percent_to_compact));
         // chunking reduces expensive calls to promptMemSaving and appendFullHistory
         // and improves the quality of the memory summary
     }
@@ -36,11 +40,19 @@ export class History {
 
     async summarizeMemories(turns) {
         console.log("Storing memories...");
-        let memory = await this.agent.prompter.promptMemSaving(turns);
+        const new_memory = await this.agent.prompter.promptMemSaving(turns);
+        if (!new_memory || new_memory.trim().length === 0) {
+            console.warn('Memory summary came back empty, keeping the old memory.');
+            return this.memory;
+        }
 
-        if (memory.length > 500) {
-            memory = memory.slice(0, 500);
-            memory += '...(Memory truncated to 500 chars. Compress it more next time)';
+        let memory = new_memory;
+        // the model is asked for max_memory_chars. models tend to overshoot a little, and cutting right at the
+        // limit they were given would lose the end of nearly every summary, which is the newest information
+        const cutoff = Math.round(this.max_memory_chars * 1.5);
+        if (memory.length > cutoff) {
+            memory = memory.slice(0, cutoff);
+            memory += `...(Memory truncated to ${cutoff} chars. Compress it more next time)`;
         }
 
         return memory;
