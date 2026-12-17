@@ -138,6 +138,21 @@ test('recipes that share an ingredient draw on one count of it', async () => {
         { crafts: [{ recipe: 1, num: 2 }, { recipe: 0, num: 1 }], num: 3, limitingResources: ['charcoal', 'coal'] });
 });
 
+test('shared ingredients in different ratios use the combination that makes the most', async () => {
+    const { planCrafts } = await loadGameData();
+    // Real 1.21.11 magenta dye recipes: greedy takes blue+red+pink once, while the other two make two.
+    const recipes = [
+        { blue_dye: 1, red_dye: 1, pink_dye: 1 },
+        { blue_dye: 1, red_dye: 2, white_dye: 1 },
+        { purple_dye: 1, pink_dye: 1 },
+    ];
+    assert.deepEqual(planCrafts({ blue_dye: 1, red_dye: 2, pink_dye: 1, white_dye: 1, purple_dye: 1 }, recipes, 2),
+        { crafts: [{ recipe: 1, num: 1 }, { recipe: 2, num: 1 }], num: 2, limitingResources: [] });
+
+    const generic = planCrafts({ A: 7, B: 5, C: 6 }, [{ A: 3 }, { A: 2, B: 2 }, { A: 3, C: 1 }], 3);
+    assert.equal(generic.num, 3);
+});
+
 test('an ingredient the inventory does not list counts as none', async () => {
     const { planCrafts } = await loadGameData();
     assert.deepEqual(planCrafts({ oak_planks: 2 }, [{ birch_planks: 2 }, { oak_planks: 2 }], 2),
@@ -236,4 +251,13 @@ test('furnaces come from cobblestone and cobbled deepslate together', async () =
     assert.deepEqual(crafted, [['cobbled_deepslate', 2], ['cobblestone', 1]]);
     assert.equal(counts.furnace, 3);
     assert.match(bot.output, /Successfully crafted furnace, you now have 3 furnace\./);
+});
+
+test('magenta dye crafts from the two recipes that can together, not the greedy single one', async () => {
+    const mc = await loadGameData();
+    const { craftRecipe } = await import('../src/agent/library/skills.js');
+    const { bot, crafted, counts } = gameCrafter(mc, { blue_dye: 1, red_dye: 2, pink_dye: 1, white_dye: 1, purple_dye: 1 }, { table: true });
+    assert.equal(await craftRecipe(bot, 'magenta_dye', 2), true);
+    assert.deepEqual(crafted.map(([used]) => used).sort(), ['blue_dye+red_dye+white_dye', 'pink_dye+purple_dye']);
+    assert.ok(counts.magenta_dye >= 2);
 });

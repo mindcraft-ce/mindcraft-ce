@@ -558,7 +558,8 @@ export function calculateLimitingResource(availableItems, requiredItems, discret
  * planks, or torches from coal or charcoal. Each step takes the first recipe that can make all that is
  * still wanted, or else the one that can make the most, and the next step works from what is left. So one
  * recipe does it all when one can, and otherwise the others make up the rest. Recipes that share an
- * ingredient (the stick of a torch) draw on the same count of it.
+ * ingredient (the stick of a torch) draw on the same count of it. When sharing ingredients in different
+ * ratios makes that greedy choice fall short (magenta dye), it uses the combination that makes the most.
  * @template T - doesn't have to be an item. This could be any resource.
  * @param {Object.<T, number>} availableItems - The resources available; e.g, `{'oak_planks': 2, 'birch_planks': 4}`
  * @param {Object.<T, number>[]} recipes - The resources each recipe takes once, in the order to prefer them; e.g, `[{'oak_planks': 2}, {'birch_planks': 2}]`
@@ -594,10 +595,103 @@ export function planCrafts(availableItems, recipes, num) {
         for (const [name, count] of Object.entries(recipes[best]))
             left[name] = (left[name] ?? 0) - count * times;
     }
-    const limitingResources = made < num
-        ? [...new Set(recipes.map(required => limitOf(required).limitingResource).filter(name => name !== null))]
+    if (made >= num) return { crafts, num: made, limitingResources: [] };
+
+    // Greedy can choose the wrong recipe when recipes share ingredients in different ratios (magenta dye is
+    // one); keep the greedy plan unless an optimal plan makes more.
+    const best = bestCrafts(availableItems, recipes, num);
+    if (best.num <= made) {
+        const limitingResources = [...new Set(recipes.map(required => limitOf(required).limitingResource).filter(name => name !== null))];
+        return { crafts, num: made, limitingResources };
+    }
+    const remaining = { ...availableItems };
+    for (const step of best.crafts)
+        for (const [name, count] of Object.entries(recipes[step.recipe]))
+            remaining[name] = (remaining[name] ?? 0) - count * step.num;
+    const limitOfRemaining = required => calculateLimitingResource(
+        Object.fromEntries(Object.keys(required).map(name => [name, remaining[name] ?? 0])), required);
+    const limitingResources = best.num < num
+        ? [...new Set(recipes.map(required => limitOfRemaining(required).limitingResource).filter(name => name !== null))]
         : [];
-    return { crafts, num: made, limitingResources };
+    return { crafts: best.crafts, num: best.num, limitingResources };
+}
+
+/** The most crafts `num` allows when recipes share ingredients; recipes using none are independent. */
+function bestCrafts(availableItems, recipes, num) {
+    const entries = recipes.map(recipe => Object.entries(recipe).filter(([, count]) => count > 0));
+    const uses = new Map();
+    for (const recipe of entries)
+        for (const [name] of recipe) uses.set(name, (uses.get(name) ?? 0) + 1);
+    const sharedNames = [...uses].filter(([, count]) => count > 1).map(([name]) => name);
+    const sharedAt = new Map(sharedNames.map((name, i) => [name, i]));
+    const available = name => Math.max(0, Math.floor(Number(availableItems[name] ?? 0)));
+    const sharedLeft = sharedNames.map(available);
+    const independent = [];
+    const coupled = [];
+    entries.forEach((recipe, index) => {
+        let uniqueCap = Infinity;
+        const shared = [];
+        for (const [name, count] of recipe) {
+            if (sharedAt.has(name)) shared.push([sharedAt.get(name), count]);
+            else uniqueCap = Math.min(uniqueCap, Math.floor(available(name) / count));
+        }
+        const sharedCap = shared.reduce((cap, [at, count]) => Math.min(cap, Math.floor(sharedLeft[at] / count)), Infinity);
+        const max = Math.min(num, uniqueCap, sharedCap);
+        if (!(max > 0)) return;
+        if (shared.length) coupled.push({ index, max, shared });
+        else independent.push({ index, max });
+    });
+    const independentTotal = independent.reduce((sum, recipe) => sum + recipe.max, 0);
+    const target = Math.min(num, coupled.reduce((sum, recipe) => sum + recipe.max, 0));
+    const N = coupled.length;
+    const memo = new Map();
+    const solve = (i, remaining, avail) => {
+        if (i >= N || remaining <= 0) return 0;
+        const key = `${i}|${remaining}|${avail.join(',')}`;
+        const cached = memo.get(key);
+        if (cached !== undefined) return cached;
+        const recipe = coupled[i];
+        let maxTimes = Math.min(remaining, recipe.max);
+        for (const [at, count] of recipe.shared) maxTimes = Math.min(maxTimes, Math.floor(avail[at] / count));
+        let best = solve(i + 1, remaining, avail);
+        for (let times = maxTimes; times > 0 && best < remaining; times--) {
+            const next = avail.slice();
+            for (const [at, count] of recipe.shared) next[at] -= count * times;
+            best = Math.max(best, times + solve(i + 1, remaining - times, next));
+        }
+        memo.set(key, best);
+        return best;
+    };
+    const sharedMade = solve(0, target, sharedLeft);
+    const counts = [];
+    const allocate = (i, remaining, avail) => {
+        if (i >= N || remaining <= 0) return;
+        const goal = solve(i, remaining, avail);
+        if (goal <= 0) return;
+        const recipe = coupled[i];
+        let maxTimes = Math.min(remaining, recipe.max);
+        for (const [at, count] of recipe.shared) maxTimes = Math.min(maxTimes, Math.floor(avail[at] / count));
+        for (let times = maxTimes; times >= 0; times--) {
+            const next = avail.slice();
+            for (const [at, count] of recipe.shared) next[at] -= count * times;
+            if (times + solve(i + 1, remaining - times, next) === goal) {
+                if (times) counts.push({ recipe: recipe.index, num: times });
+                allocate(i + 1, remaining - times, next);
+                return;
+            }
+        }
+    };
+    allocate(0, target, sharedLeft);
+    const total = Math.min(num, sharedMade + independentTotal);
+    let wanted = total - sharedMade;
+    for (const recipe of [...independent].sort((a, b) => b.max - a.max || a.index - b.index)) {
+        if (wanted <= 0) break;
+        const times = Math.min(recipe.max, wanted);
+        if (times) counts.push({ recipe: recipe.index, num: times });
+        wanted -= times;
+    }
+    counts.sort((a, b) => a.recipe - b.recipe);
+    return { crafts: counts, num: total };
 }
 
 let loopingItems = new Set();
