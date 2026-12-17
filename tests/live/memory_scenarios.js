@@ -61,6 +61,7 @@ try {
     const { runTogether } = await import('../../src/agent/framework/index.js');
     const { MODULES } = await import('../../src/agent/modules.js');
     const { getCommand } = await import('../../src/agent/commands/index.js');
+    const { readByModel } = await import('../../src/agent/turn/result.js');
     const skills = await import('../../src/agent/library/skills.js');
     const { propsOfState } = await import('../../src/agent/memory/block_state.js');
 
@@ -123,7 +124,8 @@ try {
     assert.ok(storeOf(agent), 'world memory is on');
     assert.equal(Boolean(fair), FAIR_PLAY !== 'off', `fair play is ${FAIR_PLAY}`);
     const memory = () => storeOf(agent);
-    const act = (label, fn) => agent.actions.runAction(label, fn, { timeout: 1 });
+    // What an action's result reads as to the model: the result, with what the modules add in passing.
+    const act = async (label, fn) => readByModel(agent, await agent.actions.runAction(label, fn, { timeout: 1 }));
     const recall = what => getCommand('!recall').perform(agent, what);
     /** Lets the recorder finish the look-around it is in, and any it starts right after. */
     const settled = async () => { await delay(400); await waitFor(() => !recorderOf(agent).busy, 20000, () => 'the look-around never finished'); await delay(300); };

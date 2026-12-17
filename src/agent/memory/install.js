@@ -13,6 +13,7 @@ import { ask, defineModule, runAlone } from '../framework/index.js';
 import { PERCEPTION, SIGHT_RULES } from '../perception/points.js';
 import { WORLD_MEMORY } from './points.js';
 import { OPEN_BLOCK } from '../body/points.js';
+import { RESULT } from '../turn/points.js';
 import { createPerception } from '../perception/perception.js';
 import { sightRules } from '../perception/rules.js';
 import { scopeOf } from '../scope/scope.js';
@@ -80,7 +81,7 @@ export const installWorldMemory = (agent, options) => agent.worldMemory ?? runAl
 
 /**
  * Opens memory in every world and dimension the bot comes to, records what the bot sees, saves it, and adds what
- * the bot noticed had changed to the result of the action it noticed it during. Under rules of sight another
+ * the bot noticed had changed to the next result the model reads. Under rules of sight another
  * module answers (`SIGHT_RULES`), it records under those and its perception is the bot's (`PERCEPTION`).
  * @param {object} ctx - the module's context. Its options: `rules`, the rules of sight to record under whatever
  *   else is in force; `memoryDir`, where each world's memory is kept; `perceptionOptions`, passed on to
@@ -97,7 +98,7 @@ function setup(ctx) {
     const handle = {
         [STORE]: null, [RECORDER]: null,
         perception: null, scope: null, rules,
-        /** The action result with any change the bot noticed along the way added, once each. */
+        /** A result, or its words, with any change the bot noticed along the way added, once each. */
         withNotes: result => withNotes(result, handle[STORE]),
         /** Saves what the bot remembers. The timer's saves get a few milliseconds and carry on next time. */
         save({ budgetMs = 8 } = {}) {
@@ -150,11 +151,9 @@ function setup(ctx) {
         if (outcome === 'done') handle[RECORDER]?.opened(args[0], result);
     });
 
-    // What the bot noticed had changed is told with the result of the action it was doing at the time.
-    if (agent.actions?.runAction) {
-        const runAction = agent.actions.runAction.bind(agent.actions);
-        agent.actions.runAction = async (label, fn, options) => handle.withNotes(await runAction(label, fn, options));
-    }
+    // Any change the bot noticed along the way is added to the next result the model reads, once. Not to an
+    // action's result as it is made: a mode's action has a result too, which nobody reads.
+    ctx.intercept(RESULT, 'notes', (next, text) => handle.withNotes(next(text)));
 
     agent.worldMemory = handle;
     ctx.own(() => { if (agent.worldMemory === handle) delete agent.worldMemory; });

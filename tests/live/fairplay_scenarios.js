@@ -47,6 +47,7 @@ try {
     const { installFairPlay } = await import('../../src/agent/fairplay/install.js');
     const { SEARCH_HINT_NO_MEMORY: SEARCH_HINT } = await import('../../src/agent/fairplay/commands.js');
     const { getCommand } = await import('../../src/agent/commands/index.js');
+    const { readByModel } = await import('../../src/agent/turn/result.js');
     const skills = await import('../../src/agent/library/skills.js');
 
     bot = initBot(NAME);
@@ -69,7 +70,8 @@ try {
     agent.actions = new ActionManager(agent);
     bot.on('mining_progress', ({ message }) => agent.actions.reportProgress(message));
     initModes(agent);
-    const act = (label, fn) => agent.actions.runAction(label, fn, { timeout: 1 });
+    // What an action's result reads as to the model: the result, with what the modules add in passing.
+    const act = async (label, fn) => readByModel(agent, await agent.actions.runAction(label, fn, { timeout: 1 }));
     const rawName = (x, y, z) => bot.blockAt(new Vec3(x, y, z))?.name; // the test may peek at the truth; the bot may not
     const count = item => bot.inventory.items().filter(i => i.name === item).reduce((n, i) => n + i.count, 0);
 

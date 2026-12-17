@@ -242,9 +242,9 @@ each edition keeps them in a block entity of its own shape.
 - It imports nothing of fair play. As it opens a world it asks for the rules of sight in force (the
   `SIGHT_RULES` slot, which fair play answers) and records under them; its perception is then the one the bot
   goes by (the `PERCEPTION` slot), so fair play sees with memory's eyes.
-- Memory wraps `agent.actions.runAction` to add what the bot noticed to the result of the action. Fair play's
-  "not found means not seen" sentence goes right after the line it is about, so the two wrappers can run in
-  either order.
+- What the bot noticed is added to the next result the model reads (the `RESULT` pipeline, `turn/points.js`),
+  once. Fair play's "not found means not seen" sentence stands in the same pipeline, in a band of its own, right
+  after the line it is about. An action whose result nobody reads (a mode's) uses up no note.
 - The commands are in Mindcraft-CE's command list, and `isCommandHidden` hides them while world memory is off.
 
 Code outside the folder imports only `index.js`, and `kinds.js` and `block_state.js`, which only know about
@@ -269,7 +269,7 @@ holds nothing else:
 | `thingsWithin(min, max, {kinds, names})`, `findItem(query, from)`, `fieldsNear(from)` | Things in a box, containers holding an item, and fields of crops |
 | `viewTakenIn` | Whether memory has taken in all that is in view where the bot stands |
 | `perception`, `scope`, `rules` | Memory's perception, the world and dimension, and the rules of sight memory records under |
-| `withNotes(result)` | An action's result with any change the bot noticed along the way added, once each |
+| `withNotes(result)` | A result, or its words, with any change the bot noticed along the way added, once each |
 | `save({budgetMs})` | Saves what changed, the cells within `budgetMs`; memory saves on a timer, when the bot's connection ends and at the agent's end, so this is for a host that needs it sooner |
 
 **Tests.** `tests/memory/*.test.js` cover each layer, the recorder on hand-built worlds, and the commands.

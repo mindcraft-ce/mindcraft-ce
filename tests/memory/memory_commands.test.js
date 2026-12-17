@@ -20,6 +20,7 @@ import { openMemory } from '../../src/agent/memory/store.js';
 import { scopeDir } from '../../src/agent/scope/files.js';
 import { installWorldMemory, worldMemory } from '../../src/agent/memory/install.js';
 import { kernelFor, kernelOf } from '../../src/agent/framework/index.js';
+import { readByModel } from '../../src/agent/turn/result.js';
 import { namePlace, placesText, recallText, withNotes } from '../../src/agent/memory/commands.js';
 import { recorderOf, storeOf } from '../../src/agent/memory/handle.js';
 
@@ -124,6 +125,10 @@ test('a change note is added to an action result once, and never when there is n
     assert.equal(withNotes(result, memory), result, 'each note is passed on once');
     assert.equal(withNotes(result, null), result);
     assert.equal(withNotes('plain text', memory), 'plain text');
+    // A command's result is its words alone, and they get the note the same way.
+    const noticed = { changes: { fresh: () => [{ text: 'Noticed at a site near 20, 64, 2: Gone: chest 1.' }] } };
+    assert.equal(withNotes('You have reached the base.', noticed), 'You have reached the base.\nNoticed at a site near 20, 64, 2: Gone: chest 1.');
+    assert.equal(withNotes('', noticed), 'Noticed at a site near 20, 64, 2: Gone: chest 1.', 'a result with no words still carries the note');
 });
 
 /** A bot standing on a stone floor beside a chest, with a wall between it and some sand, and an agent round it. */
@@ -195,10 +200,12 @@ test('a search in vain and a change noticed both reach the model, each on a line
         let waiting = [{ text: 'Noticed at a site near 3, 1, 3: Gone: chest 1.' }];
         changes.fresh = () => { const out = waiting; waiting = []; return out; };
         reply = 'Could not find any sand in 64 blocks.';
-        const result = await agent.actions.runAction('action:search', async () => {});
-        assert.deepEqual(result.message.split('\n'), ['Could not find any sand in 64 blocks.' + SEARCH_HINT, 'Noticed at a site near 3, 1, 3: Gone: chest 1.'],
+        // A mode acts first, and nobody reads its result: the note is not spent on it.
+        assert.equal((await agent.actions.runAction('mode:torch_placing', async () => {})).message, reply, 'an action\'s own result is left as it is');
+        const result = readByModel(agent, (await agent.actions.runAction('action:search', async () => {})).message);
+        assert.deepEqual(result.split('\n'), ['Could not find any sand in 64 blocks.' + SEARCH_HINT, 'Noticed at a site near 3, 1, 3: Gone: chest 1.'],
             'the sentence that points at !recall follows the search, and the note has a line of its own');
-        assert.equal((await agent.actions.runAction('action:search', async () => {})).message.split('\n').length, 1, 'a note is told once');
+        assert.equal(readByModel(agent, (await agent.actions.runAction('action:search', async () => {})).message).split('\n').length, 1, 'a note is told once');
     } finally {
         bot.emit('end');
     }
@@ -234,7 +241,7 @@ test('with fair play off, world_memory still records only what was in view, and 
         // Nothing of fair play: world.js answers as the stock bot does.
         assert.equal(agent.fairPlay, undefined);
         assert.equal(worldQueries(bot).blockAt(bot, new Vec3(8, 1, 0))?.name, 'sand', 'world.js still sees the sand');
-        assert.equal((await agent.actions.runAction('action:test', async () => {})).message, 'done');
+        assert.equal(readByModel(agent, (await agent.actions.runAction('action:test', async () => {})).message), 'done');
     } finally {
         bot.emit('end');
     }

@@ -18,6 +18,7 @@ import { WORLD_QUERIES } from '../library/world_queries.js';
 import { withSearchHint } from './commands.js';
 import { WORLD_MEMORY } from '../memory/points.js';
 import { PERCEPTION, SIGHT_RULES } from '../perception/points.js';
+import { RESULT } from '../turn/points.js';
 
 /** Fair play, as a module of the agent (docs/framework.md). */
 export const fairPlay = defineModule({
@@ -52,11 +53,9 @@ function setup(ctx) {
     const policy = resolvePolicy({ ...config, ...ctx.profile });
     const bot = agent.bot;
 
-    // An empty-handed search gets one sentence explaining what "not found" means under fair play.
-    if (agent.actions?.runAction) {
-        const runAction = agent.actions.runAction.bind(agent.actions);
-        agent.actions.runAction = async (label, fn, options) => withSearchHint(await runAction(label, fn, options), { remembers: Boolean(ask(bot, WORLD_MEMORY)) });
-    }
+    // An empty-handed search gets one sentence explaining what "not found" means under fair play, where the
+    // model reads of it.
+    ctx.intercept(RESULT, 'hint', (next, text) => withSearchHint(next(text), { remembers: Boolean(ask(bot, WORLD_MEMORY)) }));
 
     const handle = {
         policy,

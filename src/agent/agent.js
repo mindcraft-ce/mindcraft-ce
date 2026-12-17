@@ -25,6 +25,7 @@ import { log, validateNameFormat, handleDisconnection } from './connection_handl
 import { pushPositionIfMoved } from './topography/service.js';
 import { Feed } from './topography/feed.js';
 import { listModules, startModules, endModules, endModulesNow } from './modules.js';
+import { readByModel } from './turn/result.js';
 
 /** The chat command that applies a profile's skin, or null when the profile doesn't set one. */
 export function skinCommand(profile) {
@@ -428,7 +429,7 @@ export class Agent {
                 used_command = true;
 
                 if (execute_res)
-                    await this.history.add('system', execute_res);
+                    await this.history.add('system', readByModel(this, execute_res));
                 else
                     break;
             }
