@@ -147,7 +147,7 @@ export const combat = {
         if (!enemy) return null;
         // (from m5c) walled in, nothing reaches the bot. without a weapon, or hurt, it does not break out to fight
         // what stands outside (an enemy against the wall counts as a clear path, being within a block)
-        const sheltered = typeof bot.blockAt === 'function' && skills.isSheltered(bot);
+        const sheltered = skills.isSheltered(bot);
         if (sheltered && (!skills.hasMeleeWeapon(bot) || bot.health < 14)) return null;
         // walled in, it stays in whatever its health: it comes out when it is told to do something
         const come_out = false;
@@ -169,7 +169,7 @@ export const combat = {
         // pathfinder finds those, and a bot that took one to a pack was among them with no way back. What is at
         // the end of such a way comes to the bot or stays where it is (world.isEasyPath)
         let path_clear = outmatched ? true : false;
-        if (!outmatched && enemy !== far_shooter && (typeof bot.blockAt !== 'function' || !skills.inMidAir(bot, enemy))) {
+        if (!outmatched && enemy !== far_shooter && !skills.inMidAir(bot, enemy)) {
             try {
                 path_clear = await world.isEasyPath(bot, enemy, enemy === archer_vis ? 3 : 1); // a far shooter is not walked to. (z1) an archer is dropped down to as before: it does not come to the bot
             } catch (err) { path_clear = false; }

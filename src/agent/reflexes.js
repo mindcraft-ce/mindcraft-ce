@@ -6,8 +6,9 @@ import { Vec3 } from 'vec3';
 import { onTick } from '../utils/tick.js';
 import { worldQueries } from './library/world_queries.js';
 
-// Every entity lookup goes through the fair-play provider, like the modes and skills do.
+// Every entity and local block lookup goes through the fair-play provider, like the modes and skills do.
 const knownEntities = bot => worldQueries().entities(bot);
+const localBlock = (bot, pos) => (worldQueries().believedAt ?? worldQueries().blockAt)(bot, pos);
 
 const installed = new WeakSet();
 
@@ -57,8 +58,8 @@ function watchHollows(bot) {
         if (bot.game?.gameMode === 'creative' || bot.game?.gameMode === 'spectator') return;
         if (!way_out) {
             // a side with room over it for the bot, and nothing bad to come down in
-            const free = (x, y, z) => { const block = bot.blockAt(new Vec3(x, y, z), false); return !block || block.boundingBox !== 'block'; };
-            const bad = (x, y, z) => { const name = bot.blockAt(new Vec3(x, y, z), false)?.name; return name === 'lava' || name === 'fire' || HOLLOW.includes(name); };
+            const free = (x, y, z) => { const block = localBlock(bot, new Vec3(x, y, z)); return !!block && block.boundingBox !== 'block'; };
+            const bad = (x, y, z) => { const name = localBlock(bot, new Vec3(x, y, z))?.name; return name === 'lava' || name === 'fire' || HOLLOW.includes(name); };
             const side = SIDES.find(([dx, dz]) => free(cell.x + dx, cell.y + 1, cell.z + dz) && free(cell.x + dx, cell.y + 2, cell.z + dz) && free(cell.x, cell.y + 2, cell.z) &&
                 !bad(cell.x + dx, cell.y, cell.z + dz) && !bad(cell.x + dx, cell.y - 1, cell.z + dz));
             if (!side) return;
@@ -224,28 +225,38 @@ function watchProjectiles(bot) {
     // A meal or a bow started then is ignored by the server, with nothing ever lowering the shield again.
     let meal = false;       // a meal is being eaten
     let main_at = 0;        // when the main hand's item was last put to use
-    const activate = bot.activateItem, deactivate = bot.deactivateItem;
-    if (typeof activate === 'function') {
-        bot.activateItem = (offHand = false) => {
-            // a bow while the shield is up: the server would ignore it, so the shield comes down first
-            if (!offHand && off_hand && typeof deactivate === 'function') deactivate.call(bot);
-            off_hand = !!offHand;
-            if (!offHand) { mine = false; main_at = Date.now(); }
-            return activate.call(bot, offHand);
-        };
-    }
-    if (typeof deactivate === 'function') {
-        bot.deactivateItem = () => { mine = false; off_hand = false; main_at = 0; return deactivate.call(bot); };
-    }
-    // mineflayer's consume starts the meal itself, not through bot.activateItem
-    const consume = bot.consume;
-    if (typeof consume === 'function') {
-        bot.consume = async () => {
-            if (off_hand && typeof deactivate === 'function') deactivate.call(bot);
-            off_hand = false; mine = false; meal = true;
-            try { return await consume.call(bot); } finally { meal = false; }
-        };
-    }
+    // installReflexes runs before mineflayer injects its inventory plugin on inject_allowed, when
+    // activateItem/deactivateItem/consume do not exist on the bot yet. Wrap them as soon as they are present:
+    // immediately on a bot that already has them (tests, late installs), otherwise when injection finishes.
+    const methods = { activate: null, deactivate: null, consume: null };
+    const wrapItemMethods = () => {
+        if (!methods.activate && typeof bot.activateItem === 'function') {
+            const original = methods.activate = bot.activateItem;
+            bot.activateItem = (offHand = false) => {
+                // a bow while the shield is up: the server would ignore it, so the shield comes down first
+                if (!offHand && off_hand && typeof methods.deactivate === 'function') methods.deactivate.call(bot);
+                off_hand = !!offHand;
+                if (!offHand) { mine = false; main_at = Date.now(); }
+                return original.call(bot, offHand);
+            };
+        }
+        if (!methods.deactivate && typeof bot.deactivateItem === 'function') {
+            const original = methods.deactivate = bot.deactivateItem;
+            bot.deactivateItem = () => { mine = false; off_hand = false; main_at = 0; return original.call(bot); };
+        }
+        // mineflayer's consume starts the meal itself, not through bot.activateItem
+        if (!methods.consume && typeof bot.consume === 'function') {
+            const original = methods.consume = bot.consume;
+            bot.consume = async () => {
+                if (off_hand && typeof methods.deactivate === 'function') methods.deactivate.call(bot);
+                off_hand = false; mine = false; meal = true;
+                try { return await original.call(bot); } finally { meal = false; }
+            };
+        }
+    };
+    wrapItemMethods();
+    if (!methods.activate || !methods.deactivate || !methods.consume)
+        bot.once?.('inject_allowed', wrapItemMethods);
 
     // The server sends a projectile's place only now and then (an arrow's once a second, a fireball's twice) and
     // mineflayer does not move it in between, so where it is has to be worked out: from the speed it was thrown
@@ -386,7 +397,7 @@ function watchHazards(bot) {
         const typeAt = (x, y, z) => bot.world.getBlockType(new Vec3(x, y, z));
         const lava = bot.registry.blocksByName?.lava?.id;
         if (lava === undefined) return;
-        const open = (x, y, z) => { const block = bot.blockAt(new Vec3(x, y, z), false); return !block || block.boundingBox !== 'block'; };
+        const open = (x, y, z) => { const block = localBlock(bot, new Vec3(x, y, z)); return !!block && block.boundingBox !== 'block'; };
         const deadly = (x, z) => {
             if (typeAt(x, fy, z) === lava || typeAt(x, fy + 1, z) === lava) return true;
             if (dryPathing) return false;
@@ -396,13 +407,13 @@ function watchHazards(bot) {
         };
         const safePushTo = (tx, tz) => {
             for (const dy of [-1, 0, 1]) {
-                const b = bot.blockAt(new Vec3(tx, fy + dy, tz), false);
+                const b = localBlock(bot, new Vec3(tx, fy + dy, tz));
                 if (b && HAZARD_NAMES.has(b.name)) return false;
             }
             if (!entity.isInWater) {
                 // never shove a bot off a narrow bridge or cliff
-                const floor1 = bot.blockAt(new Vec3(tx, fy - 1, tz), false);
-                const floor2 = bot.blockAt(new Vec3(tx, fy - 2, tz), false);
+                const floor1 = localBlock(bot, new Vec3(tx, fy - 1, tz));
+                const floor2 = localBlock(bot, new Vec3(tx, fy - 2, tz));
                 if (floor1?.boundingBox !== 'block' && floor2?.boundingBox !== 'block') return false;
             }
             return true;
@@ -441,13 +452,13 @@ function watchHazards(bot) {
         const sneakingNow = bot.getControlState?.('sneak');
         if (wasSneaking && !sneakingNow && entity.onGround && !entity.isInWater && !entity.isInLava && !bot.getControlState?.('jump')) {
             const pos = entity.position;
-            const underCenter = bot.blockAt(pos.offset(0, -0.1, 0), false);
+            const underCenter = localBlock(bot, pos.offset(0, -0.1, 0));
             if (!underCenter || underCenter.boundingBox !== 'block') {
                 // Check whether there is a dangerous drop (>=3 blocks) or lava under the bot's center
                 const fx = Math.floor(pos.x), fy = Math.floor(pos.y), fz = Math.floor(pos.z);
                 let dangerous = true;
                 for (let dy = 1; dy <= 3; dy++) {
-                    const b = bot.blockAt(new Vec3(fx, fy - dy, fz), false);
+                    const b = localBlock(bot, new Vec3(fx, fy - dy, fz));
                     if (b?.name === 'lava' || b?.name === 'fire') { dangerous = true; break; }
                     if (b && b.boundingBox === 'block') { dangerous = false; break; }
                 }

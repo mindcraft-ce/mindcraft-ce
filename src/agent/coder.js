@@ -80,6 +80,16 @@ export class Coder {
         this.sandbox = null;
         this.abandoned_answer = null; // a request for code that was interrupted and has not come back yet
         mkdirSync('.' + this.fp, { recursive: true });
+        this.prewarm_promise = this._prewarmEslint();
+    }
+
+    async _prewarmEslint() {
+        try {
+            const eslint = new ESLint();
+            await eslint.lintText('let mindcraft_eslint_prewarm = 0;\n');
+        } catch (err) {
+            console.warn('ESLint pre-warm failed (linting may fail later):', err.message);
+        }
     }
 
     /**
@@ -215,6 +225,7 @@ export class Coder {
     }
     
     async _lintCode(code) {
+        await this.prewarm_promise;
         let result = '#### CODE ERROR INFO ###\n';
         const codeNoComments = code.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
         const skillRegex = /((?:skills|world)\.(.*?))\(/g;
@@ -233,8 +244,14 @@ export class Coder {
             return result;
         }
 
-        const eslint = new ESLint();
-        const results = await eslint.lintText(code);
+        let results;
+        try {
+            const eslint = new ESLint();
+            results = await eslint.lintText(code);
+        } catch (err) {
+            console.warn('Linter infrastructure error, skipping lint gate:', err.message);
+            return null;
+        }
         const codeLines = code.split('\n');
         const exceptions = results.map(r => r.messages).flat();
 

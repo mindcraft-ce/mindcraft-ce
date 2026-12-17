@@ -36,12 +36,18 @@ export class Agent {
     // Where Cartography's map feed takes its chunks from (the `source` option in topography/feed.js).
     // Set before start(); null keeps the default, the columns the server has sent the bot.
     feedSource = null;
+    // What players said within settings.listen_cooldown of each other, waiting to be answered together.
+    player_messages = [];
+    player_message_timer = null;
 
     async start(load_mem=false, init_message=null, count_id=0, note=null) {
         this.last_sender = null;
         this.count_id = count_id;
         this.prompting = 0;
         this._disconnectHandled = false;
+        if (this.player_message_timer) clearTimeout(this.player_message_timer);
+        this.player_messages = [];
+        this.player_message_timer = null;
 
         // Initialize components
         this.actions = new ActionManager(this);
@@ -156,10 +162,10 @@ export class Agent {
         ];
         
         const respondFunc = async (username, message) => {
-            if (message === "") return;
-            if (username === this.name) return;
-            if (settings.only_chat_with.length > 0 && !settings.only_chat_with.includes(username)) return;
             try {
+                if (message === "") return;
+                if (username === this.name) return;
+                if (settings.only_chat_with.length > 0 && !settings.only_chat_with.includes(username)) return;
                 if (ignore_messages.some((m) => message.startsWith(m))) return;
 
                 this.shut_up = false;
@@ -171,7 +177,7 @@ export class Agent {
                 }
                 else {
                     let translation = await handleEnglishTranslation(message);
-                    this.handleMessage(username, translation);
+                    await this.gatherMessage(username, translation);
                 }
             } catch (error) {
                 console.error('Error handling message:', error);
@@ -182,10 +188,12 @@ export class Agent {
 
         this.bot.on('whisper', respondFunc);
         
-        this.bot.on('chat', (username, message) => {
+        this.bot.on('chat', (username, message, translate) => {
+            // output of another player's command, like "[steve: Set the time to 1000]", looks like chat from them
+            if (translate === 'chat.type.admin') return;
             if (serverProxy.getNumOtherAgents() > 0) return;
             // only respond to open chat messages when there are no other agents
-            respondFunc(username, message);
+            void respondFunc(username, message).catch(error => console.error('Error handling message:', error));
         });
 
         // Set up auto-eat
@@ -460,25 +468,55 @@ export class Agent {
             to_translate = to_translate.substring(0, translate_up_to);
             remaining = message.substring(translate_up_to);
         }
-        message = (await handleTranslation(to_translate)).trim() + " " + remaining;
+        message = [(await handleTranslation(to_translate)).trim(), remaining].filter(part => part).join(' ');
         // newlines are interpreted as separate chats, which triggers spam filters. replace them with spaces
         message = message.replaceAll('\n', ' ');
         // a long message goes out in pieces, and a piece starting with '/' would run as a command.
         // mineflayer cuts chat every 256 characters, or 100 on versions before 1.11.
         message = keepChatPiecesPlain(message, this.bot.supportFeature?.('lessCharsInChat') ? 100 : 256);
+        const limit = settings.max_ingame_chat_chars;
+        const inGameMessage = message.length > limit && limit > 0
+            ? message.substring(0, limit - 3) + '...' : message;
 
         if (settings.only_chat_with.length > 0) {
             for (let username of settings.only_chat_with) {
-                this.bot.whisper(username, message);
+                this.bot.whisper(username, inGameMessage);
             }
+            sendOutputToServer(this.name, message);
         }
         else {
             if (settings.speak) {
                 speak(to_translate, this.prompter.profile.speak_model);
             }
-            if (settings.chat_ingame) {this.bot.chat(message);}
+            if (settings.chat_ingame) {this.bot.chat(inGameMessage);}
             sendOutputToServer(this.name, message);
         }
+    }
+
+    /**
+     * Takes what a player said. The model is asked settings.listen_cooldown milliseconds after the first message,
+     * with everything said in that time before it as one prompt, so several messages in a row cost one answer.
+     * A typed !command is not held back, and with a cooldown of 0 nothing is.
+     */
+    async gatherMessage(source, message) {
+        const cooldown = settings.listen_cooldown ?? 1000;
+        if (!(cooldown > 0) || containsCommand(message))
+            return await this.handleMessage(source, message);
+        this.player_messages ??= [];
+        this.player_messages.push({ source, message });
+        this.player_message_timer ??= setTimeout(async () => {
+            this.player_message_timer = null;
+            const messages = this.player_messages.splice(0);
+            const last = messages.pop();
+            if (!last) return;
+            try {
+                // earlier messages go into history as they were said; the last one is what gets answered
+                for (const m of messages) await this.history.add(m.source, m.message);
+                await this.handleMessage(last.source, last.message);
+            } catch (error) {
+                console.error('Error handling message:', error);
+            }
+        }, cooldown);
     }
 
     startEvents() {
@@ -535,6 +573,8 @@ export class Agent {
                 console.log('Agent died: ', message);
                 let death_pos = this.bot.entity.position;
                 this.memory_bank.rememberPlace('last_death_position', death_pos.x, death_pos.y, death_pos.z);
+                try { await this.history.save(); }
+                catch (error) { console.error('Error saving history after death:', error); }
                 let death_pos_text = null;
                 if (death_pos) {
                     death_pos_text = `x: ${death_pos.x.toFixed(2)}, y: ${death_pos.y.toFixed(2)}, z: ${death_pos.z.toFixed(2)}`;

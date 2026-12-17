@@ -79,7 +79,8 @@ export class Camera extends EventEmitter {
         this.viewerVersion = this.nativeVision ? assertSupportedViewerVersion(this.bot.version) : null;
         this.canvas = createCanvas(this.width, this.height);
         this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas });
-        this.viewer = new Viewer(this.renderer);
+        // each meshing worker keeps its own copy of the world and block data, about 350 MB, so use one
+        this.viewer = new Viewer(this.renderer, 1);
         this.closed = false;
         this.initError = null;
         // The viewer starts a tween for every move of every entity, and only viewer.update() ends and

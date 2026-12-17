@@ -3,6 +3,9 @@
 node_modules/
 code_records/
 scratch.js
+scratch/
+claude.md
+human_goals.md
 bots/**/action-code/**
 bots/**/
 keys.json

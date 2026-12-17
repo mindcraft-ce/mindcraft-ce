@@ -19,7 +19,8 @@ test('!entities lists a grown villager with no job as unemployed', () => {
     const entities = { 1: villager(1, { 16: false }), 2: villager(2, {}) };
     const bot = { username: 'Bot', entity: { position: new Vec3(0, 64, 0) }, entities, players: {} };
     const text = getCommand('!entities').perform({ name: 'Bot', bot });
-    assert.match(text, /Adults: \(1:Unemployed L1\), \(2:Unemployed L1\)/);
+    assert.match(text, /id 1 \(Unemployed L1\) at \(1, 64, 0\), 1 away/);
+    assert.match(text, /id 2 \(Unemployed L1\) at \(2, 64, 0\), 2 away/);
 });
 
 // From 26.1, entry 18 counts down while a villager shakes its head: a number, and not a job.
@@ -37,6 +38,6 @@ test('!entities lists a baby villager as a baby, which cannot trade', () => {
     };
     const bot = { username: 'Bot', entity: { position: new Vec3(0, 64, 0) }, entities, players: {} };
     const text = getCommand('!entities').perform({ name: 'Bot', bot });
-    assert.match(text, /Adults: \(1:Librarian L2\)/);
-    assert.match(text, /Baby IDs: 2 \(babies cannot trade\)/);
+    assert.match(text, /id 1 \(Librarian L2\) at \(1, 64, 0\), 1 away/);
+    assert.match(text, /id 2 \(baby, cannot trade\) at \(2, 64, 0\), 2 away/);
 });
