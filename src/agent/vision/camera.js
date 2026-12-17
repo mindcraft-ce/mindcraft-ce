@@ -134,10 +134,10 @@ export class Camera extends EventEmitter {
             }
         }
         const worldView = new WorldView(this.bot.world, this.viewDistance, center);
+        this.worldView = worldView;
         this.viewer.listen(worldView);
         worldView.listenToBot(this.bot);
         await worldView.init(center);
-        this.worldView = worldView;
     }
 
     async capture() {
