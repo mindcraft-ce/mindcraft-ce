@@ -14,16 +14,14 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { vanillaFixture, delay, waitFor } from './vanilla_fixture.js';
+import { GAME_VERSION } from '../helpers/game_version.js';
 
-export { delay, waitFor };
+export { delay, waitFor, GAME_VERSION };
 
 const option = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
 /** The edition this run is for: `--edition=`, else MC_TEST_EDITION, else Java. */
 export const EDITION = (option('edition') ?? process.env.MC_TEST_EDITION ?? 'java').toLowerCase();
-
-/** The game version the bot is told to speak: the version of the server jar in MC_TEST_SERVER_JAR. */
-export const GAME_VERSION = process.env.MC_TEST_VERSION || '1.21.11';
 
 /** The height a player's feet are at on the flat world's grass. */
 export const GROUND_Y = -60;
