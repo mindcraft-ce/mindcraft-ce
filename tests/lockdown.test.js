@@ -7,3 +7,10 @@ test('SES lockdown wrapper invokes the SES global and is idempotent', () => {
     assert.doesNotThrow(() => secureLockdown());
     assert.doesNotThrow(() => secureLockdown());
 });
+
+test('generated code gets a blocked harden endowment', async () => {
+    const { makeCompartment } = await import('../src/agent/library/lockdown.js');
+    secureLockdown();
+    const compartment = makeCompartment({});
+    assert.throws(() => compartment.evaluate('harden({})'), /harden is not available in generated code/);
+});
