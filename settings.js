@@ -169,7 +169,8 @@ const settings = {
 
     // Optional Cartography map service (https://github.com/milkucha/cartography-service).
     // Off by default. The bot forwards chunks it loads and can read a short terrain summary into
-    // its prompt; only the Overworld is mapped. Profiles can override every value below.
+    // its prompt; only the Overworld is mapped. Profiles can override every value below except those
+    // marked settings.js only.
     "cartography_enabled": false,
     "cartography_service_url": "", // empty uses CARTOGRAPHY_SERVICE_URL, then http://127.0.0.1:8090
     "cartography_token": "", // bearer token for the service, if it needs one
@@ -180,10 +181,10 @@ const settings = {
     "topography_far_line": true,
     "topography_routing": true, // route far go-to targets over the map (needs cartography_enabled)
     "topography_handback": {}, // change when a routed trip hands back, e.g. { "lowHealth": 4, "playerNear": null }; null or false turns a check off
-    "topography_max_chars": 1200,
-    "topography_render_chunks": 16,
-    "topography_perception_materials": false,
-    "topography_perception_timeout_ms": 1500,
+    "topography_max_chars": 1200, // settings.js only
+    "topography_render_chunks": 16, // settings.js only
+    "topography_perception_materials": false, // settings.js only
+    "topography_perception_timeout_ms": 1500, // settings.js only
 
     "log_all_prompts": false, // log ALL prompts to file
 };

@@ -33,54 +33,6 @@ Mindcraft CE is an experimental fork of Mindcraft with its own features and chan
 > [!Warning]
 > Some of the new features may not work right, proceed at your own risk. If you encounter problems, consider contributing by submitting a pull request to the corresponding branch.
 
-## Cartography
-
-Optional support for [Cartography for Mindcraft-CE](https://github.com/milkucha/cartography-service), a small
-local map service (Python, standard library only). The bot forwards the chunks it loads; the service builds a
-terrain map from them. With it, the bot gets a short terrain summary in its prompt (`$TOPOGRAPHY`) and map
-commands (`!topography`, `!overview`, `!flatAreas`, `!shoreline`, `!landforms`, `!area_composition`,
-`!bridgeSpan`, `!mapRecall`), which native tool calling exposes as tools, and long-range routing for
-`!goToCoordinates` and `!goToRememberedPlace`. It needs no server mod or world save,
-and the bot only knows what it has seen. Only the Overworld is mapped: chunks from other dimensions are sent
-with their own dimension and ignored by the service, and the map commands answer that terrain data is
-Overworld-only.
-
-**Off by default.** To use it, start the service and enable it in `settings.js` or a profile:
-
-```powershell
-python main.py --name my-world      # in the cartography-service checkout
-```
-```json
-{ "cartography_enabled": true, "cartography_service_url": "http://127.0.0.1:8090" }
-```
-
-The service URL is resolved per agent: the profile's `cartography_service_url`, then the
-`CARTOGRAPHY_SERVICE_URL` environment variable, then `settings.js`, then `http://127.0.0.1:8090`. Give each
-bot its own URL in its profile to point bots at different services (different worlds, or a remote service);
-a profile `cartography_token` is sent as the bearer token for that service (a profile with its own URL
-never sends the global token). `topography_perception`,
-`topography_feed` (`bot` or `off`), `topography_routing`, `topography_handback` and `topography_debug` can also be
-set per profile.
-
-**Routing.** With `topography_routing` on (the default once Cartography is enabled), `!goToCoordinates` and
-`!goToRememberedPlace` ask the service for a route (`GET /route`) when the target is far (its chunk is not
-loaded, or it is 96 blocks or more away) and walk it waypoint by waypoint with the ordinary pathfinder,
-re-planning at each one. The route only uses ground the bot has seen, goes around wide water and cliffs, and
-follows a shoreline when water blocks the way (at most 150 blocks without progress per side, 600 per trip).
-The trip hands back to the model, with a short report, when something needs a decision: damage, low health
-or food, a player nearby or speaking, a known place or settlement, nightfall on a long trip, a much longer
-reroute, the edge of the explored map, or a route that cannot be walked. `topography_handback` changes those
-limits: its keys are those of `HANDBACK` in `src/agent/library/route_travel.js`, a number replaces the
-default, and `null` or `false` turns that check off (for example `{ "lowHealth": 4, "playerNear": null }`).
-Near targets, other dimensions, and
-a service that cannot be reached use plain pathfinding as before. While a routed trip runs it does the
-`unstuck` mode's job itself (same 20 s threshold, same 3-block move away) and re-plans from there instead of
-being cancelled: at most twice per trip, and a bot stuck again within 10 blocks of an earlier spot is handed
-back to the `unstuck` mode as usual. `!stop`, other modes and death stop a routed trip as they stop any action.
-Cheat-mode commands with a known destination height keep their usual teleport behavior. Set `topography_routing: false` to keep Cartography without routing.
-
-Results and architecture are in the [service README](https://github.com/milkucha/cartography-service).
-
 ## Develop
 
 `develop` is the default branch and includes the agent system described below.
@@ -140,6 +92,29 @@ Default prompts remain in `_default.json`; XML templates are under `profiles/def
 - 🐳 Docker support with improved container configuration
 - 📊 Multi-agent MineCollab framework
 - 🌐 OpenRouter-compatible model configuration
+
+## Cartography
+
+Optional support for [Cartography for Mindcraft-CE](https://github.com/milkucha/cartography-service), a small
+local map service (Python, standard library only). The bot sends it the chunks it loads, and the service builds
+a terrain map of the Overworld from what the bot has seen. With it, the bot gets:
+
+- a short terrain summary in its prompt (`$TOPOGRAPHY`)
+- map commands: `!topography`, `!overview`, `!flatAreas`, `!shoreline`, `!landforms`, `!area_composition`,
+  `!bridgeSpan` and `!mapRecall`
+- long-range routing for `!goToCoordinates` and `!goToRememberedPlace`
+
+It is off by default. Start the service, then enable it in `settings.js` or a profile:
+
+```bash
+python main.py --name my-world   # in the cartography-service checkout
+```
+```json
+{ "cartography_enabled": true, "cartography_service_url": "http://127.0.0.1:8090" }
+```
+
+See [docs/cartography.md](docs/cartography.md) for per-bot settings and how routing works, and the
+[service README](https://github.com/milkucha/cartography-service) for the service itself.
 
 # Getting Started
 ## Requirements
