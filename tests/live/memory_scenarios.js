@@ -58,8 +58,8 @@ try {
     const { initBot } = await import('../../src/utils/mcdata.js');
     const { ActionManager } = await import('../../src/agent/action_manager.js');
     const { initModes } = await import('../../src/agent/modes.js');
-    const { installFairPlay } = await import('../../src/agent/fairplay/install.js');
-    const { installWorldMemory } = await import('../../src/agent/memory/index.js');
+    const { runTogether } = await import('../../src/agent/framework/index.js');
+    const { MODULES } = await import('../../src/agent/modules.js');
     const { getCommand } = await import('../../src/agent/commands/index.js');
     const skills = await import('../../src/agent/library/skills.js');
     const { propsOfState } = await import('../../src/agent/memory/block_state.js');
@@ -117,10 +117,11 @@ try {
     agent.actions = new ActionManager(agent);
     initModes(agent);
     const memoryDir = mkdtempSync(path.join(tmpdir(), 'memory-live-'));
-    // As agent.js does: memory first, then fair play, which sees with memory's perception.
-    const handle = installWorldMemory(agent, { memoryDir });
+    // As at a start: the agent's modules are set up before any is told of the world, so that memory records
+    // under fair play's rules and fair play sees with memory's perception.
+    const [handle, fair] = runTogether(MODULES, agent, { memoryDir });
     assert.ok(storeOf(agent), 'world memory is on');
-    assert.equal(Boolean(installFairPlay(agent)), FAIR_PLAY !== 'off', `fair play is ${FAIR_PLAY}`);
+    assert.equal(Boolean(fair), FAIR_PLAY !== 'off', `fair play is ${FAIR_PLAY}`);
     const memory = () => storeOf(agent);
     const act = (label, fn) => agent.actions.runAction(label, fn, { timeout: 1 });
     const recall = what => getCommand('!recall').perform(agent, what);

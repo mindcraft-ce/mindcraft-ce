@@ -12,17 +12,19 @@ import { initModes } from '../../src/agent/modes.js';
 import { getCommand, isCommandHidden } from '../../src/agent/commands/index.js';
 import { topographyList } from '../../src/agent/commands/topography.js';
 import { worldQueries } from '../../src/agent/library/world_queries.js';
-import { installFairPlay } from '../../src/agent/fairplay/install.js';
+import { fairPlay, installFairPlay } from '../../src/agent/fairplay/install.js';
 import { SEARCH_HINT } from '../../src/agent/fairplay/commands.js';
+import { runTogether } from '../../src/agent/framework/index.js';
+import { MODULES } from '../../src/agent/modules.js';
 import { openMemory } from '../../src/agent/memory/store.js';
 import { scopeDir } from '../../src/agent/scope/files.js';
-import { installWorldMemory } from '../../src/agent/memory/install.js';
-import { kernelOf } from '../../src/agent/framework/index.js';
+import { installWorldMemory, worldMemory } from '../../src/agent/memory/install.js';
+import { kernelFor, kernelOf } from '../../src/agent/framework/index.js';
 import { namePlace, placesText, recallText, withNotes } from '../../src/agent/memory/commands.js';
 import { recorderOf, storeOf } from '../../src/agent/memory/handle.js';
 
 // The handle's public keys: its parts, and the questions code outside memory asks (docs/world-memory.md).
-const HANDLE_KEYS = ['perception', 'scope', 'rules', 'withNotes', 'onPerception', 'save',
+const HANDLE_KEYS = ['perception', 'scope', 'rules', 'withNotes', 'save',
     'isOpen', 'dir', 'blockAt', 'seenOpen', 'tagOf', 'nearestBlocks', 'lookedAt', 'hasCells', 'eachCell',
     'contentsAt', 'thingsWithin', 'findItem', 'fieldsNear', 'viewTakenIn'];
 
@@ -149,9 +151,8 @@ test('world_memory: true with fair play on: fair play sees with memory\'s eyes, 
     const memoryDir = mkdtempSync(path.join(tmpdir(), 'fair-memory-'));
     // Seeing all around: the chests are on different sides of the bot.
     const config = { fair_play: 'custom', fair_play_custom: { fov_degrees: 360 }, world_memory: true, host: 'localhost', port: 1 };
-    // As agent.js does: memory first, then fair play.
-    const memory = installWorldMemory(agent, { config, memoryDir, perceptionOptions: { ...NO_BUDGETS } });
-    const fair = installFairPlay(agent, { config, perceptionOptions: { ...NO_BUDGETS } });
+    // As at a start: the agent's modules are set up before any is told of the world the bot is in.
+    const [memory, fair] = runTogether(MODULES, agent, { config, memoryDir, perceptionOptions: { ...NO_BUDGETS } });
     try {
         assert.equal(memory.rules.fov_degrees, 360, 'memory records under fair play\'s rules');
         assert.equal(fair.perception, memory.perception, 'and fair play sees with memory\'s perception');
@@ -187,8 +188,7 @@ test('a search in vain and a change noticed both reach the model, each on a line
     let reply = 'done';
     const { agent, bot } = standing('Notes', { worldIdentity: 'w3', runAction: async () => ({ success: false, text: reply, message: reply }) });
     const config = { fair_play: 'strict', world_memory: true, host: 'localhost', port: 1 };
-    installWorldMemory(agent, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'notes-memory-')), perceptionOptions: { ...NO_BUDGETS } });
-    installFairPlay(agent, { config, perceptionOptions: { ...NO_BUDGETS } });
+    runTogether(MODULES, agent, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'notes-memory-')), perceptionOptions: { ...NO_BUDGETS } });
     try {
         // A note settled while the action ran (notes are worded and timed in memory_changes.test.js).
         const changes = storeOf(agent).changes;
@@ -238,6 +238,36 @@ test('with fair play off, world_memory still records only what was in view, and 
     } finally {
         bot.emit('end');
     }
+});
+
+test('fair play set up after world memory has opened a world says so, and is not left half on', () => {
+    const { agent } = standing('Late', { worldIdentity: 'w8' });
+    const config = { fair_play: 'strict', world_memory: true, host: 'localhost', port: 1 };
+    const kernel = kernelFor(agent);
+    kernel.add(worldMemory, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'late-memory-')), perceptionOptions: { ...NO_BUDGETS } });
+    assert.throws(() => kernel.add(fairPlay, { config }), /"fair_play".*set the two up together/s);
+    assert.equal(agent.fairPlay, undefined);
+    assert.equal(worldQueries(agent.bot).blockAt(agent.bot, new Vec3(8, 1, 0))?.name, 'sand', 'world.js reads as the stock bot does');
+    kernel.dispose();
+});
+
+test('each is set up by itself, and the other is not brought along', () => {
+    const config = { fair_play: 'strict', world_memory: true, host: 'localhost', port: 1 };
+    const fairOnly = standing('FairOnly', { worldIdentity: 'w10' }).agent;
+    assert.ok(installFairPlay(fairOnly, { config, perceptionOptions: { ...NO_BUDGETS } }));
+    assert.equal(fairOnly.worldMemory, undefined, 'fair play set up by hand is fair play alone, whatever the settings say of memory');
+    assert.ok(fairOnly.fairPlay.perception, 'and it sees with a perception of its own');
+    // Memory added to a bot whose fair play already perceives this world is refused too, with both named.
+    assert.throws(() => installWorldMemory(fairOnly, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'second-memory-')), perceptionOptions: { ...NO_BUDGETS } }),
+        /"world_memory".*"fair_play" already does/s);
+    assert.equal(fairOnly.worldMemory, undefined);
+    kernelOf(fairOnly).dispose();
+
+    const memoryOnly = standing('MemoryOnly', { worldIdentity: 'w11' }).agent;
+    assert.ok(installWorldMemory(memoryOnly, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'only-memory-')), perceptionOptions: { ...NO_BUDGETS } }));
+    assert.equal(memoryOnly.fairPlay, undefined);
+    assert.equal(memoryOnly.worldMemory.rules.fov_degrees, 360, 'memory alone records under its own rules');
+    kernelOf(memoryOnly).dispose();
 });
 
 test('what the bot saw since the last timed save is saved at the end, however the agent ends', async () => {

@@ -1,20 +1,23 @@
 // Fair play as a module of the agent: when it is on, and what it sets up, right after the modes are.
 //
-// What it installs:
-//   1. In each world and dimension the bot comes to: the perception service, and the fair answers to
-//      world.js's queries, so every search answers only from what the bot can see. With world memory on
-//      (memory/install.js, installed first), the perception is memory's, so a search also finds what the bot
-//      remembers seeing.
-//   2. For the model: a sentence added to an empty-handed search explaining that "not found" now means
+// What it sets up:
+//   1. Its rules of sight, answered to whoever looks on the bot's behalf (perception/points.js): world memory
+//      records under them.
+//   2. In each world and dimension the bot comes to: what the bot perceives there. With world memory on, memory
+//      opens it, so a search also finds what the bot remembers seeing; without, fair play makes its own.
+//   3. The fair answers to world.js's queries, so every search answers only from what the bot can see.
+//   4. For the model: a sentence added to an empty-handed search explaining that "not found" now means
 //      "not seen".
-// With `fair_play: "off"` (the default, also when the setting is absent) nothing is installed.
-import { defineModule, runAlone } from '../framework/index.js';
+// With `fair_play: "off"` (the default, also when the setting is absent) nothing is set up.
+import { ask, defineModule, runAlone } from '../framework/index.js';
 import { resolvePolicy } from './policy.js';
 import { cameraIsFair } from './vision_rule.js';
 import { createPerception } from '../perception/perception.js';
-import { fairQueries, registerFairPlay } from './fair_queries.js';
+import { fairPlayOf, fairQueries, registerFairPlay, unregisterFairPlay } from './fair_queries.js';
 import { WORLD_QUERIES } from '../library/world_queries.js';
 import { withSearchHint } from './commands.js';
+import { WORLD_MEMORY } from '../memory/points.js';
+import { PERCEPTION, SIGHT_RULES } from '../perception/points.js';
 
 /** Fair play, as a module of the agent (docs/framework.md). */
 export const fairPlay = defineModule({
@@ -28,7 +31,9 @@ export const fairPlay = defineModule({
 });
 
 /**
- * Sets fair play up on an agent by hand: a test, a live scene, a host of its own.
+ * Sets fair play up on an agent by hand: a test, a live scene, a host of its own. Fair play alone. To have world
+ * memory as well on a bot already in the world, set the two up together (`runTogether`, with the agent's list
+ * of modules): memory opens the world the moment it is set up, under the rules of sight in force then.
  * @param {object} agent - the CE Agent, after initModes
  * @param {object} [options] - the module's options (see `setup`), and `config`, the settings to read
  *   `fair_play` from; the profile's own win
@@ -50,7 +55,7 @@ function setup(ctx) {
     // An empty-handed search gets one sentence explaining what "not found" means under fair play.
     if (agent.actions?.runAction) {
         const runAction = agent.actions.runAction.bind(agent.actions);
-        agent.actions.runAction = async (label, fn, options) => withSearchHint(await runAction(label, fn, options), { remembers: Boolean(agent.worldMemory) });
+        agent.actions.runAction = async (label, fn, options) => withSearchHint(await runAction(label, fn, options), { remembers: Boolean(ask(bot, WORLD_MEMORY)) });
     }
 
     const handle = {
@@ -59,29 +64,33 @@ function setup(ctx) {
         dimension: null,
     };
 
+    // The rules of sight in force, for whoever looks on the bot's behalf: world memory records under them.
+    ctx.provide(SIGHT_RULES, policy);
     // Every search behind world.js answers from what this bot has seen, once it is in the world: until a
     // perception is registered for the bot, the fair queries answer as the raw ones do.
     ctx.provide(WORLD_QUERIES, fairQueries);
-    const seeWith = perception => {
+
+    // What the bot perceives in the world it is in. With world memory on, memory opens it for each world and
+    // dimension, since it answers from what memory holds too; without it, fair play makes its own.
+    ctx.at('scope', life => {
+        if (ask(bot, WORLD_MEMORY)) return;
+        const perception = createPerception({ bot, rules: policy, ...perceptionOptions });
+        life.own(() => perception.stop());
+        life.listen(bot, 'end', () => perception.stop());
+        life.provide(PERCEPTION, perception);
+    });
+    // Every spawn, once each module has done what a new world asks of it, the perception in force is what the
+    // fair queries answer from. The kernel undoes it at the next spawn, which does it again, and when fair play
+    // is taken off the agent.
+    ctx.at('spawn', life => {
+        const perception = ask(bot, PERCEPTION);
+        // Only a bot set up by hand gets here: world memory alone first, which opened this world under no rules.
+        if (!perception) throw new Error('world memory opened this world before fair play\'s rules of sight were in force: set the two up together (runTogether)');
         handle.perception = perception;
+        handle.dimension = bot.game?.dimension ?? null;
         registerFairPlay(bot, { perception, policy });
-    };
-    if (agent.worldMemory) {
-        // World memory opens a perception for each world and dimension, under these same rules, and stops it.
-        ctx.own(agent.worldMemory.onPerception(perception => {
-            handle.dimension = bot.game?.dimension ?? null;
-            seeWith(perception);
-        }));
-    } else {
-        // Each world and dimension the bot comes to gets a perception of its own, stopped when the bot leaves it.
-        ctx.at('scope', life => {
-            const perception = createPerception({ bot, rules: policy, ...perceptionOptions });
-            life.own(() => perception.stop());
-            handle.dimension = bot.game?.dimension ?? null;
-            seeWith(perception);
-        });
-        ctx.listen(bot, 'end', () => handle.perception?.stop());
-    }
+        life.own(() => { if (fairPlayOf(bot)?.perception === perception) unregisterFairPlay(bot); });
+    });
 
     agent.fairPlay = handle;
     ctx.own(() => { if (agent.fairPlay === handle) delete agent.fairPlay; });

@@ -14,11 +14,11 @@ const DIR = 'src/agent/memory/';
 
 // What memory is built on, by folder: its own files, the kernel it attaches through, and the three under it.
 const BUILT_ON = ['src/agent/memory/', 'src/agent/framework/', 'src/agent/perception/', 'src/agent/edition/', 'src/agent/scope/'];
-// The files it plugs into: the settings, fair play's rules of sight (to record what fair play would let the bot
-// see), and Cartography's commands and its overworld check (a spot asked of !recall goes on to !mapRecall).
-const CE_FILES = ['src/agent/settings.js', 'src/agent/fairplay/policy.js', 'src/agent/commands/topography.js', 'src/agent/topography/service.js'];
-// What code outside memory may import of it.
-const PUBLIC = ['src/agent/memory/index.js', 'src/agent/memory/kinds.js', 'src/agent/memory/block_state.js'];
+// The files it plugs into: the settings, and Cartography's commands and its overworld check (a spot asked of
+// !recall goes on to !mapRecall). Nothing of fair play: the rules of sight in force are asked for at a slot.
+const CE_FILES = ['src/agent/settings.js', 'src/agent/commands/topography.js', 'src/agent/topography/service.js'];
+// What code outside memory may import of it: its index, the slot it answers, and the two files about blocks.
+const PUBLIC = ['src/agent/memory/index.js', 'src/agent/memory/points.js', 'src/agent/memory/kinds.js', 'src/agent/memory/block_state.js'];
 
 /** Every JavaScript file under a folder, as paths from the repository's root. */
 function sourcesUnder(dir) {
