@@ -6,10 +6,13 @@ import path from 'node:path';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import rootSettings from '../../settings.js';
+// Clears away the worlds of earlier runs (see the helper).
+import { pruneTestWorlds } from '../helpers/test_worlds.js';
 import { setSettings } from '../../src/agent/settings.js';
 
 const port = Number(process.argv.find(a => a.startsWith('--port='))?.split('=')[1] || 55918);
 const dir = path.resolve(`server_data/verification-${Date.now()}`);
+pruneTestWorlds();
 const jar = path.resolve(process.env.MC_TEST_SERVER_JAR || 'server_data/local-test/server.jar');
 if (!existsSync(jar)) throw new Error('Set MC_TEST_SERVER_JAR to a Minecraft Java 1.21.11 server jar.');
 mkdirSync(dir, {recursive:true});
