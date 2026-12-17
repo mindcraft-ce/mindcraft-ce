@@ -116,22 +116,17 @@ export async function craftRecipe(bot, itemName, num=1) {
 
     console.log('crafting...');
     // An item can have several recipes, and the bot may hold enough for some of them more times than others.
-    // Use the first recipe that can be made `num` times, or else the one that can be made the most times.
+    // Use the first recipe that can be made `num` times, or else the one that can be made the most times and
+    // the others for the rest: sticks from oak planks and then birch planks.
     const inventory = world.getInventoryCounts(bot); //Items in the agents inventory
-    let recipe = null;
-    let craftLimit = null;
-    for (const candidate of recipes) {
-        const requiredIngredients = mc.ingredientsFromPrismarineRecipe(candidate); //Items required to use the recipe once.
-        const limit = mc.calculateLimitingResource(inventory, requiredIngredients);
-        if (!craftLimit || limit.num > craftLimit.num) {
-            recipe = candidate;
-            craftLimit = limit;
-        }
-        if (craftLimit.num >= num) break;
+    const plan = mc.planCrafts(inventory, recipes.map(recipe => mc.ingredientsFromPrismarineRecipe(recipe)), num);
+    for (const step of plan.crafts) {
+        await bot.craft(recipes[step.recipe], step.num, craftingTable);
     }
-
-    await bot.craft(recipe, Math.min(craftLimit.num, num), craftingTable);
-    if(craftLimit.num<num) log(bot, `Not enough ${craftLimit.limitingResource} to craft ${num}, crafted ${craftLimit.num}. You now have ${world.getInventoryCounts(bot)[itemName]} ${itemName}.`);
+    if (plan.num < num) {
+        const missing = plan.limitingResources.join(' and ');
+        log(bot, `Not enough ${missing} to craft ${num}, crafted ${plan.num}. You now have ${world.getInventoryCounts(bot)[itemName]} ${itemName}.`);
+    }
     else log(bot, `Successfully crafted ${itemName}, you now have ${world.getInventoryCounts(bot)[itemName]} ${itemName}.`);
     if (placedTable) {
         await collectBlock(bot, 'crafting_table', 1);
