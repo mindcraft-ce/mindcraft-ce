@@ -216,8 +216,9 @@ All of it lives in `src/agent/memory/`:
 | `noticing.js` | What a cell the recorder read means: a difference worth a note, whose work a block is, a new build spreading to the blocks touching it, fields and herds. Handed names and positions, never the game |
 | `commands.js` | What the model can ask, and how the answers read |
 | `handle.js` | **What code outside the folder may ask at run time:** the questions on `agent.worldMemory` |
-| `install.js` | Starts it for one agent, fair play on or off |
-| `index.js` | **What code outside the folder may import** |
+| `install.js` | The module: starts it for one agent, fair play on or off |
+| `points.js` | The `WORLD_MEMORY` slot, where another module asks for the handle |
+| `index.js` | **What code outside the folder may import,** and the module's manifest for the agent's list |
 
 Which world and dimension the bot is in (`scope.js`), and the folder per world with its atomic writes and
 damaged files set aside (`files.js`), are in `src/agent/scope/`, for any module that keeps a file per world.
@@ -245,11 +246,14 @@ each edition keeps them in a block entity of its own shape.
 - What the bot noticed is added to the next result the model reads (the `RESULT` pipeline, `turn/points.js`),
   once. Fair play's "not found means not seen" sentence stands in the same pipeline, in a band of its own, right
   after the line it is about. An action whose result nobody reads (a mode's) uses up no note.
+- Every way of opening a container goes through `bot.openBlock`, a pipeline (`OPEN_BLOCK`, `body/points.js`)
+  that memory observes, to record what was inside.
 - The commands are the agent's own: memory adds them to the agent it is set up on (the `COMMANDS` registry,
   `commands/points.js`), so an agent without world memory has none of them.
 
-Code outside the folder imports only `index.js`, and `kinds.js` and `block_state.js`, which only know about
-blocks and run nothing. `tests/memory/memory_imports.test.js` keeps that so.
+Code outside the folder imports only `index.js`, `points.js`, and `kinds.js` and `block_state.js`, which only
+know about blocks and run nothing (the manifest's `shares`). `tests/framework/module_imports.test.js` keeps that
+so, for every module alike.
 
 At run time a module asks for memory's handle at the `WORLD_MEMORY` slot (`memory/points.js`), which is null with
 world memory off; a host or a test can read the same handle as `agent.worldMemory`. The store
