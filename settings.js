@@ -13,6 +13,7 @@ const settings = {
         "./andy.json",
         // "./profiles/gpt.json",
         // "./profiles/claude.json",
+        // "./profiles/claude_code.json",
         // "./profiles/gemini.json",
         // "./profiles/llama.json",
         // "./profiles/qwen.json",

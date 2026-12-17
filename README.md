@@ -184,6 +184,11 @@ You can configure the agent's name, model, and prompts in a profile such as `and
       <td><a href="https://docs.anthropic.com/claude/docs/models-overview">docs</a></td>
     </tr>
     <tr>
+      <td><pre>claude-code</pre></td>
+      <td>n/a (signed-in <a href="https://claude.com/claude-code">Claude Code</a> CLI)</td>
+      <td><pre>claude-code/sonnet</pre>, <pre>opus</pre>, <pre>haiku</pre></td>
+    </tr>
+    <tr>
       <td><pre>xai</pre></td>
       <td><pre>XAI_API_KEY</pre></td>
       <td><a href="https://docs.x.ai/docs">docs</a></td>
