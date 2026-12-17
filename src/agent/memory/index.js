@@ -1,0 +1,17 @@
+// World memory's public face: what code outside src/agent/memory/ may use of it.
+//
+// Code elsewhere imports from this file, or from the two files that only know about blocks (`kinds.js`, what a
+// chest, a door or a crop is, and `block_state.js`, block states as named properties), which run nothing and can
+// be imported from anywhere. Every other file in the folder is memory's own, and may change shape without notice.
+//
+// At run time, the memory open for an agent is its handle, `agent.worldMemory` (see installWorldMemory): ask its
+// questions (handle.js) rather than importing anything, so that a module works the same with world memory off.
+
+// Turning it on for an agent.
+export { installWorldMemory, attachWorldMemory, RECORDING_RULES } from './install.js';
+// The pieces, for a host that puts them together its own way: the store, and the recorder that fills it from what
+// the bot sees.
+export { openMemory } from './store.js';
+export { createRecorder } from './recorder.js';
+// The commands that ask it, for the command list, and how they put what the bot remembers into words.
+export { memoryList, ago, namePlace, placesText, recallText } from './commands.js';

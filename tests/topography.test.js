@@ -128,9 +128,10 @@ test('topography commands are registered and documented', () => {
     assert.deepEqual(parsed.args, [8, 8, 16]);
 });
 
-test('the map recall command is named for the map and leaves !recall free', () => {
+test('the map recall command is named for the map, and !recall is world memory\'s', () => {
     assert.equal(commands.commandExists('!mapRecall'), true);
-    assert.equal(commands.commandExists('!recall'), false);
+    assert.notEqual(commands.getCommand('!recall'), commands.getCommand('!mapRecall'));
+    assert.equal(topographyList.some(command => command.name === '!recall'), false);
 });
 
 test('!topography formats runs and shoreline crossings', async () => {

@@ -2,8 +2,9 @@
 //
 // mineflayer hands out the same `bot` whichever game it is talking to, but a few things are shaped by the
 // game itself, not by mineflayer: how the states of blocks are numbered, how a chunk section lists the
-// blocks it holds, and which sound packets the server sends. Perception asks for those here instead of
-// reaching for the shapes itself, so a change in the game's data is met in one file.
+// blocks it holds, which sound packets the server sends, where the other half of a double chest is kept,
+// what a sign says and what stands on a shelf. Perception and world memory ask for those here instead of
+// reaching for the shapes themselves, so a change in the game's data is met in one file.
 //
 // This file only picks the answers that apply. java.js has the answers for Java Edition. Another edition
 // of the game registers its own with registerEdition, under the type its game data gives
