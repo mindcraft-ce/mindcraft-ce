@@ -13,7 +13,7 @@ function geometry(stateId) {
     const air = Block.fromStateId(0, 0);
     const target = Block.fromStateId(stateId, 0);
     for (const block of [air, target]) { block.biome = {name:'plains'}; block.isCube = false; }
-    const world = {getBlock(pos) {
+    const world = {minY: 0, getBlock(pos) {
         const block = pos.x === 0 && pos.y === 0 && pos.z === 0 ? target : air;
         block.position = new Vec3(pos.x,pos.y,pos.z);
         return block;
