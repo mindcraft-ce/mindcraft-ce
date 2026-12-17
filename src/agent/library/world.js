@@ -108,7 +108,7 @@ export function getFirstBlockAboveHead(bot, ignore_types=null, distance=32) {
     }
     // The block above, stops when it finds a solid block .
     let block_above = {name: 'air'};
-    let height = 0
+    let height = 0;
     for (let i = 0; i < distance; i++) {
         const block = worldQueries().blockAt(bot, bot.entity.position.offset(0, i+2, 0));
         if (!block) return 'unknown (incomplete scan)';
@@ -461,7 +461,7 @@ export async function isClearPath(bot, target) {
      * @param {Entity} target - The target to path to.
      * @returns {boolean} - True if there is a clear path, false otherwise.
      */
-    let movements = new pf.Movements(bot)
+    let movements = new pf.Movements(bot);
     movements.canDig = false;
     movements.scafoldingBlocks = [];
     movements.allow1by1towers = false;
@@ -482,9 +482,56 @@ export async function isClearPath(bot, target) {
     return path?.status === 'success';
 }
 
+export async function isEasyPath(bot, target, max_drop = 1) {
+    /**
+     * Check if there is a way to the target that is a short walk, and one the bot could walk back: no digging
+     * or placing, no door, no jump over a gap, no drop of more than max_drop, nothing climbed or dropped straight
+     * down (a ladder, a vine, a hole), and not much longer than the straight line. This is the test for going to
+     * an enemy: by any other way the bot arrives among them with no way out, and they can come to it instead.
+     * @param {Bot} bot - The bot to get the path for.
+     * @param {Entity} target - The target to path to.
+     * @param {number} max_drop - The furthest drop a step of the way may have. Defaults to 1.
+     * @returns {boolean} - True if there is such a way, false otherwise.
+     */
+    const movements = new pf.Movements(bot);
+    movements.canDig = false;
+    movements.scafoldingBlocks = [];
+    movements.allow1by1towers = false;
+    movements.canOpenDoors = false;
+    movements.allowParkour = false;
+    movements.maxDropDown = max_drop;
+    const goal = new pf.goals.GoalNear(target.position.x, target.position.y, target.position.z, 1);
+    let path = null;
+    movements.updateLavaAvoidance?.();
+    if (typeof bot.pathfinder.getPathFromTo === 'function') {
+        // The pathfinder thinks in slices; a search that needs more than one tick must be carried on until it ends.
+        for (const { result } of bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: 100 })) {
+            path = result;
+            if (result.status !== 'partial') break;
+            await new Promise(resolve => setImmediate(resolve));
+        }
+    } else {
+        path = await bot.pathfinder.getPathTo(movements, goal, 100);
+    }
+    if (path?.status !== 'success') return false;
+    const nodes = path.path ?? [];
+    const straight = bot.entity.position.distanceTo(target.position);
+    if (nodes.length > straight * 1.5 + 6) return false;
+    let last = bot.entity.position.floored();
+    for (const node of nodes) {
+        const dy = node.y - last.y;
+        if (dy !== 0 && Math.floor(node.x) === Math.floor(last.x) && Math.floor(node.z) === Math.floor(last.z)) return false;
+        if (dy < -max_drop) return false;
+        last = node;
+    }
+    return true;
+}
+
 export function shouldPlaceTorch(bot) {
     if (!bot.modes.isOn('torch_placing') || bot.interrupt_code) return false;
     const pos = getPosition(bot);
+    // a spot where placing has already failed is not tried again (skills.placeTorchHere)
+    if (bot.torch_failed?.has(`${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`)) return false;
     // TODO: check light level instead of nearby torches, block.light is broken
     // One search for a torch on the ground or on a wall.
     let nearest_torch = getNearestBlock(bot, ['torch', 'wall_torch'], 6);

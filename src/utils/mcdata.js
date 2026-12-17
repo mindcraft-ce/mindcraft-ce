@@ -8,6 +8,10 @@ import { plugin as pvp } from 'mineflayer-pvp';
 import { plugin as collectblock } from 'mineflayer-collectblock';
 import { loader as autoEat } from 'mineflayer-auto-eat';
 import plugin from 'mineflayer-armor-manager';
+import { watchAggro } from '../agent/library/mobs.js';
+// Which mobs are enemies depends on what they have done to the bot, which is kept in mobs.js. The names stay here
+// for the many callers of mc.isHostile.
+export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, noteAggro } from '../agent/library/mobs.js';
 const armorManager = plugin;
 let mc_version = settings.minecraft_version;
 let mcdata = null;
@@ -73,7 +77,7 @@ export const MATCHING_WOOD_BLOCKS = [
     'button',
     'pressure_plate',
     'trapdoor'
-]
+];
 export const WOOL_COLORS = [
     'white',
     'orange',
@@ -91,7 +95,7 @@ export const WOOL_COLORS = [
     'green',
     'red',
     'black'
-]
+];
 // Doors a hand can open (iron doors need redstone). Newer ones are listed with the version that added
 // them; on an older version their names match nothing, so the list can run ahead of the game.
 export const HAND_OPENED_DOORS = [
@@ -101,7 +105,7 @@ export const HAND_OPENED_DOORS = [
     'waxed_copper_door', 'waxed_exposed_copper_door', 'waxed_weathered_copper_door', 'waxed_oxidized_copper_door', // 1.21+
     'pale_oak_door', // 1.21.4+
     'poplar_door', // 26.3+
-]
+];
 
 
 /**
@@ -163,12 +167,13 @@ export function initBot(username) {
         auth: settings.auth,
         version: mc_version,
         checkTimeoutInterval: 60000,  // 60s keep-alive check (default 30s) — reduces disconnects on slow servers
-    }
+    };
     if (!mc_version || mc_version === "auto") {
         delete options.version;
     }
 
     const bot = createBot(options);
+    watchAggro(bot);
     bot._client.on('login', packet => {
         const seed = packet.worldState?.hashedSeed ?? packet.hashedSeed;
         if (seed != null) bot.worldIdentity = String(seed);
@@ -218,29 +223,13 @@ bot.once('login', () => {
     return bot;
 }
 
-export function isHuntable(mob) {
-    if (!mob || !mob.name) return false;
-    const animals = ['chicken', 'cow', 'llama', 'mooshroom', 'pig', 'rabbit', 'sheep'];
-    return animals.includes(mob.name.toLowerCase()) && !mob.metadata[16]; // metadata 16 is not baby
-}
-
-// Mobs the game data types as "mob" or "hostile" that never attack a player who leaves them alone: the
-// golems, the allay, fish and tadpoles, and the neutral mobs that fight back only when provoked.
-const NOT_HOSTILE = new Set(['iron_golem', 'snow_golem', 'copper_golem', 'allay',
-    'cod', 'salmon', 'pufferfish', 'tropical_fish', 'tadpole', 'enderman', 'zombified_piglin']);
-
-export function isHostile(mob) {
-    if (!mob || !mob.name) return false;
-    return (mob.type === 'mob' || mob.type === 'hostile') && !NOT_HOSTILE.has(mob.name);
-}
-
 // blocks that don't work with collectBlock, need to be manually collected
 export function mustCollectManually(blockName) {
     // all crops (that aren't normal blocks), torches, buttons, levers, redstone,
     const full_names = ['wheat', 'carrots', 'potatoes', 'beetroots', 'nether_wart', 'cocoa', 'sugar_cane', 'kelp', 'short_grass', 'fern', 'tall_grass', 'bamboo',
         'poppy', 'dandelion', 'blue_orchid', 'allium', 'azure_bluet', 'oxeye_daisy', 'cornflower', 'lilac', 'wither_rose', 'lily_of_the_valley', 'wither_rose',
-        'lever', 'redstone_wire', 'lantern']
-    const partial_names = ['sapling', 'torch', 'button', 'carpet', 'pressure_plate', 'mushroom', 'tulip', 'bush', 'vines', 'fern']
+        'lever', 'redstone_wire', 'lantern'];
+    const partial_names = ['sapling', 'torch', 'button', 'carpet', 'pressure_plate', 'mushroom', 'tulip', 'bush', 'vines', 'fern'];
     return full_names.includes(blockName.toLowerCase()) || partial_names.some(partial => blockName.toLowerCase().includes(partial));
 }
 
@@ -301,7 +290,7 @@ export function getItemId(itemName) {
 }
 
 export function getItemName(itemId) {
-    let item = mcdata.items[itemId]
+    let item = mcdata.items[itemId];
     if (item) {
         return item.name;
     }
@@ -317,7 +306,7 @@ export function getBlockId(blockName) {
 }
 
 export function getBlockName(blockId) {
-    let block = mcdata.blocks[blockId]
+    let block = mcdata.blocks[blockId];
     if (block) {
         return block.name;
     }
@@ -336,7 +325,7 @@ export function getAllItems(ignore) {
     if (!ignore) {
         ignore = [];
     }
-    let items = []
+    let items = [];
     for (const itemId in mcdata.items) {
         const item = mcdata.items[itemId];
         if (!ignore.includes(item.name)) {
@@ -359,7 +348,7 @@ export function getAllBlocks(ignore) {
     if (!ignore) {
         ignore = [];
     }
-    let blocks = []
+    let blocks = [];
     for (const blockId in mcdata.blocks) {
         const block = mcdata.blocks[blockId];
         if (!ignore.includes(block.name)) {
@@ -426,10 +415,10 @@ export function isSmeltable(itemName) {
 }
 
 export function getSmeltingFuel(bot) {
-    let fuel = bot.inventory.items().find(i => i.name === 'coal' || i.name === 'charcoal' || i.name === 'blaze_rod')
+    let fuel = bot.inventory.items().find(i => i.name === 'coal' || i.name === 'charcoal' || i.name === 'blaze_rod');
     if (fuel)
         return fuel;
-    fuel = bot.inventory.items().find(i => i.name.includes('log') || i.name.includes('planks'))
+    fuel = bot.inventory.items().find(i => i.name.includes('log') || i.name.includes('planks'));
     if (fuel)
         return fuel;
     return bot.inventory.items().find(i => i.name === 'coal_block' || i.name === 'lava_bucket');
@@ -441,7 +430,7 @@ export function getFuelSmeltOutput(fuelName) {
     if (fuelName === 'blaze_rod')
         return 12;
     if (fuelName.includes('log') || fuelName.includes('planks'))
-        return 1.5
+        return 1.5;
     if (fuelName === 'coal_block')
         return 80;
     if (fuelName === 'lava_bucket')
@@ -550,7 +539,7 @@ export function calculateLimitingResource(availableItems, requiredItems, discret
         }
     }
     if(discrete) num = Math.floor(num);
-    return {num, limitingResource}
+    return {num, limitingResource};
 }
 
 /**
