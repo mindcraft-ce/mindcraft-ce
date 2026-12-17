@@ -7,7 +7,10 @@
 // At run time, the memory open for an agent is its handle, `agent.worldMemory` (see installWorldMemory): ask its
 // questions (handle.js) rather than importing anything, so that a module works the same with world memory off.
 
-// Turning it on for an agent.
+// World memory as a module of the agent (src/agent/modules.js).
+export { worldMemory as default } from './install.js';
+
+// Turning it on for an agent by hand.
 export { installWorldMemory, attachWorldMemory, RECORDING_RULES } from './install.js';
 // The pieces, for a host that puts them together its own way: the store, and the recorder that fills it from what
 // the bot sees.

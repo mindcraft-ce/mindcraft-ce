@@ -8,7 +8,7 @@
 // world.js keeps answering as the stock bot does: what memory holds is asked for with !recall.
 //
 // Each world and dimension gets its own memory: a spawn in a new dimension closes one and opens another.
-import settings from '../settings.js';
+import { defineModule, runAlone } from '../framework/index.js';
 import { createPerception } from '../perception/perception.js';
 import { sightRules } from '../perception/rules.js';
 import { resolvePolicy } from '../fairplay/policy.js';
@@ -46,24 +46,41 @@ export function attachWorldMemory({ bot, rules, scope, baseDir, perceptionOption
  */
 export const RECORDING_RULES = sightRules({ fov_degrees: 360 });
 
+/** World memory, as a module of the agent (docs/framework.md). */
+export const worldMemory = defineModule({
+    name: 'world_memory',
+    about: 'The bot remembers what it has seen: chests, places, the ground it walked',
+    // Off unless `world_memory` is true; a profile's own `world_memory` wins for its bot.
+    enabled: (config, profile) => ({ ...config, ...profile }).world_memory === true,
+    // The two files that only know about blocks: what a chest, a door or a crop is, and block states by name.
+    shares: ['kinds.js', 'block_state.js'],
+    setup,
+});
+
 /**
- * Turns world memory on for an agent, once: opens it at every spawn into a new world or dimension, records what
- * the bot sees, saves it, and adds what the bot noticed had changed to the result of the action it noticed it
- * during. Called from agent.js before fair play is installed, so that fair play can see with memory's eyes.
+ * Sets world memory up on an agent by hand: a test, a live scene, a host of its own. An agent that has it
+ * already is handed the handle it has.
  * @param {object} agent - the CE Agent, after initModes
- * @param {object} [options]
- * @param {object} [options.config] - the settings; the profile's own win
- * @param {object} [options.rules] - the rules of sight to record under: fair play's when it is on, else
- *   RECORDING_RULES
- * @param {string} [options.memoryDir] - where each world's memory is kept
- * @param {object} [options.proc] - the process whose exit and stop signals make the last save (tests pass their own)
+ * @param {object} [options] - the module's options (see `setup`), and `config`, the settings to go by; the
+ *   profile's own win
  * @returns {object|null} the memory handle (also on agent.worldMemory), or null when `world_memory` is off
  */
-export function installWorldMemory(agent, { config = settings, rules = null, memoryDir = null, perceptionOptions = {},
-    saveEveryMs = 60_000, proc = process } = {}) {
-    if (agent.worldMemory) return agent.worldMemory;
-    const merged = { ...config, ...(agent.prompter?.profile ?? {}) };
-    if (merged.world_memory !== true) return null;
+export const installWorldMemory = (agent, options) => agent.worldMemory ?? runAlone(worldMemory, agent, options);
+
+/**
+ * Opens memory at every spawn into a new world or dimension, records what the bot sees, saves it, and adds what
+ * the bot noticed had changed to the result of the action it noticed it during. Listed before fair play
+ * (src/agent/modules.js), so that fair play can see with memory's eyes.
+ * @param {object} ctx - the module's context. Its options: `rules`, the rules of sight to record under (fair
+ *   play's when it is on, else RECORDING_RULES); `memoryDir`, where each world's memory is kept;
+ *   `perceptionOptions`, passed on to createPerception; `saveEveryMs`; `proc`, the process whose exit and stop
+ *   signals make the last save (tests pass their own)
+ * @returns {object} the memory handle (also on agent.worldMemory)
+ */
+function setup(ctx) {
+    const { agent } = ctx;
+    const { rules = null, memoryDir = null, perceptionOptions = {}, saveEveryMs = 60_000, proc = process } = ctx.options;
+    const merged = { ...ctx.config, ...ctx.profile };
     const bot = agent.bot;
     const policy = resolvePolicy(merged);
     const sight = rules ?? (policy.mode === 'off' ? RECORDING_RULES : policy);

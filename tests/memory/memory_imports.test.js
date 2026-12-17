@@ -12,8 +12,8 @@ import { localImportsOf } from '../helpers/local_imports.js';
 
 const DIR = 'src/agent/memory/';
 
-// What memory is built on, by folder.
-const BUILT_ON = ['src/agent/memory/', 'src/agent/perception/', 'src/agent/edition/', 'src/agent/scope/'];
+// What memory is built on, by folder: its own files, the kernel it attaches through, and the three under it.
+const BUILT_ON = ['src/agent/memory/', 'src/agent/framework/', 'src/agent/perception/', 'src/agent/edition/', 'src/agent/scope/'];
 // The files it plugs into: the settings, fair play's rules of sight (to record what fair play would let the bot
 // see), and Cartography's commands and its overworld check (a spot asked of !recall goes on to !mapRecall).
 const CE_FILES = ['src/agent/settings.js', 'src/agent/fairplay/policy.js', 'src/agent/commands/topography.js', 'src/agent/topography/service.js'];

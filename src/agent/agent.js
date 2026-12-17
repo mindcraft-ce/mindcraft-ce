@@ -24,8 +24,7 @@ import { DecisionService } from './decisions.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
 import { pushPositionIfMoved } from './topography/service.js';
 import { Feed } from './topography/feed.js';
-import { installFairPlay } from './fairplay/install.js';
-import { installWorldMemory } from './memory/index.js';
+import { listModules, startModules, endModules, endModulesNow } from './modules.js';
 
 /** The chat command that applies a profile's skin, or null when the profile doesn't set one. */
 export function skinCommand(profile) {
@@ -86,6 +85,9 @@ export class Agent {
         this.blocked_actions = settings.blocked_actions || [];
         blacklistCommands(this.blocked_actions);
 
+        // The modules are read before the bot is made: they are set up in the same tick as it, before its plugins load.
+        const modules = await listModules();
+
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
         installReflexes(this.bot);
@@ -108,12 +110,10 @@ export class Agent {
         });
 
         initModes(this);
-        // World memory (off unless settings.world_memory says otherwise): the bot remembers what it has seen.
-        // Before fair play, which then sees with memory's eyes and finds what the bot remembers as well.
-        installWorldMemory(this);
-        // Fair play (off unless settings.fair_play says otherwise): on spawn, every world search answers
-        // only from what the bot can see.
-        installFairPlay(this);
+        // The agent's modules (src/agent/modules.js), each off unless its setting turns it on. One that fails to
+        // set up throws, and the agent does not start without it.
+        startModules(this, modules);
+        this.endModulesOnExit();
 
         this.bot.on('login', () => {
             console.log(this.name, 'logged in!');
@@ -129,7 +129,7 @@ export class Agent {
         const spawnTimeout = setTimeout(() => {
             const msg = `Bot has not spawned after ${spawnTimeoutDuration} seconds. Exiting.`;
             log(this.name, msg);
-            process.exit(1);
+            this.exit(1);
         }, spawnTimeoutDuration * 1000);
         // A bot can spawn underwater and be stuck or drowning before it does anything.
         // Recover during spawn only, so intentional underwater movement later is not interrupted.
@@ -161,7 +161,7 @@ export class Agent {
 
             } catch (error) {
                 console.error('Error in spawn event:', error);
-                process.exit(0);
+                this.exit(0);
             }
         });
     }
@@ -663,7 +663,8 @@ export class Agent {
         const INTERVAL = 300;
         let last = Date.now();
         setTimeout(async () => {
-            while (true) {
+            // The loop stops once the agent is exiting, so no mode acts on the world while the modules save.
+            while (!this._exiting) {
                 let start = Date.now();
                 // one error in a mode or the self prompter ended this loop for good, and with it every mode
                 try {
@@ -708,9 +709,9 @@ export class Agent {
     // Ends the process when the bot is kicked, its connection ends, or it can't connect. Handled once, for
     // whichever of those comes first. A bot that has spawned exits through cleanKill, which saves the
     // session's history first; one that never spawned has nothing new to save, and leaves the history
-    // file as it was.
+    // file as it was. Returns when the process has been told to exit.
     onDisconnect(event, reason) {
-        if (this._disconnectHandled) return;
+        if (this._disconnectHandled) return this._exiting;
         this._disconnectHandled = true;
 
         // handleDisconnection logs the reason to the console and the MindServer.
@@ -722,18 +723,43 @@ export class Agent {
                 console.error(`[onDisconnect] ${this.name}: failed to save before exiting`, error?.message || error);
             }
         }
-        process.exit(1);
+        return this.exit(1);
+    }
+
+    // Ends the process, once the modules have done what they must first (saving their files), which is waited
+    // for up to a deadline. The first call decides the exit code; a later one waits for the same exit.
+    exit(code = 1) {
+        if (this._exiting) return this._exiting;
+        // Held before anything is stopped or ended: a module that reaches the exit again from its own end (through
+        // cleanKill, say) waits for this one, and its exit code does not get in first.
+        let begun;
+        this._exiting = new Promise(resolve => { begun = resolve; });
+        // Once an exit starts the bot does nothing more: the update loop (and with it the modes) stops, and the
+        // action running now is stopped, so nothing the bot does lands after the history was saved.
+        try {
+            this.actions?.cancelResume?.();
+            this.actions?.stop?.()?.catch?.(() => {});
+        } catch (error) { console.error(`[exit] ${this.name}: could not stop the action running`, error?.message || error); }
+        begun(endModules(this)
+            .catch(error => console.error(`[exit] ${this.name}: the modules did not end cleanly`, error?.message || error))
+            .then(() => process.exit(code)));
+        return this._exiting;
+    }
+
+    // A process that ends any other way (an uncaught error, a `process.exit` somewhere else) waits for nothing.
+    // The modules are still told of the end as it goes, so what they do at once is done: world memory's last
+    // save is synchronous, and is written. After `exit` this does nothing, as the end comes once.
+    endModulesOnExit(proc = process) {
+        proc.once('exit', () => endModulesNow(this));
     }
 
     // A stop asked for from outside the process (the MindServer stops an agent with SIGINT, a service manager
-    // with SIGTERM) ends it as a disconnect does: through cleanKill, which saves the session's history first.
-    // Exit code 0, so the process is not taken for crashed and started again.
+    // with SIGTERM) ends it as a disconnect does: through cleanKill, which saves the session's history first,
+    // and through exit, which lets the modules save their files. Exit code 0, so the process is not taken for
+    // crashed and started again. A bot that never spawned has no history to save, and only its modules end.
     exitOnStopSignals(proc = process) {
         for (const signal of ['SIGINT', 'SIGTERM']) {
-            proc.once(signal, () => {
-                if (this.spawned) this.cleanKill(`Stopped (${signal}).`, 0);
-                else proc.exit(0);
-            });
+            proc.once(signal, () => (this.spawned ? this.cleanKill(`Stopped (${signal}).`, 0) : this.exit(0)));
         }
     }
 
@@ -752,6 +778,6 @@ export class Agent {
             console.error(`[cleanKill] ${this.name}: failed to send exit message`, error?.message || error);
         }
         this.history.save();
-        process.exit(code);
+        return this.exit(code);
     }
 }
