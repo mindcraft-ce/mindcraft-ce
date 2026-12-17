@@ -1,6 +1,9 @@
 import { spawn } from 'child_process';
+import { createWriteStream, mkdirSync } from 'fs';
+import path from 'path';
 import { fileURLToPath } from 'url';
 import { logoutAgent, startAgentWatchdog } from '../mindcraft/mindserver.js';
+import { dirs } from '../mindcraft/sessions.js';
 
 const init_agent_path = fileURLToPath(new URL('./init_agent.js', import.meta.url));
 // How long a process asked to stop has to exit before it is killed. A hung one may never handle the SIGINT.
@@ -13,9 +16,17 @@ export class AgentProcess {
         this.process_token = process_token;
         this.stop_grace_ms = STOP_GRACE_MS;
         this.restartRequested = false;
+        this.restart_message = null;
     }
 
-    start(load_memory=false, init_message=null, count_id=0) {
+    /** What a restart prompts the agent with: what was set for the next one (restart_message), once, or that it was restarted. */
+    takeRestartMessage() {
+        const message = this.restart_message || 'Agent process restarted.';
+        this.restart_message = null;
+        return message;
+    }
+
+    start(load_memory=false, init_message=null, count_id=0, note=null) {
         this.count_id = count_id;
         this.running = true;
         this.stopping = false;
@@ -28,26 +39,41 @@ export class AgentProcess {
             args.push('-l', load_memory);
         if (init_message)
             args.push('-m', init_message);
+        if (note)
+            args.push('-q', note);
         args.push('-p', this.port);
 
         const agentEnv = { ...process.env, MINDCRAFT_AGENT_TOKEN: this.process_token };
         delete agentEnv.MINDCRAFT_CONTROL_TOKEN;
         const agentProcess = spawn(process.execPath, args, {
-            stdio: 'inherit',
-            stderr: 'inherit',
+            stdio: ['inherit', 'pipe', 'pipe'],
             env: agentEnv,
         });
+
+        // what the agent prints goes to this console as before, and is added to bots/<name>/output.log, which is
+        // never cut short or written over here: each start and each exit gets a line of its own in it
+        let output = null;
+        try {
+            const dir = path.join(dirs.bots, this.name);
+            mkdirSync(dir, { recursive: true });
+            output = createWriteStream(path.join(dir, 'output.log'), { flags: 'a' });
+            output.on('error', () => { output = null; });
+            output.write(`\n---- ${new Date().toISOString()} started ----\n`);
+        } catch { output = null; }
+        agentProcess.stdout?.on('data', (data) => { process.stdout.write(data); output?.write(data); });
+        agentProcess.stderr?.on('data', (data) => { process.stderr.write(data); output?.write(data); });
 
         let last_restart = Date.now();
         agentProcess.on('exit', (code, signal) => {
             console.log(`Agent process exited with code ${code} and signal ${signal}`);
+            output?.end(`---- ${new Date().toISOString()} exited with code ${code} and signal ${signal} ----\n`);
             this.running = false;
             logoutAgent(this.name);
 
             if (this.restartRequested) {
                 this.restartRequested = false;
                 console.log(`Stopped agent ${this.name}. Now restarting.`);
-                this.start(true, 'Agent process restarted.', count_id);
+                this._restart();
                 return;
             }
 
@@ -58,7 +84,7 @@ export class AgentProcess {
                     return;
                 }
                 console.log('Restarting agent...');
-                this.start(true, 'Agent process restarted.', count_id, this.port);
+                this._restart();
                 last_restart = Date.now();
             }
         });
@@ -70,6 +96,12 @@ export class AgentProcess {
         this.process = agentProcess;
         // A process that hangs before it connects to the MindServer is killed like one that hangs later.
         startAgentWatchdog(this.name, { agentProcess: this });
+    }
+
+    _restart() {
+        const message = this.takeRestartMessage();
+        if (this.count_id === undefined) this.start(true, message);
+        else this.start(true, message, this.count_id);
     }
 
     // Whether an agent whose process exited is started again: after a crash or a kill, but not after a
@@ -99,6 +131,20 @@ export class AgentProcess {
         child.once('exit', () => clearTimeout(killTimer));
     }
 
+    /** Stops the process and waits until it is gone, for at most this long. */
+    async stopAndWait(ms = this.stop_grace_ms + 1000) {
+        const child = this.process;
+        if (!child || child.exitCode !== null || child.signalCode !== null) {
+            this.running = false;
+            return;
+        }
+        await new Promise(resolve => {
+            const timer = setTimeout(resolve, ms);
+            child.once('exit', () => { clearTimeout(timer); resolve(); });
+            this.stop();
+        });
+    }
+
     forceRestart() {
         // Not process.killed: it is set once a signal is sent, and a process asked to stop may still be running.
         if (this.running && this.process) {
@@ -107,7 +153,7 @@ export class AgentProcess {
             this.restartRequested = true;
             this._stopCurrent();
         } else {
-             this.start(true, 'Agent process restarted.', this.count_id);
+            this._restart();
         }
     }
 }

@@ -27,3 +27,5 @@ __pycache__/
 
 # Generated augments
 src/agent/commands/tools/augments/
+sessions/
+bots/firehose*.jsonl

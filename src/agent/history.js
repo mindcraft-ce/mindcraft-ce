@@ -29,8 +29,9 @@ export class History {
         // and improves the quality of the memory summary
     }
 
+    // a turn is kept with the time it was added, for the records. The model gets its role and content only
     getHistory() { // expects an Examples object
-        return JSON.parse(JSON.stringify(this.turns));
+        return this.turns.map(({ role, content }) => JSON.parse(JSON.stringify({ role, content })));
     }
 
     async summarizeMemories(turns) {
@@ -70,7 +71,7 @@ export class History {
             role = 'user';
             content = `${name}: ${content}`;
         }
-        this.turns.push({role, content});
+        this.turns.push({role, content, time: Date.now()});
 
         if (this.turns.length >= this.max_messages) {
             let chunk = this.turns.splice(0, this.summary_chunk_size);
@@ -79,7 +80,7 @@ export class History {
 
             this.summarizing.push(chunk);
             try {
-                const memory = await this.summarizeMemories(chunk);
+                const memory = await this.summarizeMemories(chunk.map(({ role, content }) => ({ role, content })));
                 if (!this.summarizing.includes(chunk)) return;
                 this.memory = memory;
                 console.log("Memory updated to: ", this.memory);

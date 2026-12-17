@@ -3,7 +3,7 @@ import yargs from 'yargs';
 
 const args = process.argv.slice(2);
 if (args.length < 1) {
-    console.log('Usage: node init_agent.js -n <agent_name> -p <port> -l <load_memory> -m <init_message> -c <count_id>');
+    console.log('Usage: node init_agent.js -n <agent_name> -p <port> -l <load_memory> -m <init_message> -c <count_id> -q <note>');
     process.exit(1);
 }
 
@@ -29,6 +29,11 @@ const argv = yargs(args)
         default: 0,
         description: 'identifying count for multi-agent scenarios',
     })
+    .option('note', {
+        alias: 'q',
+        type: 'string',
+        description: 'put in the agent\'s recent behaviors log on startup, without prompting it'
+    })
     .option('port', {
         alias: 'p',
         type: 'number',
@@ -50,7 +55,7 @@ await (async () => {
         const agent = new Agent();
         agent.exitOnStopSignals();
         serverProxy.setAgent(agent);
-        await agent.start(argv.load_memory, argv.init_message, argv.count_id);
+        await agent.start(argv.load_memory, argv.init_message, argv.count_id, argv.note);
     } catch (error) {
         console.error('Failed to start agent process:');
         console.error(error.message);

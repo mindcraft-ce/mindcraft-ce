@@ -199,7 +199,9 @@ test('a kick at the summary threshold saves the turns still waiting to be summar
     agent.onDisconnect('Kicked', 'You logged in from another location');
 
     const saved = JSON.parse(readFileSync(agent.history.memory_fp, 'utf8'));
-    assert.deepEqual(saved.turns.slice(0, -1), before);
+    // Stored turns keep when they were added; the model-facing history carries only role and content.
+    assert.deepEqual(saved.turns.slice(0, -1).map(({time, ...turn}) => turn), before);
+    assert.ok(saved.turns.slice(0, -1).every(turn => Number.isFinite(turn.time)));
     assert.equal(saved.turns.at(-1).role, 'system');
     assert.match(saved.turns.at(-1).content, /another location/);
 });

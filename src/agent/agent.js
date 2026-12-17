@@ -34,9 +34,10 @@ export class Agent {
     // Set before start(); null keeps the default, the columns the server has sent the bot.
     feedSource = null;
 
-    async start(load_mem=false, init_message=null, count_id=0) {
+    async start(load_mem=false, init_message=null, count_id=0, note=null) {
         this.last_sender = null;
         this.count_id = count_id;
+        this.prompting = 0;
         this._disconnectHandled = false;
 
         // Initialize components
@@ -129,7 +130,7 @@ export class Agent {
                 console.log(`${this.name} spawned.`);
                 this.clearBotLogs();
               
-                this._setupEventHandlers(save_data, init_message);
+                this._setupEventHandlers(save_data, init_message, note);
                 this.startEvents();
 
             } catch (error) {
@@ -139,7 +140,7 @@ export class Agent {
         });
     }
 
-    async _setupEventHandlers(save_data, init_message) {
+    async _setupEventHandlers(save_data, init_message, note=null) {
         this.agentSystem?.onSpawn();
         const ignore_messages = [
             "Set own game mode to",
@@ -197,6 +198,7 @@ export class Agent {
             }
             await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state);
         }
+        if (note) this.bot.modes.behavior_log += note + '\n';
         if (save_data?.last_sender) {
             this.last_sender = save_data.last_sender;
             if (convoManager.otherAgentInGame(this.last_sender)) {
@@ -210,7 +212,7 @@ export class Agent {
         else if (init_message) {
             await this.handleMessage('system', init_message, 2);
         }
-        else {
+        else if (!note) {
             this.openChat("Hello world! I am "+this.name);
         }
     }
@@ -265,17 +267,7 @@ export class Agent {
                     this.routeResponse(source, `Command '${user_command_name}' does not exist.`);
                     return false;
                 }
-                if (['!stop', '!restart', '!clearChat'].includes(user_command_name)) this.agentSystem?.cancelTask();
-                if (user_command_name === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
-                this.routeResponse(source, `*${source} used ${user_command_name.substring(1)}*`);
-                if (user_command_name === '!newAction') {
-                    // all user-initiated commands are ignored by the bot except for this one
-                    // add the preceding message to the history to give context for newAction
-                    this.history.add(source, message);
-                }
-                let execute_res = await executeCommand(this, message);
-                if (execute_res) 
-                    this.routeResponse(source, execute_res);
+                await this.runUserCommand(source, user_command_name, () => executeCommand(this, message), message);
                 return true;
             }
         }
@@ -307,12 +299,23 @@ export class Agent {
         if (!self_prompt && this.self_prompter.isActive()) // message is from user during self-prompting
             max_responses = 1; // force only respond to this message, then let self-prompting take over
         if (this.agentSystem) {
-            return await this.agentSystem.handleMessage(source, message, checkInterrupt, max_responses);
+            this.prompting = (this.prompting ?? 0) + 1;
+            try {
+                return await this.agentSystem.handleMessage(source, message, checkInterrupt, max_responses);
+            } finally {
+                this.prompting = Math.max(0, (this.prompting ?? 1) - 1);
+            }
         }
         for (let i=0; i<max_responses; i++) {
             if (checkInterrupt()) break;
             let history = this.history.getHistory();
-            let res = await this.prompter.promptConvo(history, !self_prompt && !from_other_bot);
+            this.prompting = (this.prompting ?? 0) + 1;
+            let res;
+            try {
+                res = await this.prompter.promptConvo(history, !self_prompt && !from_other_bot);
+            } finally {
+                this.prompting = Math.max(0, (this.prompting ?? 1) - 1);
+            }
             if (checkInterrupt()) break;
 
             console.log(`${this.name} full response to ${source}: ""${res}""`);
@@ -377,6 +380,33 @@ export class Agent {
         }
 
         return used_command;
+    }
+
+    /**
+     * Runs one command for a player or the MindServer page without asking the model.
+     * @param {string} source - who gave it.
+     * @param {string} commandName - the command's name, with its '!'.
+     * @param {() => Promise<any>} run - runs the command and returns what it reported.
+     * @param {string|null} message - what was typed, for a newAction's prompt context.
+     * @returns {Promise<any>} what the command reported.
+     */
+    async runUserCommand(source, commandName, run, message = null) {
+        if (['!stop', '!restart', '!clearChat'].includes(commandName)) this.agentSystem?.cancelTask();
+        if (commandName === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
+        this.routeResponse(source, `*${source} used ${commandName.substring(1)}*`);
+        // The model does not see a command someone else runs on it unless it is in the recent behaviors log.
+        if (this.bot?.modes && typeof this.bot.modes.behavior_log === 'string') {
+            this.bot.modes.behavior_log += `${source} ran the command ${commandName.substring(1)} on you.\n`;
+        }
+        if (commandName === '!newAction') {
+            // all user-initiated commands are ignored by the bot except for this one
+            // add the preceding message to the history to give context for newAction
+            await this.history.add(source, message ?? '');
+        }
+        const result = await run();
+        if (result)
+            this.routeResponse(source, result);
+        return result;
     }
 
     async routeResponse(to_player, message) {
@@ -535,6 +565,17 @@ export class Agent {
 
     isIdle() {
         return !this.taskAgent?.is_running && !this.actions.executing;
+    }
+
+    /**
+     * What the agent is doing now: acting on an action, waiting on the model, working on its goal, or idle.
+     * @returns {{status: string, action?: string}}
+     */
+    getStatus() {
+        if (!this.isIdle()) return { status: 'acting', action: (this.actions.currentActionLabel || 'an action').replace(/^(action|mode):/, '') };
+        if ((this.prompting ?? 0) > 0) return { status: 'thinking' };
+        if (this.self_prompter?.isActive?.()) return { status: 'acting', action: 'its goal' };
+        return { status: 'idle' };
     }
 
     // Ends the process when the bot is kicked, its connection ends, or it can't connect. Handled once, for
