@@ -40,8 +40,15 @@ export function alive(pid) {
 
 /** The command line of a running process, or '' if it can't be read. */
 function commandOf(pid) {
-    const ps = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
+    const ps = spawnSync('ps', ['-p', String(pid), '-ww', '-o', 'command='], { encoding: 'utf8' });
     return ps.status === 0 ? ps.stdout.trim() : '';
+}
+
+/** The jar path a spawned child was started with (`-jar <path>`), or null. */
+function jarOf(child) {
+    const args = child.spawnargs ?? [];
+    const at = args.indexOf('-jar');
+    return at >= 0 && typeof args[at + 1] === 'string' ? args[at + 1] : null;
 }
 
 /**
@@ -51,8 +58,9 @@ function commandOf(pid) {
  * @param {string} dir - its world folder
  */
 export function releaseOnExit(child, dir) {
+    const jar = jarOf(child);
     try {
-        writeFileSync(path.join(dir, NOTE), JSON.stringify({ server: child.pid, owner: process.pid, host: hostname() }));
+        writeFileSync(path.join(dir, NOTE), JSON.stringify({ server: child.pid, owner: process.pid, host: hostname(), ...(jar ? { jar } : {}) }));
     } catch { /* a server without a note is still killed on exit */ }
     const kill = () => {
         if (child.exitCode === null && child.signalCode === null) {
@@ -82,12 +90,16 @@ export async function pruneLeftoverServers({ root = 'server_data' } = {}) {
         let held;
         try { held = JSON.parse(readFileSync(note, 'utf8')); } catch { continue; }
         if (held.host !== hostname() || alive(held.owner)) continue;
-        // Only a process that still is a server jar: a pid can be reused once its process is gone.
-        if (alive(held.server) && commandOf(held.server).includes('-jar')) {
-            try {
-                process.kill(held.server, 'SIGKILL');
-                killed.push(held.server);
-            } catch { /* not ours to kill after all */ }
+        // Only a process that is still the noted server jar: a pid can be reused once its process is gone.
+        if (alive(held.server)) {
+            const command = commandOf(held.server);
+            const matchesJar = typeof held.jar !== 'string' || !held.jar || command.includes(held.jar);
+            if (command.includes('-jar') && matchesJar) {
+                try {
+                    process.kill(held.server, 'SIGKILL');
+                    killed.push(held.server);
+                } catch { /* not ours to kill after all */ }
+            }
         }
         rmSync(note, { force: true });
     }
