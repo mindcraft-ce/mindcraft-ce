@@ -4,6 +4,9 @@ import { VisionInterpreter } from './vision/vision_interpreter.js';
 import { Prompter } from '../models/prompter.js';
 import { initModes } from './modes.js';
 import { initBot } from '../utils/mcdata.js';
+import { installReflexes } from './reflexes.js';
+import { isHostile } from './library/mobs.js';
+import * as world from './library/world.js';
 import { containsCommand, commandExists, executeCommand, truncCommandMessage, isAction, blacklistCommands } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
 import { MemoryBank } from './memory_bank.js';
@@ -74,6 +77,7 @@ export class Agent {
 
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
+        installReflexes(this.bot);
         this.bot.on('mining_progress', ({message}) => this.actions.reportProgress(message));
         // The feed owns the chunk events and the seen ledger (see topography/feed.js).
         this.feed = new Feed(this, { source: this.feedSource });
@@ -192,9 +196,26 @@ export class Agent {
         });
         this.bot.autoEat.enableAuto();
 
+        // (z1) not in a fight. A meal takes the sword out of the hand and stands the bot still for 1.6 s, and the
+        // auto-eat started one at 14 food with a zombie in its face. It waits until nothing hostile is in reach
+        // and no fight is on; a bot that is starving eats all the same. Entity lookups go through world.js so
+        // fair play applies here too.
+        const eat = this.bot.autoEat?.eat;
+        if (typeof eat === 'function') {
+            this.bot.autoEat.eat = async (...args) => {
+                const bot = this.bot;
+                if (bot.food > 6 && bot.entity) {
+                    if (bot.in_combat || this.actions?.currentActionLabel === 'action:attack'
+                        || this.actions?.currentActionLabel === 'action:attackPlayer') return false;
+                    if (world.getNearbyEntities(bot, 6).some(entity => entity !== bot.entity && isHostile(entity))) return false;
+                }
+                return await eat.apply(this.bot.autoEat, args);
+            };
+        }
+
         if (save_data?.self_prompt) {
             if (init_message) {
-                this.history.add('system', init_message);
+                await this.history.add('system', init_message);
             }
             await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state);
         }
@@ -329,10 +350,10 @@ export class Agent {
 
             if (command_name) { // contains query or command
                 res = truncCommandMessage(res); // everything after the command is ignored
-                this.history.add(this.name, res);
+                await this.history.add(this.name, res);
                 
                 if (!commandExists(command_name)) {
-                    this.history.add('system', `Command ${command_name} does not exist.`);
+                    await this.history.add('system', `Command ${command_name} does not exist.`);
                     console.warn('Agent hallucinated command:', command_name)
                     continue;
                 }
@@ -366,13 +387,14 @@ export class Agent {
                 used_command = true;
 
                 if (execute_res)
-                    this.history.add('system', execute_res);
+                    await this.history.add('system', execute_res);
                 else
                     break;
             }
             else { // conversation response
-                this.history.add(this.name, res);
+                await this.history.add(this.name, res);
                 this.routeResponse(source, res);
+                this.history.save();
                 break;
             }
             
@@ -544,7 +566,12 @@ export class Agent {
         setTimeout(async () => {
             while (true) {
                 let start = Date.now();
-                await this.update(start - last);
+                // one error in a mode or the self prompter ended this loop for good, and with it every mode
+                try {
+                    await this.update(start - last);
+                } catch (err) {
+                    console.error('Error in the agent update loop:', err);
+                }
                 let remaining = INTERVAL - (Date.now() - start);
                 if (remaining > 0) {
                     await new Promise((resolve) => setTimeout(resolve, remaining));
@@ -564,7 +591,8 @@ export class Agent {
     }
 
     isIdle() {
-        return !this.taskAgent?.is_running && !this.actions.executing;
+        // an action that is waiting for another to stop is about to run: the gap between the two is not idleness
+        return !this.taskAgent?.is_running && !this.actions.executing && !this.actions.waiting;
     }
 
     /**

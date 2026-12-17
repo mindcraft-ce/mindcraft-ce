@@ -4,11 +4,13 @@
         "unstuck": false,
         "cowardice": false,
         "self_defense": false,
+        "aggression": false,
         "hunting": false,
         "item_collecting": false,
         "torch_placing": false,
         "elbow_room": false,
         "idle_staring": true,
+        "door_closing": true,
         "cheat": true
     }
 }
