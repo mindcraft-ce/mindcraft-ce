@@ -245,7 +245,8 @@ each edition keeps them in a block entity of its own shape.
 - What the bot noticed is added to the next result the model reads (the `RESULT` pipeline, `turn/points.js`),
   once. Fair play's "not found means not seen" sentence stands in the same pipeline, in a band of its own, right
   after the line it is about. An action whose result nobody reads (a mode's) uses up no note.
-- The commands are in Mindcraft-CE's command list, and `isCommandHidden` hides them while world memory is off.
+- The commands are the agent's own: memory adds them to the agent it is set up on (the `COMMANDS` registry,
+  `commands/points.js`), so an agent without world memory has none of them.
 
 Code outside the folder imports only `index.js`, and `kinds.js` and `block_state.js`, which only know about
 blocks and run nothing. `tests/memory/memory_imports.test.js` keeps that so.

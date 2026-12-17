@@ -5,8 +5,8 @@
 //
 // The unit tests check each layer on hand-built worlds with a stand-in bot. These check what only a real
 // server can: real chunk data, a door and a bed with both their halves, a real double chest, a sign a
-// player wrote, a real container window, the bot's real movement. World memory is installed as agent.js
-// installs it, before fair play, and the checks are of what the model is told. The server console builds each
+// player wrote, a real container window, the bot's real movement. World memory and fair play are set up
+// together, as an agent's start sets them up, and the checks are of what the model is told. The server console builds each
 // scene and moves the bot about, so the bot never needs a command or operator rights itself.
 // One scenario waits a minute on purpose: a change counts as news only when the bot had not seen the spot
 // for that long, and what changes in front of it counts as seen.
@@ -126,7 +126,7 @@ try {
     const memory = () => storeOf(agent);
     // What an action's result reads as to the model: the result, with what the modules add in passing.
     const act = async (label, fn) => readByModel(agent, await agent.actions.runAction(label, fn, { timeout: 1 }));
-    const recall = what => getCommand('!recall').perform(agent, what);
+    const recall = what => getCommand('!recall', agent).perform(agent, what);
     /** Lets the recorder finish the look-around it is in, and any it starts right after. */
     const settled = async () => { await delay(400); await waitFor(() => !recorderOf(agent).busy, 20000, () => 'the look-around never finished'); await delay(300); };
     const cellsOf = thing => [thing, thing.also].filter(Boolean).map(p => [p.x, p.y, p.z].join(',')).sort();
@@ -151,7 +151,7 @@ try {
         const chest = things.get(...CHEST[1]);
         assert.equal(chest?.kind, 'container', JSON.stringify(chest));
         assert.deepEqual(cellsOf(chest), CHEST.map(String), 'with its other half');
-        const places = getCommand('!places').perform(agent);
+        const places = getCommand('!places', agent).perform(agent);
         assert.match(places, /an unnamed site near [^\n]*chest 1/, places);
         return { state: chest.state };
     });
@@ -247,7 +247,7 @@ try {
     });
 
     await step('a spot named where the bot stands is a place it can recall by name', () => {
-        assert.match(getCommand('!namePlace').perform(agent, 'west end'), /west end/);
+        assert.match(getCommand('!namePlace', agent).perform(agent, 'west end'), /west end/);
         assert.equal(memory().places.byName('west end').kind, 'named');
         assert.match(recall('west end'), /^PLACE\n- "west end"/);
     });

@@ -8,7 +8,7 @@ import { escapeSpawnWater } from '../utils/spawn_safety.js';
 import { installReflexes } from './reflexes.js';
 import { isHostile } from './library/mobs.js';
 import * as world from './library/world.js';
-import { containsCommand, commandExists, executeCommand, truncCommandMessage, isAction, blacklistCommands } from './commands/index.js';
+import { containsCommand, commandExists, executeCommand, truncCommandMessage, isAction, unblockableAmong } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
 import { MemoryBank } from './memory_bank.js';
 import { SelfPrompter } from './self_prompter.js';
@@ -84,7 +84,9 @@ export class Agent {
             save_data = this.history.load();
         }
         this.blocked_actions = settings.blocked_actions || [];
-        blacklistCommands(this.blocked_actions);
+        // The commands are read through this list from here on (commands/index.js), so it holds for a command a
+        // module adds later as well.
+        for (const name of unblockableAmong(this.blocked_actions)) console.warn(`Command ${name} is unblockable`);
 
         // The modules are read before the bot is made: they are set up in the same tick as it, before its plugins load.
         const modules = await listModules();
@@ -302,7 +304,7 @@ export class Agent {
         if (!self_prompt && !from_other_bot) { // from user, check for forced commands
             const user_command_name = containsCommand(message);
             if (user_command_name) {
-                if (!commandExists(user_command_name)) {
+                if (!commandExists(user_command_name, this)) {
                     this.routeResponse(source, `Command '${user_command_name}' does not exist.`);
                     return false;
                 }
@@ -394,14 +396,14 @@ export class Agent {
                 res = truncCommandMessage(res); // everything after the command is ignored
                 await this.history.add(this.name, res);
                 
-                if (!commandExists(command_name)) {
+                if (!commandExists(command_name, this)) {
                     await this.history.add('system', `Command ${command_name} does not exist.`);
                     console.warn('Agent hallucinated command:', command_name)
                     continue;
                 }
 
                 if (checkInterrupt()) break;
-                this.self_prompter.handleUserPromptedCmd(self_prompt, isAction(command_name));
+                this.self_prompter.handleUserPromptedCmd(self_prompt, isAction(command_name, this));
 
                 if (settings.show_command_syntax === "full") {
                     this.routeResponse(source, res);

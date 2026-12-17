@@ -14,10 +14,11 @@ import { PERCEPTION, SIGHT_RULES } from '../perception/points.js';
 import { WORLD_MEMORY } from './points.js';
 import { OPEN_BLOCK } from '../body/points.js';
 import { RESULT } from '../turn/points.js';
+import { COMMANDS } from '../commands/points.js';
 import { createPerception } from '../perception/perception.js';
 import { sightRules } from '../perception/rules.js';
 import { scopeOf } from '../scope/scope.js';
-import { withNotes } from './commands.js';
+import { memoryList, withNotes } from './commands.js';
 import { createRecorder } from './recorder.js';
 import { openMemory } from './store.js';
 import { RECORDER, STORE, memoryQuestions } from './handle.js';
@@ -154,6 +155,9 @@ function setup(ctx) {
     // Any change the bot noticed along the way is added to the next result the model reads, once. Not to an
     // action's result as it is made: a mode's action has a result too, which nobody reads.
     ctx.intercept(RESULT, 'notes', (next, text) => handle.withNotes(next(text)));
+
+    // The model's ways to ask what the bot remembers: this agent's, for as long as it has memory.
+    for (const command of memoryList) ctx.register(COMMANDS, command);
 
     agent.worldMemory = handle;
     ctx.own(() => { if (agent.worldMemory === handle) delete agent.worldMemory; });
