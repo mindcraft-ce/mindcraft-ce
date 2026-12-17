@@ -596,6 +596,18 @@ export class Agent {
         process.exit(1);
     }
 
+    // A stop asked for from outside the process (the MindServer stops an agent with SIGINT, a service manager
+    // with SIGTERM) ends it as a disconnect does: through cleanKill, which saves the session's history first.
+    // Exit code 0, so the process is not taken for crashed and started again.
+    exitOnStopSignals(proc = process) {
+        for (const signal of ['SIGINT', 'SIGTERM']) {
+            proc.once(signal, () => {
+                if (this.spawned) this.cleanKill(`Stopped (${signal}).`, 0);
+                else proc.exit(0);
+            });
+        }
+    }
+
     cleanKill(msg='Killing agent process...', code=1) {
         this.agentSystem?.cancelTask();
         console.error(`[cleanKill] ${this.name}: ${msg} (exit code ${code})`);

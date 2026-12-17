@@ -101,6 +101,43 @@ test('a legacy stop ends the command chain and suppresses an already pending tur
     assert.ok(!replies.includes('Starting the earlier task.'));
 });
 
+test('a stop signal saves the history and exits cleanly, so the process is not restarted', t => {
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+        const agent = new Agent();
+        const events = [];
+        Object.assign(agent, {
+            name: 'Andy',
+            spawned: true,
+            bot: { chat: message => events.push(['chat', message]) },
+            history: {
+                add: async (role, msg) => { events.push(['add', role, msg]); },
+                save: async () => { events.push('save'); }
+            }
+        });
+        const proc = new EventEmitter();
+        proc.exit = code => events.push(['exit before spawning', code]);
+        t.mock.method(console, 'error', () => {});
+        t.mock.method(process, 'exit', code => { events.push(['exit', code]); });
+        agent.exitOnStopSignals(proc);
+        proc.emit(signal);
+        assert.deepEqual(events, [['add', 'system', `Stopped (${signal}).`], ['chat', 'Exiting.'], 'save', ['exit', 0]], signal);
+        assert.equal(proc.listenerCount(signal), 0, 'handled once');
+        t.mock.restoreAll();
+    }
+});
+
+test('a stop signal before the bot spawned exits at once, with nothing to save', t => {
+    t.mock.method(process, 'exit', () => { throw new Error('the process given is the one to exit'); });
+    const agent = new Agent();
+    const events = [];
+    Object.assign(agent, { name: 'Andy', spawned: false, history: { add: async () => events.push('add'), save: async () => events.push('save') } });
+    const proc = new EventEmitter();
+    proc.exit = code => events.push(['exit', code]);
+    agent.exitOnStopSignals(proc);
+    proc.emit('SIGINT');
+    assert.deepEqual(events, [['exit', 0]]);
+});
+
 function disconnectingAgent(t, spawned) {
     const agent = new Agent();
     const events = [];
