@@ -167,3 +167,18 @@ test('a whitespace-only turn or system prompt never produces a blank text block 
     assert.equal(packs[0].system, '   ');
     assert.deepEqual(packs[0].messages[0].content, [{type: 'text', text: `${FRESH_HEADING}\nSTATE`}]);
 });
+
+test('an opening request with no prior history sends only the fresh block without a filler turn or wasted turn marker', async () => {
+    const {model, packs} = claude();
+    await model.sendRequest([fresh('STATE 1')], 'SYSTEM');
+    assert.deepEqual(packs[0].system, [{type: 'text', text: 'SYSTEM', cache_control: five}]);
+    assert.deepEqual(packs[0].messages, [{role: 'user', content: `${FRESH_HEADING}\nSTATE 1`}]);
+    assert.equal(markers(packs[0]), 1);
+
+    await prompter(model).promptConvo([]);
+    assert.equal(packs[1].messages.length, 1);
+    assert.equal(packs[1].messages[0].role, 'user');
+    assert.equal(typeof packs[1].messages[0].content, 'string');
+    assert.ok(!packs[1].messages[0].content.startsWith('_'));
+    assert.equal(markers(packs[1]), 1);
+});
