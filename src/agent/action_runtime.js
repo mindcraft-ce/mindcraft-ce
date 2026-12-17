@@ -153,8 +153,26 @@ export class ActionManager {
         this.resume_name = '';
     }
     getBotOutputSummary() {
-        const output = String(this.agent.bot.output || '');
+        let output = String(this.agent.bot.output || '');
         this.agent.bot.output = '';
+        if (output.length <= 4000) return output;
+
+        // Collapse runs of lines that differ only in their numbers, like repeated block placements, before
+        // shortening the middle; results and errors are logged last, so most of the end is kept.
+        const shape = (line) => line.replace(/-?\d+(\.\d+)?/g, '#');
+        const lines = output.split('\n');
+        const collapsed = [];
+        for (let i = 0; i < lines.length;) {
+            let end = i;
+            while (end + 1 < lines.length && shape(lines[end + 1]) === shape(lines[i])) end++;
+            if (end - i >= 3) {
+                collapsed.push(lines[i], `(...${end - i - 1} more lines like this...)`, lines[end]);
+            } else {
+                collapsed.push(...lines.slice(i, end + 1));
+            }
+            i = end + 1;
+        }
+        output = collapsed.join('\n');
         return output.length > 4000 ? `${output.slice(0,1500)}\n...\n${output.slice(-2500)}` : output;
     }
 }

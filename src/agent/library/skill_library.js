@@ -1,5 +1,5 @@
 import { cosineSimilarity, isValidEmbedding } from '../../utils/math.js';
-import { getSkillDocs } from './index.js';
+import { getSkillDocs, getSkillSignatures } from './index.js';
 import { wordOverlapScore } from '../../utils/text.js';
 
 function docSummary(doc) {
@@ -12,6 +12,7 @@ export class SkillLibrary {
         this.embedding_model = embedding_model ?? null;
         this.skill_docs_embeddings = {};
         this.skill_docs = null;
+        this.skill_signatures = {};
         this.always_show_skills = ['skills.placeBlock', 'skills.wait', 'skills.breakBlockAt'];
         this.always_show_skills_docs = {};
     }
@@ -19,6 +20,7 @@ export class SkillLibrary {
     async initSkillLibrary() {
         const skillDocs = getSkillDocs();
         this.skill_docs = skillDocs;
+        this.skill_signatures = getSkillSignatures();
         this.skill_docs_embeddings = {};
         if (this.embedding_model) {
             try {
@@ -125,6 +127,15 @@ export class SkillLibrary {
 
         let relevant_skill_docs = '#### RELEVANT CODE DOCS ###\nThe following functions are available to use:\n';
         relevant_skill_docs += Array.from(selected_docs).join('\n### ');
+
+        // list the rest by signature so the agent still knows they exist
+        const other_signatures = this.skill_docs
+            .filter(doc => !selected_docs.has(doc))
+            .map(doc => this.skill_signatures[doc.split('\n')[0]])
+            .filter(signature => signature);
+        if (other_signatures.length > 0) {
+            relevant_skill_docs += '\n### Other available functions, with their full docs left out:\n' + other_signatures.join('\n');
+        }
 
         console.log('Selected skill docs:', Array.from(selected_docs).map(doc => {
             const first_line_break = doc.indexOf('\n');
