@@ -57,7 +57,13 @@ export async function init(host_public=false, port=8080, auto_open_ui=true) {
     }
 }
 
-export async function createAgent(settings) {
+/**
+ * Registers an agent and starts its process. options.load_memory and options.init_message take the place of the
+ * settings' own for this start only, and are not kept in them: init_message null starts it without a prompt.
+ * options.note is put in its recent behaviors log, which it reads with its next prompt. options.start false registers
+ * it without starting its process: it is on the page as a stopped agent, and starts when it is connected there.
+ */
+export async function createAgent(settings, options = {}) {
     if (!settings.profile.name) {
         console.error('Agent name is required in profile');
         return {
@@ -71,8 +77,15 @@ export async function createAgent(settings) {
     const viewer_port = 3000 + agentIndex;
     const process_token = randomBytes(32).toString('hex');
     registerAgent(settings, viewer_port, process_token);
-    let load_memory = settings.load_memory || false;
-    let init_message = settings.init_message || null;
+    let load_memory = options.load_memory ?? (settings.load_memory || false);
+    let init_message = options.init_message !== undefined ? options.init_message : (settings.init_message || null);
+
+    if (options.start === false) {
+        const agentProcess = new AgentProcess(agent_name, mindserver_port, process_token);
+        agentProcess.count_id = agentIndex;
+        agent_processes[agent_name] = agentProcess;
+        return { success: true, error: null };
+    }
 
     try {
         try {
@@ -91,9 +104,9 @@ export async function createAgent(settings) {
             }
             console.warn(`Attempting to connect anyway...`);
         }
-
         const agentProcess = new AgentProcess(agent_name, mindserver_port, process_token);
-        agentProcess.start(load_memory, init_message, agentIndex);
+        if (options.note) agentProcess.start(load_memory, init_message, agentIndex, options.note);
+        else agentProcess.start(load_memory, init_message, agentIndex);
         agent_processes[settings.profile.name] = agentProcess;
     } catch (error) {
         console.error(`Error creating agent ${agent_name}:`, error);
@@ -111,6 +124,11 @@ export async function createAgent(settings) {
 
 export function getAgentProcess(agentName) {
     return agent_processes[agentName];
+}
+
+/** What the agent is prompted with at its next restart, once, in place of the word that it was restarted. */
+export function setRestartMessage(agentName, message) {
+    if (agent_processes[agentName]) agent_processes[agentName].restart_message = message || null;
 }
 
 export function startAgent(agentName) {
@@ -133,6 +151,14 @@ export function destroyAgent(agentName) {
         agent_processes[agentName].stop();
         delete agent_processes[agentName];
     }
+}
+
+/** Stops an agent for good and waits for its process to be gone, so that its files are no longer written. */
+export async function destroyAgentAndWait(agentName) {
+    const agentProcess = agent_processes[agentName];
+    if (!agentProcess) return;
+    delete agent_processes[agentName];
+    await agentProcess.stopAndWait();
 }
 
 export function shutdown() {
