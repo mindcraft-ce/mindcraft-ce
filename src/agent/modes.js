@@ -1,8 +1,10 @@
 import * as skills from './library/skills.js';
 import * as world from './library/world.js';
 import * as mc from '../utils/mcdata.js';
-import settings from './settings.js'
+import settings from './settings.js';
 import convoManager from './conversation.js';
+import { actOnCombat, TRAVEL } from './combat.js';
+import { worldQueries } from './library/world_queries.js';
 
 // What modes say goes to game chat at most once every 2 seconds, and the same line at most once every
 // 30 seconds. Modes update every 300 ms and a reflex that keeps failing fires again on each update, while
@@ -12,8 +14,9 @@ const NARRATION_INTERVAL_MS = 2000;
 const NARRATION_REPEAT_MS = 30000;
 const narrationByAgent = new WeakMap();
 
-async function say(agent, message) {
+export function say(agent, message) {
     agent.bot.modes.behavior_log += message + '\n';
+    agent.bot._last_say = message;
     if (agent.shut_up || !settings.narrate_behavior) return;
     const now = Date.now();
     let narration = narrationByAgent.get(agent);
@@ -45,25 +48,72 @@ async function say(agent, message) {
 const modes_list = [
     {
         name: 'self_preservation',
-        description: 'Respond to drowning, burning, and damage at low health. Interrupts all actions.',
+        description: 'Respond to drowning, burning, and damage at low health, and get away from enemies the bot should not fight. Interrupts all actions.',
         interrupts: ['all'],
         on: true,
         active: false,
         fall_blocks: ['sand', 'gravel', 'concrete_powder'], // includes matching substrings like 'sandstone' and 'red_sand'
         update: async function (agent) {
             const bot = agent.bot;
+            skills.ownAir(bot);
+            skills.rememberDeaths(bot);
             let block = bot.blockAt(bot.entity.position);
             let blockAbove = bot.blockAt(bot.entity.position.offset(0, 1, 0));
             if (!block) block = {name: 'air'}; // hacky fix when blocks are not loaded
             if (!blockAbove) blockAbove = {name: 'air'};
-            if (blockAbove.name === 'water') {
+            // water is also every waterlogged block: a flooded cave is full of glow lichen, and a bot with its head in
+            // one was taken to be in the air, by this mode and by swimToSurface, and drowned with nothing done about it
+            const head_wet = skills.isWaterBlock(bot.blockAt(bot.entity.position.offset(0, 1.62, 0)));
+            const above_wet = head_wet || skills.isWaterBlock(blockAbove);
+            const air = bot.oxygenLevel;
+            const idle = agent.isIdle();
+            // the way back, for swimToSurface, when no air can be found from under water
+            if (!above_wet && (bot.entity.onGround || bot.entity.isInWater)) bot.lastAirPlace = bot.entity.position.floored();
+            // how little air is too little depends on the way back. under a roof, a bot that swam twelve blocks in
+            // on 13 of its 20 has 5 left for the twelve blocks out (seen: drowned four blocks short of the air it
+            // was making for). so the air must cover the distance to where the head was last out, at 1.5 blocks a
+            // second with 2 seconds over. at least 8 as before, at most 16
+            let low = 8;
+            if (above_wet && !idle && air !== undefined && air < 16 && bot.lastAirPlace) {
+                const back = bot.lastAirPlace.distanceTo(bot.entity.position);
+                if (back > 6 && !skills.waterOpensAbove(bot)) low = Math.min(16, Math.max(8, Math.ceil((back / 1.5 + 2) / 0.75)));
+            }
+            // (z1) and under open water it depends on how deep the bot is. A bot hunting fish twenty blocks down, with
+            // the surface straight above it, was pulled out at 8 as if it were one block under: it drowned on the
+            // way up. The air must cover the climb, at 1.8 blocks a second with 2 seconds over
+            if (above_wet && air !== undefined && air < 16 && low === 8) {
+                const depth = skills.waterDepthAbove(bot);
+                if (depth > 5) low = Math.min(16, Math.max(8, Math.ceil((depth / 1.8 + 2) / 0.75)));
+            }
+            if (above_wet && air !== undefined && air < low && bot.surfacing && Date.now() - bot.surfacing < 6000) {
+                // the action is swimming to air itself. cutting in would only end it, and whoever gave the command
+                // gives it again, which ends this mode's swim in turn: the two took turns and the bot drowned
+            }
+            else if (above_wet && air !== undefined && air >= 5 && bot.targetDigBlock && bot._digEndTime && bot._digEndTime - Date.now() <= 2000) {
+                // a dig within 2s of finishing: let it finish before pulling out to breathe, as long as air >= 5
+            }
+            else if (above_wet && air !== undefined && (air < low || (idle && head_wet && air < 14))) {
+                // whatever the current action is doing under water, it is about to drown the bot.
+                // with no action running there is nothing to lose by going sooner: floating up has not got the head
+                // out in five seconds, so there is a roof over it and the air has to be looked for
+                say(agent, 'I\'m running out of air!');
+                if (!idle && air < low) skills.nearlyDrowned(bot);
+                void execute(this, agent, async () => {
+                    const surfaced = await skills.swimToSurface(bot);
+                    // nothing else to do: get out of the water, so the next thing does not start from in it
+                    if (surfaced && idle && bot.entity.isInWater && !bot.interrupt_code) await skills.swimToShore(bot);
+                });
+            }
+            else if (above_wet) {
                 // does not call execute so does not interrupt other actions
-                if (!bot.pathfinder.goal) {
+                // not during a dig or landing: it would lift the bot off the bottom, and off the ground a dig takes five times as long
+                // (z1) nor during an attack: it is under water because what it is after is, and it has the keys itself
+                if (!bot.pathfinder?.goal && !bot.targetDigBlock && !bot._miningBlock && agent.actions.currentActionLabel !== 'action:attack') {
                     bot.setControlState('jump', true);
                 }
             }
             else if (this.fall_blocks.some(name => blockAbove.name.includes(name))) {
-                execute(this, agent, async () => {
+                void execute(this, agent, async () => {
                     await skills.moveAway(bot, 2);
                 });
             }
@@ -73,20 +123,30 @@ const modes_list = [
                 // if you have a water bucket, use it
                 let waterBucket = bot.inventory.findInventoryItem('water_bucket');
                 if (waterBucket) {
-                    execute(this, agent, async () => {
+                    void execute(this, agent, async () => {
                         let success = await skills.placeBlock(bot, 'water_bucket', block.position.x, block.position.y, block.position.z);
                         if (success) say(agent, 'Placed some water, ahhhh that\'s better!');
                     });
                 }
                 else {
-                    execute(this, agent, async () => {
+                    void execute(this, agent, async () => {
+                        // out of the lava first, by the controls: a path to water twenty blocks off takes longer
+                        // to find than lava leaves, and the nearest water may be lying on the lava
+                        if (block.name === 'lava' || blockAbove.name === 'lava') await skills.escapeLava(bot);
                         let waterBucket = bot.inventory.findInventoryItem('water_bucket');
                         if (waterBucket) {
                             let success = await skills.placeBlock(bot, 'water_bucket', block.position.x, block.position.y, block.position.z);
                             if (success) say(agent, 'Placed some water, ahhhh that\'s better!');
                             return;
                         }
-                        let nearestWater = world.getNearestBlock(bot, 'water', 20);
+                        // water to put the fire out in, but not water that lies on lava or beside it: a pool where
+                        // the two meet is where the bot caught fire, and going back into it killed it
+                        const lavaNear = (position) => {
+                            for (let dx = -2; dx <= 2; dx++) for (let dy = -3; dy <= 1; dy++) for (let dz = -2; dz <= 2; dz++)
+                                if (bot.blockAt(position.offset(dx, dy, dz))?.name === 'lava') return true;
+                            return false;
+                        };
+                        let nearestWater = world.getNearestBlocks(bot, ['water'], 20, 400).find(water => !lavaNear(water.position));
                         if (nearestWater) {
                             const pos = nearestWater.position;
                             let success = await skills.goToPosition(bot, pos.x, pos.y, pos.z, 0.2);
@@ -97,12 +157,28 @@ const modes_list = [
                     });
                 }
             }
-            else if (!skills.isFleeing(bot) && Date.now() - bot.lastDamageTime < 3000 &&
-                (bot.health < 5 || bot.lastDamageTaken >= bot.health)) {
+            else if (!skills.isFleeing(bot) && Date.now() - bot.lastDamageTime < 3000 && (bot.health < 5 || bot.lastDamageTaken >= bot.health)
+                && !bot.in_duel && !bot.shielding_creeper && !(typeof bot.blockAt === 'function' && skills.isSheltered(bot)) && !bot.towering
+                && !(bot.no_break && skills.archerInSight(bot, 8))
+                && !(TRAVEL.includes(agent.actions.currentActionLabel) && skills.nowhereToHide(bot))) { // (y2a) nor off a pillar it is building to get out of reach: a bot hit on its last jump up walked off the top into the pack. Nor out of a rush at an archer that attackEntity has chosen to see through. Nor off its way somewhere when it is shot at and there is nowhere to hide: it stood on its bridge and burned
+                // (from m5c) not out of a fight with archers behind a shield, mid-creeper-block, or already walled in
                 say(agent, 'I\'m dying!');
-                execute(this, agent, async () => {
+                void execute(this, agent, async () => {
                     await skills.moveAway(bot, 20);
                 });
+            }
+            else if (skills.shouldEatToHeal(bot) && Date.now() - (this.ate_at ?? 0) > 6000 && !world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 3.5)
+                && !(skills.archerInSight(bot, 24) && !(agent.actions.currentActionLabel === 'action:attack' && bot.health < 6))) { // (y1a) not in an archer's sight: a meal is 1.6 s standing still, and bots died at it three blocks from where they were going. (y2a) but in an attack under 6 health it eats all the same: a bot fought on at 2 health for ten seconds and died with bread in its pack
+                // hurt, and not full enough for health to come back: eat at once, whatever is wasted. The
+                // auto-eat waits for hunger to fall to where no food is lost, which is too late in a fight
+                this.ate_at = Date.now();
+                say(agent, 'Hurt. Eating to heal.');
+                void execute(this, agent, async () => {
+                    await skills.eatToHeal(bot);
+                });
+            }
+            else if (await actOnCombat(this, agent)) {
+                // (z1) getting away from an enemy: see combat.js
             }
             else if (agent.isIdle()) {
                 bot.clearControlStates(); // clear jump if not in danger or doing anything else
@@ -116,11 +192,17 @@ const modes_list = [
         on: true,
         active: false,
         max_stuck_time: 20,
-        update: async function (agent) {
+        update: function (agent) {
+            const bot = agent.bot;
+            // (y2a) nor when walled in with mobs about: after 20 s in its shelter the bot dug itself out into the arrows
             if (agent.isIdle() || !agent.actions.executing || agent.actions.handlesStuck) return;
+            const sheltered = typeof bot.blockAt === 'function' && skills.isSheltered(bot);
+            if (sheltered && world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 16)) {
+                agent.actions.progress?.reset?.();
+                return;
+            }
             // These actions handle their own stuck detection without teleporting.
             if (['action:walkToCoordinates', 'action:observeFrom'].includes(agent.actions.currentActionLabel)) return;
-            const bot = agent.bot;
             agent.actions.progress?.observe(bot);
             if (!agent.actions.progress || agent.actions.progress.healthy(this.max_stuck_time*1000)) return;
             say(agent, 'I\'m stuck!');
@@ -138,42 +220,45 @@ const modes_list = [
         active: false,
         update: async function (agent) {
             const enemy = world.getNearestEntityWhere(agent.bot, entity => mc.isHostile(entity), 16);
-            if (enemy && await world.isClearPath(agent.bot, enemy)) {
+            if (enemy && (agent.bot.entity.position.distanceTo(enemy.position) < 6 || Date.now() - agent.bot.lastDamageTime < 3000 || await world.isClearPath(agent.bot, enemy))) { // close or just hurt counts without a clear way: an archer behind a low wall, a spider coming over one
                 say(agent, `Aaa! A ${enemy.name.replace("_", " ")}!`);
-                execute(this, agent, async () => {
+                void execute(this, agent, async () => {
                     await skills.avoidEnemies(agent.bot, 24);
                 });
             }
         }
     },
     {
+        // (z1) the defence that does not move the bot. See combat.js, and reflexes.js
         name: 'self_defense',
-        description: 'Attack nearby enemies and retreat from creepers. Interrupts all actions.',
+        description: 'Defend against enemies from where the bot stands: hit what comes within reach, shoot what is in sight, block with a shield. Does not go after them. Interrupts all actions.',
         interrupts: ['all'],
         on: true,
         active: false,
         update: async function (agent) {
-            const enemy = world.getNearestEntityWhere(agent.bot, entity => mc.isHostile(entity), 8);
-            if (enemy && await world.isClearPath(agent.bot, enemy)) {
-                const creeper = enemy.name === 'creeper';
-                say(agent, creeper ? 'Backing away from a creeper!' : `Fighting ${enemy.name}!`);
-                execute(this, agent, async () => {
-                    if (creeper) await skills.avoidEnemies(agent.bot, 8);
-                    else await skills.defendSelf(agent.bot, 8);
-                });
-            }
+            await actOnCombat(this, agent);
+        }
+    },
+    {
+        name: 'aggression',
+        description: 'Go after nearby enemies and attack them. Interrupts all actions.',
+        interrupts: ['all'],
+        on: false,
+        active: false,
+        update: async function (agent) {
+            await actOnCombat(this, agent);
         }
     },
     {
         name: 'hunting',
         description: 'Hunt nearby animals when idle.',
-        interrupts: ['action:followPlayer'],
+        interrupts: [],
         on: true,
         active: false,
         update: async function (agent) {
             const huntable = world.getNearestEntityWhere(agent.bot, entity => mc.isHuntable(entity), 8);
             if (huntable && await world.isClearPath(agent.bot, huntable)) {
-                execute(this, agent, async () => {
+                void execute(this, agent, async () => {
                     say(agent, `Hunting ${huntable.name}!`);
                     await skills.attackEntity(agent.bot, huntable);
                 });
@@ -183,7 +268,7 @@ const modes_list = [
     {
         name: 'item_collecting',
         description: 'Collect nearby items when idle.',
-        interrupts: ['action:followPlayer'],
+        interrupts: [],
         on: true,
         active: false,
 
@@ -191,30 +276,19 @@ const modes_list = [
         prev_item: null,
         noticed_at: -1,
         update: async function (agent) {
-            let item = world.getNearestEntityWhere(agent.bot, entity => entity.name === 'item', 8);
-            let empty_inv_slots = agent.bot.inventory.emptySlotCount();
-            if (item && item !== this.prev_item && await world.isClearPath(agent.bot, item) && empty_inv_slots > 1) {
-                if (this.noticed_at === -1) {
-                    this.noticed_at = Date.now();
-                }
-                if (Date.now() - this.noticed_at > this.wait * 1000) {
-                    say(agent, `Picking up item!`);
-                    this.prev_item = item;
-                    execute(this, agent, async () => {
-                        await skills.pickupNearbyItems(agent.bot);
-                    });
-                    this.noticed_at = -1;
-                }
-            }
-            else {
-                this.noticed_at = -1;
+            // the rule is skills.itemToCollect, which following uses too
+            if (await skills.itemToCollect(agent.bot, this, this.wait)) {
+                say(agent, `Picking up item!`);
+                void execute(this, agent, async () => {
+                    await skills.pickupNearbyItems(agent.bot);
+                });
             }
         }
     },
     {
         name: 'torch_placing',
         description: 'Place torches when idle and there are no torches nearby.',
-        interrupts: ['action:followPlayer'],
+        interrupts: [],
         on: true,
         active: false,
         cooldown: 5,
@@ -222,9 +296,8 @@ const modes_list = [
         update: function (agent) {
             if (world.shouldPlaceTorch(agent.bot)) {
                 if (Date.now() - this.last_place < this.cooldown * 1000) return;
-                execute(this, agent, async () => {
-                    const pos = agent.bot.entity.position;
-                    await skills.placeBlock(agent.bot, 'torch', pos.x, pos.y, pos.z, 'bottom', true);
+                void execute(this, agent, async () => {
+                    await skills.placeTorchHere(agent.bot);
                 });
                 this.last_place = Date.now();
             }
@@ -233,27 +306,135 @@ const modes_list = [
     {
         name: 'elbow_room',
         description: 'Move away from nearby players when idle.',
-        interrupts: ['action:followPlayer'],
+        interrupts: [],
         on: true,
         active: false,
         distance: 0.5,
-        update: async function (agent) {
-            const player = world.getNearestEntityWhere(agent.bot, entity => entity.type === 'player', this.distance);
-            if (player) {
-                execute(this, agent, async () => {
-                    // wait a random amount of time to avoid identical movements with other bots
-                    const wait_time = Math.random() * 1000;
-                    await new Promise(resolve => setTimeout(resolve, wait_time));
-                    if (player.position.distanceTo(agent.bot.entity.position) < this.distance) {
-                        await skills.moveAwayFromEntity(agent.bot, player, this.distance);
-                    }
+        tries: 0,        // moves made since the bot last had room
+        rests: 0,        // times it has given up in a row
+        rest_until: 0,
+        clear_since: 0,
+        update: function (agent) {
+            const bot = agent.bot, now = Date.now();
+            const player = world.getNearestEntityWhere(bot, entity => entity.type === 'player', this.distance);
+            if (!player) {
+                // room for five seconds: the moves worked
+                if (!this.clear_since) this.clear_since = now;
+                else if (now - this.clear_since > 5000) { this.tries = 0; this.rests = 0; }
+                return;
+            }
+            this.clear_since = 0;
+            if (now < this.rest_until) return;
+            if (this.tries >= 3) {
+                // three moves and still no room: something keeps putting them back together, running water or a
+                // hole with no way out. It stays as it is for a while, longer each time, and other modes get a turn
+                this.tries = 0;
+                this.rest_until = now + Math.min(300000, 30000 * 2 ** this.rests++);
+                return;
+            }
+            this.tries++;
+            void execute(this, agent, async () => {
+                // wait a random amount of time to avoid identical movements with other bots. Of two, the one
+                // whose name comes later waits a second more, so that one of them has moved before the other looks
+                const wait_time = Math.random() * 1000 + (agent.name > (player.username ?? '') ? 1000 : 0);
+                await new Promise(resolve => setTimeout(resolve, wait_time));
+                if (player.position.distanceTo(bot.entity.position) < this.distance) {
+                    // away from everyone close by, not into the next one
+                    const crowd = world.getNearbyEntities(bot, 2).filter(entity => entity.type === 'player' && entity !== bot.entity
+                        && entity !== player && entity.position.distanceTo(bot.entity.position) < 2);
+                    await skills.moveAwayFromEntity(bot, player, this.distance, crowd);
+                }
+            });
+        }
+    },
+    {
+        name: 'door_closing',
+        description: 'Shut doors, gates and trapdoors behind you after going through them, and go shut ones left open within 10 blocks when idle.',
+        interrupts: ['all'], // it interrupts nothing: a door is shut in passing, with one packet, while the action goes on
+        on: true,
+        active: false,
+        last: 0,
+        last_look: 0,
+        tried: new Map(),
+        update: function (agent) {
+            const bot = agent.bot;
+            if (!skills.watchDoors(bot)) return;
+            const use = (block) => {
+                try { bot._activateBlock(block)?.catch?.(() => {}); } catch (err) { /* refused or gone */ }
+            };
+            const now = Date.now();
+            if (now - this.last < 200) return;
+            this.last = now;
+            const me = bot.entity.position;
+            // how far something is from the middle of a doorway, on the level, and whether it is at its height
+            const flat = (position, door) => Math.hypot(position.x - door.x - 0.5, position.z - door.z - 0.5);
+            const level = (position, door) => Math.abs(position.y - door.y) < 2;
+            const inCell = (position, door) => position.y < door.y + 0.9 && position.y + 1.8 > door.y + 0.1;
+            const occupied = (door) => worldQueries().entities(bot).some(entity => entity !== bot.entity && entity.position
+                && ['player', 'mob', 'hostile', 'animal', 'passive'].includes(entity.type) && flat(entity.position, door) < 0.9 && level(entity.position, door));
+            // what the bot opened is put back as it was, once the bot is through it
+            for (const [key, door] of bot.doors_used) {
+                const block = bot.blockAt(door.position);
+                const open = block && skills.closable(block) ? block.getProperties().open : undefined;
+                // as it was again, and done with: but not before it has been seen changed, since the server's word
+                // that it opened comes a moment after the bot's use of it
+                if (open !== undefined && open !== door.open) door.changed = true;
+                const restored = open === door.open && (door.changed || now - door.at > 2000);
+                if (open === undefined || restored || now - door.at > 60000 || door.tries >= 3) { bot.doors_used.delete(key); continue; }
+                if (open === door.open) continue;
+                // through it: seen in the doorway, or now on the other side of it from where it was opened. A bot at
+                // a sprint is in a doorway for less time than passes between two looks
+                // a trapdoor is gone through up or down: in it is the bot's body across its cell
+                const trap = skills.isTrapdoor(block);
+                const here = flat(me, door.position) < 0.8 && (trap ? inCell(me, door.position) : level(me, door.position));
+                const side = trap ? (me.y + 0.9 - door.position.y - 0.5) * door.from.y
+                    : (me.x - door.position.x - 0.5) * door.from.x + (me.z - door.position.z - 0.5) * door.from.z;
+                // a bot on the ladder under a trapdoor has its head in the trapdoor's cell long before it is through
+                if ((here && !trap) || side < 0) door.entered = true;
+                if (here) continue;
+                // not gone through yet: it is left open for the walk that opened it, for a while
+                if (!door.entered && now - door.at < 8000) continue;
+                if ((!trap && flat(me, door.position) < 1.1) || me.distanceTo(door.position.offset(0.5, 0.5, 0.5)) > 4.5 || now - door.sent < 600) continue;
+                if (occupied(door.position)) continue;
+                door.sent = now;
+                door.tries++;
+                use(block);
+            }
+            // and, with nothing else to do, a door, gate or trapdoor someone left standing open within reach is shut
+            if (!agent.isIdle() || now - this.last_look < 2000) return;
+            this.last_look = now;
+            const doors = world.getNearestBlocksWhere(bot, block => skills.closable(block), 10, 32);
+            for (const block of doors) {
+                const position = block.position;
+                const key = position.toString();
+                if (!block || bot.doors_used.has(key) || now - (this.tried.get(key) ?? 0) < 10000) continue;
+                const properties = block.getProperties(), trap = skills.isTrapdoor(block), door = block.name.endsWith('_door');
+                if (door && properties.half !== 'lower') continue;
+                // a door's frame says whether it stands open (see skills.standsOpen): a gate's or a trapdoor's own word is taken
+                if (door ? !skills.standsOpen(bot, block) : properties.open !== true) continue;
+                if (trap ? flat(me, position) < 0.8 && inCell(me, position) : flat(me, position) < 1.1) continue;
+                if (occupied(position)) continue;
+                // within reach it is shut from where the bot stands: further off, the bot walks over to it first
+                if (me.distanceTo(position.offset(0.5, 0.5, 0.5)) <= 4) {
+                    this.tried.set(key, now);
+                    use(block);
+                    return;
+                }
+                this.tried.set(key, now + 50000); // a walk that fails is not tried again for a minute
+                void execute(this, agent, async () => {
+                    await skills.goToPosition(bot, position.x, position.y, position.z, 3);
+                    const there = bot.blockAt(position);
+                    if (bot.interrupt_code || !there || !skills.closable(there) || there.getProperties().open !== true) return;
+                    if (bot.entity.position.distanceTo(position.offset(0.5, 0.5, 0.5)) > 4.5 || occupied(position)) return;
+                    try { await bot._activateBlock(there); } catch (err) { /* action interrupted or gone */ }
                 });
+                return;
             }
         }
     },
     {
         name: 'idle_staring',
-        description: 'Animation to look around at entities when idle.',
+        description: 'Animation to look around at entities when idle, besides endermen.',
         interrupts: [],
         on: true,
         active: false,
@@ -270,9 +451,9 @@ const modes_list = [
                 this.next_change = Date.now() + Math.random() * 1000 + 4000;
             }
             if (entity_in_view && this.staring) {
-                let isbaby = entity.type !== 'player' && entity.metadata[16];
+                let isbaby = entity.type !== 'player' && entity.metadata?.[16];
                 let height = isbaby ? entity.height/2 : entity.height;
-                agent.bot.lookAt(entity.position.offset(0, height, 0));
+                try { agent.bot.lookAt(entity.position.offset(0, height, 0))?.catch?.(() => {}); } catch (err) { /* gone */ }
             }
             if (!entity_in_view)
                 this.last_entity = null;
@@ -304,7 +485,7 @@ function isDead(bot) {
     return bot.isAlive === false || bot.health <= 0;
 }
 
-async function execute(mode, agent, func, timeout=-1) {
+export async function execute(mode, agent, func, timeout=-1) {
     // A mode's update may have been waiting on something when the bot died.
     if (isDead(agent.bot)) return;
     if (agent.self_prompter.isActive())
@@ -347,6 +528,7 @@ class ModeController {
     */
     constructor() {
         this.behavior_log = '';
+        this.round = 0;
     }
 
     exists(mode_name) {
@@ -359,6 +541,10 @@ class ModeController {
 
     isOn(mode_name) {
         return modes_map[mode_name].on;
+    }
+
+    isPaused(mode_name) {
+        return !!modes_map[mode_name]?.paused;
     }
 
     pause(mode_name) {
@@ -390,6 +576,11 @@ class ModeController {
         return res;
     }
 
+    // every mode as data, for the MindServer page
+    getList() {
+        return modes_list.map(mode => ({ name: mode.name, description: mode.description, on: !!mode.on }));
+    }
+
     getDocs() {
         let res = 'Agent Modes:';
         for (let mode of modes_list) {
@@ -401,13 +592,22 @@ class ModeController {
 
     async update() {
         if (isDead(_agent.bot)) return;
+        // an action is about to take over. a mode that started now would stand in line behind it and interrupt it
+        // the moment it began, before it has a name, so the model would not be told. it can interrupt it once it runs
+        if (_agent.actions?.waiting) return;
         if (_agent.isIdle()) {
             this.unPauseAll();
         }
+        this.round = (this.round ?? 0) + 1;
         for (let mode of modes_list) {
             let interruptible = mode.interrupts.some(i => i === 'all') || mode.interrupts.some(i => i === _agent.actions.currentActionLabel);
             if (mode.on && !mode.paused && !mode.active && (_agent.isIdle() || interruptible)) {
-                await mode.update(_agent);
+                // a mode that throws is passed over this time: the ones after it still run
+                try {
+                    await mode.update(_agent);
+                } catch (err) {
+                    console.error(`Error in mode ${mode.name}:`, err);
+                }
             }
             if (mode.active) break;
         }
