@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import Vec3 from 'vec3';
 import { initModes } from '../../src/agent/modes.js';
 import * as world from '../../src/agent/library/world.js';
-import { setWorldQueries } from '../../src/agent/library/world_queries.js';
 import { installFairPlay } from '../../src/agent/fairplay/install.js';
 import { withSearchHint, SEARCH_HINT_NO_MEMORY } from '../../src/agent/fairplay/commands.js';
 import { fixtureWorld, stubBot, NO_BUDGETS } from '../helpers/fixture_world.js';
@@ -52,7 +51,6 @@ const diamonds = bot => world.getNearestBlocksWhere(bot, block => block.name ===
     .map(block => [block.position.x, block.position.y, block.position.z]);
 const cows = bot => world.getNearbyEntities(bot, 32).filter(entity => entity.name === 'cow').map(entity => entity.id);
 
-test.afterEach(() => setWorldQueries(null));
 
 test('installing with fair_play off changes nothing', () => {
     const { bot, hidden } = scene();

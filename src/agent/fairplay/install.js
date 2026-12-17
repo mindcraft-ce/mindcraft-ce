@@ -1,8 +1,8 @@
 // Fair play as a module of the agent: when it is on, and what it sets up, right after the modes are.
 //
 // What it installs:
-//   1. In each world and dimension the bot comes to: the perception service, and the fair query
-//      provider for world.js, so every search answers only from what the bot can see. With world memory on
+//   1. In each world and dimension the bot comes to: the perception service, and the fair answers to
+//      world.js's queries, so every search answers only from what the bot can see. With world memory on
 //      (memory/install.js, installed first), the perception is memory's, so a search also finds what the bot
 //      remembers seeing.
 //   2. For the model: a sentence added to an empty-handed search explaining that "not found" now means
@@ -13,7 +13,7 @@ import { resolvePolicy } from './policy.js';
 import { cameraIsFair } from './vision_rule.js';
 import { createPerception } from '../perception/perception.js';
 import { fairQueries, registerFairPlay } from './fair_queries.js';
-import { setWorldQueries } from '../library/world_queries.js';
+import { WORLD_QUERIES } from '../library/world_queries.js';
 import { withSearchHint } from './commands.js';
 
 /** Fair play, as a module of the agent (docs/framework.md). */
@@ -59,10 +59,12 @@ function setup(ctx) {
         dimension: null,
     };
 
+    // Every search behind world.js answers from what this bot has seen, once it is in the world: until a
+    // perception is registered for the bot, the fair queries answer as the raw ones do.
+    ctx.provide(WORLD_QUERIES, fairQueries);
     const seeWith = perception => {
         handle.perception = perception;
         registerFairPlay(bot, { perception, policy });
-        setWorldQueries(fairQueries);
     };
     if (agent.worldMemory) {
         // World memory opens a perception for each world and dimension, under these same rules, and stops it.

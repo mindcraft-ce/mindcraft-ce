@@ -2965,11 +2965,11 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
 // acts on blocks it has seen or remembers. The default provider reads the bot directly, as stock Mindcraft
 // always did. Actions handed a block to dig or place still use that block's own object.
 function queryBlock(bot, pos) {
-    const queries = worldQueries();
+    const queries = worldQueries(bot);
     return (queries.believedAt ?? queries.blockAt)(bot, pos);
 }
 function unknownUnseen(bot, pos) {
-    return worldQueries().whyNoBlock(bot, pos) === 'unseen';
+    return worldQueries(bot).whyNoBlock(bot, pos) === 'unseen';
 }
 
 const DEATH_MEMORY_MS = 2 * 60 * 1000;

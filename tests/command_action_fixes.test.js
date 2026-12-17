@@ -100,9 +100,9 @@ test('!blockAt and !scanBlocks read blocks through the query provider', async t 
     assert.match(getCommand('!blockAt').perform(agent, 2, 64, -3), /Block at \(2, 64, -3\): oak_stairs\[facing=north,half=bottom\]/);
     assert.match(getCommand('!blockAt').perform(agent, 0, 0, 0), /too far away to read/);
 
-    const { setWorldQueries } = await import('../src/agent/library/world_queries.js');
-    setWorldQueries({ blockAt: () => null, whyNoBlock: () => 'unseen' });
-    t.after(() => setWorldQueries(null));
+    const { WORLD_QUERIES } = await import('../src/agent/library/world_queries.js');
+    const { answer } = await import('./helpers/slots.js');
+    answer(agent, WORLD_QUERIES, { blockAt: () => null, whyNoBlock: () => 'unseen' });
     assert.match(getCommand('!blockAt').perform(agent, 2, 64, -3), /has not been seen/);
     const scan = getCommand('!scanBlocks').perform(agent, 0, 64, 0, 1, 64, 0);
     assert.match(scan, /unseen \(not in view\): 2/);

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { ask, createKernel, defineSlot, kernelFor, kernelOf, runAlone } from '../../src/agent/framework/index.js';
+import { answer } from '../helpers/slots.js';
 
 const storer = () => defineSlot({ name: 'storer', about: 'How the bot puts things away in chests' });
 
@@ -136,4 +137,25 @@ test('a host that stands in with part of an answer gets the rest from the fallba
     assert.deepEqual([kernel.ask(queries).find(), kernel.ask(queries).at()], ['what was seen', 'raw at']);
     back();
     assert.equal(kernel.ask(queries).find(), 'raw find');
+});
+
+test('a kernel is one agent\'s: a bot that has one is not given a second agent', () => {
+    const slot = storer();
+    const bot = Object.assign(new EventEmitter(), { game: { dimension: 'overworld' } });
+    // A helper handed the bot by itself makes it a kernel, for an agent made up for the occasion.
+    answer(bot, slot, 'a stub');
+    const agent = { name: 'andy', bot, prompter: { profile: { name: 'andy' } } };
+    // A module set up through that kernel would be handed the made-up agent, and read no profile.
+    assert.throws(() => runAlone({ name: 'farming', setup() {} }, agent), /This bot already has a kernel, made for another agent object/);
+    assert.equal(kernelOf(agent), null);
+
+    // The agent first, and a helper handed its bot attaches to the agent's kernel.
+    const other = { name: 'steve', bot: new EventEmitter(), prompter: { profile: { name: 'steve' } } };
+    let handed = null;
+    runAlone({ name: 'farming', setup: ctx => { handed = ctx; } }, other);
+    answer(other.bot, slot, 'a stub');
+    assert.equal(kernelOf(other.bot), kernelOf(other));
+    assert.equal(ask(other, slot), 'a stub');
+    assert.equal(handed.agent, other);
+    assert.equal(handed.profile.name, 'steve');
 });
