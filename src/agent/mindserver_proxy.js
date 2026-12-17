@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client';
-import agentSettings, { setSettings } from './settings.js';
+import { setSettings } from './settings.js';
 import rootSettings from '../../settings.js';
 import { mindServerClientUrl } from '../mindcraft/security.js';
 
@@ -208,33 +208,53 @@ class MindServerProxy {
     }
 
     _commandSpec() {
-        if (!this.commands) return [];
         const agent = this.agent;
-        const codeTools = new Set(['newAction', 'executeCode', 'generateAugment']);
-        const unblockable = new Set(['stop', 'stats', 'inventory', 'goal']);
-        const blocked = new Set((agent?.blocked_actions || agentSettings.blocked_actions || [])
-            .map(name => String(name).replace(/^!/, '')));
-        return this.commands.getCommands()
-            .filter(command => {
-                const name = command.name.replace(/^!/, '');
-                if (this.commands.isCommandHidden(agent, command.name)) return false;
-                if (codeTools.has(name) && !agentSettings.allow_insecure_coding) return false;
-                if (!unblockable.has(name) && blocked.has(name)) return false;
-                return true;
-            })
-            .map(command => ({
-                name: command.name.replace(/^!/, ''),
-                description: command.description,
-                action: this.commands.isAction(command.name),
-                params: Object.entries(command.params || {}).map(([name, param]) => ({
-                    name,
-                    type: param.type,
-                    description: param.description,
-                    optional: !!param.optional,
-                    ...(param.default !== undefined && { default: param.default }),
-                    ...(param.domain && { domain: param.domain }),
-                })),
-            }));
+        // The page must offer exactly what execution accepts: getToolDefinitions already applies per-agent
+        // hidden/blocked/coding/vision/building switches, and executeTool resolves the same available list.
+        if (typeof this.tools?.getToolDefinitions !== 'function') return [];
+        const definitions = this.tools.getToolDefinitions(agent) || [];
+        const legacy = new Map();
+        for (const command of this.commands?.getCommands?.() || []) {
+            const name = String(command?.name ?? '').replace(/^!/, '');
+            if (name) legacy.set(name, command);
+        }
+        return definitions.map(definition => {
+            const fn = definition?.function || {};
+            const name = String(fn.name ?? '').replace(/^!/, '').trim();
+            const schema = fn.parameters && typeof fn.parameters === 'object' ? fn.parameters : {};
+            const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+            const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+            const command = legacy.get(name);
+            const action = typeof this.tools.isToolAction === 'function'
+                ? this.tools.isToolAction(agent, name)
+                : !!command && !!this.commands?.isAction?.(command.name ?? `!${name}`);
+            const params = Object.entries(properties).map(([paramName, property]) => {
+                const prop = property && typeof property === 'object' ? property : {};
+                const original = command?.params?.[paramName] || {};
+                const type = prop.type ?? original.type ?? 'string';
+                const item = {
+                    name: paramName,
+                    type,
+                    description: prop.description ?? original.description ?? '',
+                    optional: !required.has(paramName),
+                };
+                if (prop.format !== undefined) item.format = prop.format;
+                if (original.default !== undefined) item.default = original.default;
+                else if (prop.default !== undefined) item.default = prop.default;
+                if (original.domain !== undefined) item.domain = original.domain;
+                if (original.accepts !== undefined) item.accepts = original.accepts;
+                if (Array.isArray(prop.enum)) item.enum = prop.enum;
+                if (prop.items !== undefined) item.items = prop.items;
+                if (prop.additionalProperties !== undefined) item.additionalProperties = prop.additionalProperties;
+                return item;
+            });
+            return {
+                name,
+                description: fn.description ?? command?.description ?? '',
+                action,
+                params,
+            };
+        }).filter(item => item.name);
     }
 
     setAgent(agent) {
@@ -258,6 +278,14 @@ class MindServerProxy {
         if (!Array.isArray(modes)) return;
         this.socket?.emit('modes-changed', modes.filter(mode => typeof mode?.name === 'string')
             .map(mode => ({ name: mode.name, on: !!mode.on })));
+    }
+
+    /** Tells the MindServer whether the optional browser viewer started, so the page does not load a dead iframe. */
+    reportViewerStatus(status = {}) {
+        this.socket?.emit('viewer-status', {
+            available: status.available !== false,
+            error: typeof status.error === 'string' ? status.error : null,
+        });
     }
 
     getSocket() {

@@ -889,10 +889,10 @@
         const socket = io({ path: window.location.pathname + 'socket.io' });
         const agentsEl = document.getElementById('agents');
         let settingsSpec = {};
-        const agentSettings = {};
-        const lastMessage = {};
-        const inventoryOpen = {};
-        const views = {}; // name -> { url, status, at }
+        const agentSettings = Object.create(null);
+        const lastMessage = Object.create(null);
+        const inventoryOpen = Object.create(null);
+        const views = Object.create(null); // name -> { url, status, at }
         let currentAgents = [];
 
         const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -951,8 +951,10 @@
 
         // ---- agent cards ----
         // CE's browser viewer is an iframe on port 3000+index when render_bot_view is on; the eye can hide/show it.
+        // The agent reports viewer_available=false when the optional prismarine-viewer is missing or failed.
         function viewerPortOf(agent) {
-            return agent?.in_game && agentSettings[agent.name]?.render_bot_view === true && agent.viewerPort != null
+            return agent?.in_game && agentSettings[agent.name]?.render_bot_view === true
+                && agent.viewer_available !== false && agent.viewerPort != null
                 ? agent.viewerPort : null;
         }
         function viewWanted(agent) {
@@ -1434,9 +1436,14 @@
             });
         }
         // the name a copy would get: the session's with the next free count after it, as the MindServer names it
+        // (truncating the stem so the copy stays within the 64-character limit)
         function copyName(name) {
             const stem = name.replace(/_\d+$/, '');
-            for (let count = 2; ; count++) if (!sessionList.some(s => sameName(s.name, `${stem}_${count}`))) return `${stem}_${count}`;
+            for (let count = 2; ; count++) {
+                const suffix = `_${count}`;
+                const candidate = `${stem.slice(0, Math.max(0, 64 - suffix.length))}${suffix}`;
+                if (!sessionList.some(s => sameName(s.name, candidate))) return candidate;
+            }
         }
         function fillLoadWorld(keep_world = false) {
             const chosen = sessionList.find(s => s.name === byId('loadName').value);
@@ -1741,10 +1748,12 @@
             if (eye) {
                 const available = !!port;
                 const on = !!agent?.view_on;
+                const unavailable = agent && agentSettings[name]?.render_bot_view === true && agent.viewer_available === false;
                 if (eye.dataset.on !== String(on) || eye.disabled !== !available) {
                     eye.dataset.on = String(on);
                     eye.innerHTML = on ? EYE : EYE_OFF;
-                    eye.title = !available ? 'View is off (enable render_bot_view in settings)'
+                    eye.title = unavailable ? `View unavailable: ${agent.viewer_error || 'prismarine-viewer is not installed'}`
+                        : !available ? 'View is off (enable render_bot_view in settings)'
                         : on ? 'Hide view' : 'Show view';
                     eye.classList.toggle('on', on);
                     eye.disabled = !available;
@@ -1765,7 +1774,7 @@
             if (frame) {
                 frame.hidden = !iframeShowing;
                 if (iframeShowing) {
-                    const src = `http://localhost:${port}`;
+                    const src = `${window.location.protocol}//${window.location.hostname || 'localhost'}:${port}`;
                     if (frame.getAttribute('src') !== src) frame.src = src;
                 }
             }
@@ -1827,9 +1836,9 @@
         // reply would otherwise take over a moment later), and then stays where it is, whatever happens, without end.
         // Speaking to it lets it act again.
         function stayAgent(n) {
-            // CE's !stfu and !stay(type) commands: -1 seconds stays forever
+            // CE's !stfu and !stay(type, strict): -1 seconds and strict stays forever until spoken to
             sendCommand(n, 'stfu');
-            sendCommand(n, 'stay', { type: -1 });
+            sendCommand(n, 'stay', { type: -1, strict: true });
         }
         function sendFromInput(n) {
             const input = agentEl(n, 'input');
@@ -1878,10 +1887,11 @@
 
         // ---- commands ----
         // the list and each command's form come from the agent's own command definitions, so new commands show up here by themselves
-        const commandsOpen = {};
-        const commandSpecs = {}; // name -> commands, or {error}
-        const selectedCommand = {};
-        const INPUT_TYPES = { int: 'number', float: 'number', boolean: 'checkbox' };
+        const commandsOpen = Object.create(null);
+        const commandSpecs = Object.create(null); // name -> commands, or {error}
+        const selectedCommand = Object.create(null);
+        // native JSON-schema types as well as the legacy int/float aliases
+        const INPUT_TYPES = { int: 'number', integer: 'number', float: 'number', number: 'number', boolean: 'checkbox', object: 'json', array: 'json' };
 
         function toggleCommands(n) {
             commandsOpen[n] = !commandsOpen[n];
@@ -1930,8 +1940,8 @@
                 const type = INPUT_TYPES[p.type] || 'text';
                 const id = `cmd-${n}-${p.name}`;
                 const attrs = [`id="${esc(id)}"`, `name="${esc(p.name)}"`, `title="${esc(p.description)}"`];
-                if (p.type === 'int') attrs.push('step="1"');
-                if (p.type === 'float') attrs.push('step="any"');
+                if (p.type === 'int' || p.type === 'integer') attrs.push('step="1"');
+                if (p.type === 'float' || p.type === 'number') attrs.push('step="any"');
                 if (p.domain && type === 'number') attrs.push(`min="${p.domain[0]}"`, `max="${p.domain[1]}"`);
                 if (type !== 'checkbox' && !p.optional) attrs.push('required');
                 if (p.type === 'Target' && p.accepts?.length) {
@@ -1944,6 +1954,11 @@
                             p.accepts.map(f => `<option value="${esc(f)}">${esc(TARGET_KINDS[f].label)}</option>`).join('') + '</select>'
                         : `<input type="hidden" name="${esc(p.name)}__kind" value="${esc(first)}">`;
                     return `<div class="setting"><label for="${esc(id)}" title="${esc(p.description)}">${esc(p.name)}</label><span class="target-field">${kinds}<input type="text" ${attrs.join(' ')}></span></div>`;
+                }
+                if (type === 'json') {
+                    const hint = p.type === 'array' ? 'JSON array, e.g. ["a"]' : 'JSON object, e.g. {"facing":"north"}';
+                    attrs.push(`placeholder="${esc(p.optional ? `optional, ${hint}` : hint)}"`);
+                    return `<div class="setting"><label for="${esc(id)}" title="${esc(p.description)}">${esc(p.name)}</label><textarea ${attrs.join(' ')} rows="2"></textarea></div>`;
                 }
                 const hint = p.type === 'ItemCounts' ? 'oak_log 5, cobblestone 32' : p.type;
                 if (type !== 'checkbox') attrs.push(`placeholder="${esc(p.optional ? `optional${p.default !== undefined ? `, ${p.default}` : ''}` : hint)}"`);
@@ -1963,6 +1978,7 @@
             const form = agentEl(n, 'cmdForm');
             const command = commandSpecs[n]?.find?.(c => c.name === selectedCommand[n]);
             if (!form || !command) return;
+            const result = agentEl(n, 'cmdResult');
             const params = {};
             for (const p of command.params) {
                 const input = form.elements[p.name];
@@ -1970,9 +1986,24 @@
                 if (input.type === 'checkbox') params[p.name] = input.checked;
                 else if (input.value === '') continue; // left out, so an optional param gets its default
                 else if (form.elements[`${p.name}__kind`]) params[p.name] = { [form.elements[`${p.name}__kind`].value]: input.value.trim() };
+                else if (p.type === 'object' || p.type === 'array') {
+                    try {
+                        params[p.name] = JSON.parse(input.value);
+                        if (p.type === 'object' && (params[p.name] === null || typeof params[p.name] !== 'object' || Array.isArray(params[p.name]))) {
+                            throw new Error('expected a JSON object');
+                        }
+                        if (p.type === 'array' && !Array.isArray(params[p.name])) {
+                            throw new Error('expected a JSON array');
+                        }
+                    } catch (error) {
+                        result.hidden = false;
+                        result.classList.add('error');
+                        result.textContent = `${p.name}: invalid JSON (${error.message})`;
+                        return;
+                    }
+                }
                 else params[p.name] = input.type === 'number' ? Number(input.value) : input.value;
             }
-            const result = agentEl(n, 'cmdResult');
             result.hidden = false;
             result.classList.remove('error');
             result.textContent = `${command.name} running…`;

@@ -1,4 +1,4 @@
-import { openSync, writeSync, readSync, closeSync, mkdirSync, copyFileSync, existsSync, fstatSync, statSync } from 'fs';
+import { openSync, writeSync, readSync, closeSync, mkdirSync, copyFileSync, existsSync, fstatSync, statSync, ftruncateSync, lstatSync } from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 
@@ -40,12 +40,22 @@ export function startFirehose(to = './bots/firehose.jsonl') {
  */
 export function resumeFirehose(to, saved, log_id = null) {
     if (!saved || !existsSync(saved)) { startFirehose(to); return; }
+    if (lstatSync(saved).isSymbolicLink()) throw new Error(`Refusing to follow symbolic link: ${saved}`);
     if (fd !== null) { closeSync(fd); fd = null; }
     mkdirSync(path.dirname(to), { recursive: true });
     copyFileSync(saved, to);
     open(to, 'r+');
     id = log_id ?? randomUUID();
     size = indexLog(fd, offsets, senders); // a last line with no end is written over
+    if (fstatSync(fd).size !== size) ftruncateSync(fd, size);
+}
+
+function parseEvent(text) {
+    try {
+        const value = JSON.parse(text);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+        return value;
+    } catch { return null; }
 }
 
 /** One pass over a log for where its lines start and who is in it. Returns the byte its last whole line ends at. */
@@ -59,7 +69,11 @@ function indexLog(fd, offsets, senders) {
         const chunk = Buffer.concat([rest, buffer.subarray(0, read)]);
         let from = 0;
         for (let end = chunk.indexOf(10, from); end >= 0; end = chunk.indexOf(10, from)) {
-            try { senders.add(JSON.parse(chunk.toString('utf8', from, end)).from); offsets.push(line_start); } catch { /* a line cut short: left out */ }
+            const parsed = parseEvent(chunk.toString('utf8', from, end));
+            if (parsed) {
+                senders.add(String(parsed.from ?? ''));
+                offsets.push(line_start);
+            }
             line_start += end + 1 - from;
             from = end + 1;
         }
@@ -77,7 +91,12 @@ export function logEvent(from, text) {
     if (fd === null) startFirehose();
     const event = { n: offsets.length, time: Date.now(), from: String(from), text: String(text ?? '') };
     const line = Buffer.from(JSON.stringify(event) + '\n');
-    writeSync(fd, line, 0, line.length, size);
+    let written = 0;
+    while (written < line.length) {
+        const count = writeSync(fd, line, written, line.length - written, size + written);
+        if (!(count > 0)) throw new Error('Firehose write failed.');
+        written += count;
+    }
     offsets.push(size);
     size += line.length;
     senders.add(event.from);
@@ -91,10 +110,24 @@ function readEvents(log, start, end) {
     end = Math.min(offsets.length, end);
     if (fd === null || end <= start) return [];
     const from = offsets[start], to = end < offsets.length ? offsets[end] : size;
-    const buffer = Buffer.alloc(to - from);
-    readSync(fd, buffer, 0, buffer.length, from);
+    const buffer = Buffer.alloc(Math.max(0, to - from));
+    if (buffer.length) readSync(fd, buffer, 0, buffer.length, from);
     // numbered by where they are in this file, whatever number they were written with
-    return buffer.toString('utf8').split('\n').filter(line => line).map((line, i) => ({ ...JSON.parse(line), n: start + i }));
+    const events = [];
+    const lines = buffer.toString('utf8').split('\n');
+    let n = start;
+    for (const line of lines) {
+        if (!line) continue;
+        const parsed = parseEvent(line);
+        if (!parsed) continue;
+        events.push({
+            ...parsed,
+            from: String(parsed.from ?? ''),
+            text: typeof parsed.text === 'string' ? parsed.text : String(parsed.text ?? ''),
+            n: n++,
+        });
+    }
+    return events;
 }
 
 /**
@@ -116,6 +149,7 @@ const saved_logs = new Map();
  */
 export function savedFirehosePage(saved, options = {}) {
     if (!existsSync(saved)) return { events: [], next: 0, total: 0, senders: [] };
+    if (lstatSync(saved).isSymbolicLink()) throw new Error(`Refusing to follow symbolic link: ${saved}`);
     const stat = statSync(saved);
     let log = saved_logs.get(saved);
     const read = openSync(saved, 'r');
@@ -160,8 +194,8 @@ function pageOf(log, { before, limit = 200, from = [], text = '' } = {}) {
         for (let i = events.length - 1; i >= 0 && found.length < limit; i--) {
             const event = events[i];
             end = event.n;
-            if (wanted && !wanted.has(event.from)) continue;
-            if (needle && !event.text.toLowerCase().includes(needle)) continue;
+            if (wanted && !wanted.has(String(event.from ?? ''))) continue;
+            if (needle && !String(event.text ?? '').toLowerCase().includes(needle)) continue;
             found.push(event);
         }
         if (!events.length) break;

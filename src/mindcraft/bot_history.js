@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync, readFileSync } from 'fs';
+import { readdirSync, lstatSync, readFileSync } from 'fs';
 import path from 'path';
 
 // A bot's whole history, read from its folder as the agent leaves it (see src/agent/history.js):
@@ -12,9 +12,14 @@ import path from 'path';
 
 const cache = new Map(); // file -> {key, turns}
 
+function lstatOrNull(file) {
+    try { return lstatSync(file); } catch { return null; }
+}
+
 function turnsOf(file) {
-    let stat;
-    try { stat = statSync(file); } catch { return []; }
+    const stat = lstatOrNull(file);
+    // Never follow a symlink out of the bot's folder: a history is only a regular file there.
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) return [];
     const key = `${stat.size}:${stat.mtimeMs}`;
     const have = cache.get(file);
     if (have?.key === key) return have.turns;
@@ -41,11 +46,17 @@ function startedAt(name) {
 /** The parts of a bot's history in order: [{turns, started, live}], the last being what is in its context now. */
 function parts(folder) {
     const out = [];
+    const folderStat = lstatOrNull(folder);
+    if (folderStat?.isSymbolicLink() || (folderStat && !folderStat.isDirectory())) return out;
     const dir = path.join(folder, 'histories');
-    if (existsSync(dir)) {
+    const dirStat = lstatOrNull(dir);
+    if (dirStat?.isDirectory() && !dirStat.isSymbolicLink()) {
         const files = readdirSync(dir).filter(name => name.endsWith('.json')).map(name => {
             let written = 0;
-            try { written = statSync(path.join(dir, name)).mtimeMs; } catch { /* gone since it was listed */ }
+            try {
+                const stat = lstatSync(path.join(dir, name));
+                if (!stat.isSymbolicLink() && stat.isFile()) written = stat.mtimeMs;
+            } catch { /* gone since it was listed */ }
             return { name, written };
         }).sort((a, b) => a.written - b.written || a.name.localeCompare(b.name)); // a run's file is done before the next is begun
         for (const { name } of files) out.push({ turns: turnsOf(path.join(dir, name)), started: startedAt(name), live: false });

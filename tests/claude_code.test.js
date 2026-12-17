@@ -40,6 +40,13 @@ fs.writeFileSync(process.env.FAKE_CLAUDE_OUTPUT, JSON.stringify({
         authToken: process.env.ANTHROPIC_AUTH_TOKEN ?? null,
         telemetry: process.env.DISABLE_TELEMETRY,
         memories: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS,
+        agentToken: process.env.MINDCRAFT_AGENT_TOKEN ?? null,
+        controlToken: process.env.MINDCRAFT_CONTROL_TOKEN ?? null,
+        openaiKey: process.env.OPENAI_API_KEY ?? null,
+        geminiKey: process.env.GEMINI_API_KEY ?? null,
+        andyKey: process.env.ANDY_API_KEY ?? null,
+        home: process.env.HOME ?? null,
+        path: process.env.PATH ? 'set' : null,
     },
 }));
 console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'hello from fake' }));
@@ -49,8 +56,17 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const savedKey = process.env.ANTHROPIC_API_KEY;
     const savedToken = process.env.ANTHROPIC_AUTH_TOKEN;
     const savedOutput = process.env.FAKE_CLAUDE_OUTPUT;
+    const savedEnv = Object.fromEntries([
+        'MINDCRAFT_AGENT_TOKEN', 'MINDCRAFT_CONTROL_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'ANDY_API_KEY', 'HOME',
+    ].map(key => [key, process.env[key]]));
     process.env.ANTHROPIC_API_KEY = 'must-not-leak';
     process.env.ANTHROPIC_AUTH_TOKEN = 'must-not-leak';
+    process.env.MINDCRAFT_AGENT_TOKEN = 'mindserver-agent-secret';
+    process.env.MINDCRAFT_CONTROL_TOKEN = 'mindserver-control-secret';
+    process.env.OPENAI_API_KEY = 'openai-secret';
+    process.env.GEMINI_API_KEY = 'gemini-secret';
+    process.env.ANDY_API_KEY = 'andy-secret';
+    process.env.HOME = savedEnv.HOME || '/tmp';
     process.env.FAKE_CLAUDE_OUTPUT = outputPath;
     try {
         const model = createModel(selectAPI({
@@ -81,6 +97,13 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
         assert.match(captured.prompt, /Environment/);
         assert.equal(captured.env.apiKey, null);
         assert.equal(captured.env.authToken, null);
+        assert.equal(captured.env.agentToken, null);
+        assert.equal(captured.env.controlToken, null);
+        assert.equal(captured.env.openaiKey, null);
+        assert.equal(captured.env.geminiKey, null);
+        assert.equal(captured.env.andyKey, null);
+        assert.equal(captured.env.home, process.env.HOME);
+        assert.equal(captured.env.path, 'set');
         assert.equal(captured.env.telemetry, '1');
         assert.equal(captured.env.memories, '1');
         const stdin = JSON.parse(captured.stdin);
@@ -95,6 +118,10 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
         else process.env.ANTHROPIC_AUTH_TOKEN = savedToken;
         if (savedOutput === undefined) delete process.env.FAKE_CLAUDE_OUTPUT;
         else process.env.FAKE_CLAUDE_OUTPUT = savedOutput;
+        for (const [key, value] of Object.entries(savedEnv)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
         rmSync(dir, { recursive: true, force: true });
     }
 });

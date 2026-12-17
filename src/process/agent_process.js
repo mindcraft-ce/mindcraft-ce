@@ -9,6 +9,16 @@ const init_agent_path = fileURLToPath(new URL('./init_agent.js', import.meta.url
 // How long a process asked to stop has to exit before it is killed. A hung one may never handle the SIGINT.
 const STOP_GRACE_MS = 5000;
 
+/** The argv passed to init_agent.js. An empty/null first message adds no -m (no default wording). */
+export function buildAgentArgs({ name, port, load_memory = false, init_message = null, count_id = 0, note = null }) {
+    const args = [init_agent_path, name, '-n', name, '-c', count_id];
+    if (load_memory) args.push('-l', String(load_memory));
+    if (init_message) args.push('-m', init_message);
+    if (note) args.push('-q', note);
+    args.push('-p', port);
+    return args;
+}
+
 export class AgentProcess {
     constructor(name, port, process_token) {
         this.name = name;
@@ -16,32 +26,39 @@ export class AgentProcess {
         this.process_token = process_token;
         this.stop_grace_ms = STOP_GRACE_MS;
         this.restartRequested = false;
-        this.restart_message = null;
+        // undefined means no restart message was set: a restart uses the default wording. null/'' means an
+        // intentional empty first message, which must start without -m instead of falling back to the default.
+        this.restart_message = undefined;
+        this.initial_options = null;
+        this.has_started = false;
     }
 
     /** What a restart prompts the agent with: what was set for the next one (restart_message), once, or that it was restarted. */
     takeRestartMessage() {
-        const message = this.restart_message || 'Agent process restarted.';
-        this.restart_message = null;
+        const message = this.restart_message === undefined ? 'Agent process restarted.' : this.restart_message;
+        this.restart_message = undefined;
         return message;
     }
 
+    /** Keeps the options a stopped agent was created with so its first start uses them, not restart wording. */
+    setInitialOptions(options = {}) {
+        this.initial_options = {
+            load_memory: options.load_memory ?? false,
+            init_message: options.init_message ?? null,
+            note: options.note ?? null,
+        };
+    }
+
     start(load_memory=false, init_message=null, count_id=0, note=null) {
+        this.has_started = true;
         this.count_id = count_id;
         this.running = true;
         this.stopping = false;
         this.restartRequested = false;
 
-        let args = [init_agent_path, this.name];
-        args.push('-n', this.name);
-        args.push('-c', count_id);
-        if (load_memory)
-            args.push('-l', load_memory);
-        if (init_message)
-            args.push('-m', init_message);
-        if (note)
-            args.push('-q', note);
-        args.push('-p', this.port);
+        const args = buildAgentArgs({
+            name: this.name, port: this.port, load_memory, init_message, count_id, note,
+        });
 
         const agentEnv = { ...process.env, MINDCRAFT_AGENT_TOKEN: this.process_token };
         delete agentEnv.MINDCRAFT_CONTROL_TOKEN;
@@ -104,6 +121,17 @@ export class AgentProcess {
         else this.start(true, message, this.count_id);
     }
 
+    /** The first start of an agent that was created stopped (for example from a loaded session). */
+    _startInitial() {
+        const options = this.initial_options || {};
+        let init_message = options.init_message ?? null;
+        if (this.restart_message !== undefined) {
+            init_message = this.restart_message;
+            this.restart_message = undefined;
+        }
+        this.start(!!options.load_memory, init_message, this.count_id ?? 0, options.note ?? null);
+    }
+
     // Whether an agent whose process exited is started again: after a crash or a kill, but not after a
     // clean exit, an interrupt, or a stop that was asked for, however the process ended.
     restartsAfter(code, signal) {
@@ -152,6 +180,8 @@ export class AgentProcess {
 
             this.restartRequested = true;
             this._stopCurrent();
+        } else if (!this.has_started && this.initial_options) {
+            this._startInitial();
         } else {
             this._restart();
         }

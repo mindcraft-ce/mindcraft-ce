@@ -4,10 +4,11 @@ import { AgentProcess } from '../process/agent_process.js';
 import { getServer } from './mcserver.js';
 import open from 'open';
 import { mindServerClientUrl, resolveControlToken } from './security.js';
+import { validAgentName } from './sessions.js';
 
 let mindserver;
 let connected = false;
-let agent_processes = {};
+let agent_processes = Object.create(null);
 let agent_count = 0;
 let mindserver_port = 8080;
 
@@ -64,11 +65,25 @@ export async function init(host_public=false, port=8080, auto_open_ui=true) {
  * it without starting its process: it is on the page as a stopped agent, and starts when it is connected there.
  */
 export async function createAgent(settings, options = {}) {
-    if (!settings.profile.name) {
+    if (!settings || typeof settings !== 'object' || !settings.profile || typeof settings.profile !== 'object') {
         console.error('Agent name is required in profile');
         return {
             success: false,
             error: 'Agent name is required in profile'
+        };
+    }
+    const raw_name = settings.profile.name;
+    if (!raw_name) {
+        console.error('Agent name is required in profile');
+        return {
+            success: false,
+            error: 'Agent name is required in profile'
+        };
+    }
+    if (!validAgentName(raw_name)) {
+        return {
+            success: false,
+            error: `Invalid agent name: ${String(raw_name)}`
         };
     }
     settings = JSON.parse(JSON.stringify(settings));
@@ -79,10 +94,12 @@ export async function createAgent(settings, options = {}) {
     registerAgent(settings, viewer_port, process_token);
     let load_memory = options.load_memory ?? (settings.load_memory || false);
     let init_message = options.init_message !== undefined ? options.init_message : (settings.init_message || null);
+    const initial_options = { load_memory, init_message, note: options.note ?? null };
 
     if (options.start === false) {
         const agentProcess = new AgentProcess(agent_name, mindserver_port, process_token);
         agentProcess.count_id = agentIndex;
+        agentProcess.setInitialOptions(initial_options);
         agent_processes[agent_name] = agentProcess;
         return { success: true, error: null };
     }
@@ -105,9 +122,11 @@ export async function createAgent(settings, options = {}) {
             console.warn(`Attempting to connect anyway...`);
         }
         const agentProcess = new AgentProcess(agent_name, mindserver_port, process_token);
+        agentProcess.count_id = agentIndex;
+        agentProcess.setInitialOptions(initial_options);
         if (options.note) agentProcess.start(load_memory, init_message, agentIndex, options.note);
         else agentProcess.start(load_memory, init_message, agentIndex);
-        agent_processes[settings.profile.name] = agentProcess;
+        agent_processes[agent_name] = agentProcess;
     } catch (error) {
         console.error(`Error creating agent ${agent_name}:`, error);
         destroyAgent(agent_name);
@@ -123,17 +142,19 @@ export async function createAgent(settings, options = {}) {
 }
 
 export function getAgentProcess(agentName) {
-    return agent_processes[agentName];
+    return Object.hasOwn(agent_processes, agentName) ? agent_processes[agentName] : undefined;
 }
 
 /** What the agent is prompted with at its next restart, once, in place of the word that it was restarted. */
 export function setRestartMessage(agentName, message) {
-    if (agent_processes[agentName]) agent_processes[agentName].restart_message = message || null;
+    const process = getAgentProcess(agentName);
+    if (process) process.restart_message = message === undefined ? undefined : message;
 }
 
 export function startAgent(agentName) {
-    if (agent_processes[agentName]) {
-        agent_processes[agentName].forceRestart();
+    const process = getAgentProcess(agentName);
+    if (process) {
+        process.forceRestart();
     }
     else {
         console.error(`Cannot start agent ${agentName}; not found`);
@@ -141,21 +162,20 @@ export function startAgent(agentName) {
 }
 
 export function stopAgent(agentName) {
-    if (agent_processes[agentName]) {
-        agent_processes[agentName].stop();
-    }
+    getAgentProcess(agentName)?.stop();
 }
 
 export function destroyAgent(agentName) {
-    if (agent_processes[agentName]) {
-        agent_processes[agentName].stop();
+    const process = getAgentProcess(agentName);
+    if (process) {
+        process.stop();
         delete agent_processes[agentName];
     }
 }
 
 /** Stops an agent for good and waits for its process to be gone, so that its files are no longer written. */
 export async function destroyAgentAndWait(agentName) {
-    const agentProcess = agent_processes[agentName];
+    const agentProcess = getAgentProcess(agentName);
     if (!agentProcess) return;
     delete agent_processes[agentName];
     await agentProcess.stopAndWait();
