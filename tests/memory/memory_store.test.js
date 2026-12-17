@@ -1,10 +1,11 @@
 // The store: its layers opened and saved together, and how long that takes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { openMemory } from '../../src/agent/memory/store.js';
+import { scopeDir } from '../../src/agent/scope/files.js';
 
 const SCOPE = 'world:w1/overworld';
 
@@ -71,4 +72,20 @@ test('a world opened again, as after a trip through a portal and back, does not 
     walk(again.memory, 0);
     again.memory.save();
     assert.deepEqual(again.warnings, []);
+});
+
+test('a file with valid JSON but the wrong shape is set aside and the world still opens', () => {
+    const baseDir = mkdtempSync(path.join(tmpdir(), 'store-wrong-shape-'));
+    const dir = scopeDir(baseDir, SCOPE);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'changes.json'), '{"notes":5}');
+    writeFileSync(path.join(dir, 'places.json'), JSON.stringify({ version: 1, scope: SCOPE, places: 5 }));
+    writeFileSync(path.join(dir, 'things.json'), JSON.stringify({ version: 1, scope: SCOPE, things: 5 }));
+    writeFileSync(path.join(dir, 'trail.json'), JSON.stringify({ version: 1, scope: SCOPE, crumbs: 5 }));
+    const memory = openMemory({ baseDir, scope: SCOPE, warn: () => {} });
+    assert.equal(memory.changes.recent().length, 0);
+    assert.equal(memory.places.size, 0);
+    assert.equal(memory.things.size, 0);
+    assert.equal(memory.trail.size, 0);
+    assert.equal(readdirSync(dir).filter(name => name.includes('.damaged-')).length, 4);
 });

@@ -280,6 +280,27 @@ test('world_memory left out or false opens nothing, and its commands are hidden'
     bot.emit('end');
 });
 
+test('memory commands say the bot is not in the world when it has no position', () => {
+    const { agent, bot } = standing('NoPosition', { worldIdentity: 'w6' });
+    installWorldMemory(agent, {
+        config: { fair_play: 'off', world_memory: true, host: 'localhost', port: 1 },
+        memoryDir: mkdtempSync(path.join(tmpdir(), 'no-position-memory-')),
+        perceptionOptions: { ...NO_BUDGETS },
+    });
+    const entity = bot.entity;
+    try {
+        for (const noPosition of [null, { id: 1 }]) {
+            bot.entity = noPosition;
+            assert.equal(getCommand('!recall').perform(agent, 'chest'), 'You are not in the world right now.');
+            assert.equal(getCommand('!places').perform(agent), 'You are not in the world right now.');
+            assert.equal(getCommand('!namePlace').perform(agent, 'here'), 'You are not in the world right now.');
+        }
+    } finally {
+        bot.entity = entity;
+        bot.emit('end');
+    }
+});
+
 test('!recall shows with the map off, and passes the map a spot when the map is on', () => {
     const map = topographyList.find(command => command.name === '!mapRecall');
     const perform = map.perform;

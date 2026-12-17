@@ -407,7 +407,22 @@ export function createThings({ scope, now = Date.now, kindOf = defaultKindOf, ma
 export function loadThings(dir, options = {}) {
     const things = createThings(options);
     const data = readJsonFile(path.join(dir, FILE_NAME), {
-        check: d => (d.version !== FORMAT_VERSION || d.scope !== options.scope ? 'version or scope mismatch' : null),
+        check: d => {
+            if (!d || typeof d !== 'object' || d.version !== FORMAT_VERSION || d.scope !== options.scope)
+                return 'version or scope mismatch';
+            for (const key of ['things', 'fields', 'herds', 'biomes'])
+                if (!Array.isArray(d[key] ?? [])) return `${key} must be an array`;
+            if ((d.things ?? []).some(thing => !thing || typeof thing !== 'object' || !Number.isFinite(thing.x) ||
+                !Number.isFinite(thing.y) || !Number.isFinite(thing.z)))
+                return 'each thing needs a position';
+            if ((d.fields ?? []).some(field => !field || typeof field !== 'object'))
+                return 'each field must be an object';
+            if ((d.herds ?? []).some(group => !Array.isArray(group) || group.length !== 2))
+                return 'herds must be pairs';
+            if ((d.biomes ?? []).some(entry => !Array.isArray(entry) || entry.length !== 3))
+                return 'biomes must be triples';
+            return null;
+        },
     });
     if (data) things._restore(data);
     return things;

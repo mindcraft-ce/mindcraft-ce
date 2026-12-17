@@ -174,6 +174,7 @@ export function withNotes(result, memory) {
 // them while world memory is off.
 const storeOf = agent => agent.worldMemory?.[STORE] ?? null;
 const NOT_YET = 'You have not seen this world yet.';
+const NOT_IN_WORLD = 'You are not in the world right now.';
 
 // The map's !mapRecall (Cartography) tells what the ground was like at a spot given by x and z. A question put
 // to !recall as a spot goes on to the map whenever the map is on, with the checks !mapRecall itself gets: a
@@ -193,18 +194,25 @@ export const memoryList = [
         perform: (agent, what) => {
             const spot = mapRecall && mapOn(agent) && !mapBlocked(agent) ? String(what ?? '').match(SPOT) : null;
             if (spot) return terrainUnavailableMessage(agent) ?? mapRecall.perform(agent, Number(spot[1]), Number(spot[2]));
-            return storeOf(agent) ? recallText(storeOf(agent), agent.bot.entity.position, what) : NOT_YET;
+            const store = storeOf(agent), here = agent.bot?.entity?.position;
+            return store ? (here ? recallText(store, here, what) : NOT_IN_WORLD) : NOT_YET;
         },
     },
     {
         name: '!places',
         description: 'List the places you know of, nearest first, with what you remember at each.',
-        perform: agent => (storeOf(agent) ? placesText(storeOf(agent), agent.bot.entity.position) : NOT_YET),
+        perform: agent => {
+            const store = storeOf(agent), here = agent.bot?.entity?.position;
+            return store ? (here ? placesText(store, here) : NOT_IN_WORLD) : NOT_YET;
+        },
     },
     {
         name: '!namePlace',
         description: 'Give a name to the place you are standing in (a site you found, or just this spot). A place that already has a name keeps it.',
         params: { 'name': { type: 'string', description: 'The name for this place.' } },
-        perform: (agent, name) => (storeOf(agent) ? namePlace(storeOf(agent), agent.bot.entity.position, name) : NOT_YET),
+        perform: (agent, name) => {
+            const store = storeOf(agent), here = agent.bot?.entity?.position;
+            return store ? (here ? namePlace(store, here, name) : NOT_IN_WORLD) : NOT_YET;
+        },
     },
 ];

@@ -193,6 +193,15 @@ export function createChanges({ now = Date.now, placeName = () => null, kindOf =
  */
 export function loadChanges(dir, { warn = undefined, ...options } = {}) {
     const changes = createChanges(options);
-    changes._restore(readJsonFile(path.join(dir, FILE_NAME), warn ? { warn } : {}));
+    changes._restore(readJsonFile(path.join(dir, FILE_NAME), {
+        ...(warn ? { warn } : {}),
+        check: data => {
+            if (!data || typeof data !== 'object' || Array.isArray(data)) return 'not an object';
+            if (!Array.isArray(data.notes)) return 'notes must be an array';
+            if (data.nextId !== undefined && !Number.isFinite(data.nextId)) return 'nextId must be a number';
+            if (data.notes.some(note => !note || typeof note !== 'object')) return 'each note must be an object';
+            return null;
+        },
+    }));
     return changes;
 }

@@ -453,7 +453,18 @@ export function createTrail({ scope, now = Date.now, canWalkStraight = () => tru
 export function loadTrail(dir, options = {}) {
     const trail = createTrail(options);
     const data = readJsonFile(path.join(dir, FILE_NAME), {
-        check: d => (d.version !== FORMAT_VERSION || d.scope !== options.scope ? 'version or scope mismatch' : null),
+        check: d => {
+            if (!d || typeof d !== 'object' || d.version !== FORMAT_VERSION || d.scope !== options.scope)
+                return 'version or scope mismatch';
+            if (!Array.isArray(d.crumbs ?? [])) return 'crumbs must be an array';
+            if (!Array.isArray(d.links ?? [])) return 'links must be an array';
+            if ((d.crumbs ?? []).some(crumb => !Array.isArray(crumb) || crumb.length < 8))
+                return 'each crumb needs its fields';
+            if ((d.links ?? []).some(link => !Array.isArray(link) || link.length < 6))
+                return 'each link needs its fields';
+            if (d.nextId !== undefined && !Number.isFinite(d.nextId)) return 'nextId must be a number';
+            return null;
+        },
     });
     if (data) trail._restore(data);
     return trail;
