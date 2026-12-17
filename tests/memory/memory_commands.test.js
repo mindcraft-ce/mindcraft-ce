@@ -137,7 +137,7 @@ function standing(name, { worldIdentity, gameMode = 'survival', runAction = asyn
     bot.worldIdentity = worldIdentity;
     bot.chat = () => {};
     bot.entity.onGround = true;
-    const agent = { name, bot, task: null, openChat: () => {}, prompter: { profile: {}, getInitModes: () => ({}) }, actions: { runAction } };
+    const agent = { name, bot, openChat: () => {}, prompter: { profile: {}, getInitModes: () => ({}) }, actions: { runAction } };
     initModes(agent);
     return { agent, bot };
 }

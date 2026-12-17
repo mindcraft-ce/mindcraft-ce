@@ -151,12 +151,7 @@
     "blocked_actions": {
         "type": "array",
         "description": "List of actions that are blocked",
-        "default": [
-            "!checkBlueprint",
-            "!checkBlueprintLevel",
-            "!getBlueprint",
-            "!getBlueprintLevel"
-        ]
+        "default": []
     },
     "relevant_docs_count": {
         "type": "number",
@@ -244,11 +239,6 @@
         "type": "number",
         "description": "Delay in milliseconds between block placements when using native actions.",
         "default": 0
-    },
-    "task": {
-        "type": "object",
-        "description": "The task object to give the agent on start. If null, the agent will not have a task.",
-        "default": null
     },
     "spawn_timeout": {
         "type": "number",

@@ -54,7 +54,7 @@ test('the self-defense reflex retreats from a creeper with cowardice off', async
     };
     bot.pathfinder.stop = () => {};
     const agent = {
-        bot, task: null, shut_up: true, isIdle: () => true,
+        bot, shut_up: true, isIdle: () => true,
         prompter: { getInitModes: () => null },
         actions: { currentActionLabel: '', runAction(label, action) {
             started.push(label);

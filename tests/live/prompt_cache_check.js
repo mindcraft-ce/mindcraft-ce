@@ -49,7 +49,7 @@ setSettings({base_profile: 'assistant', num_examples: 0, blocked_actions: [], pr
 // A stand-in agent: enough for the prompter to build the real conversing prompt and the fresh state.
 let logs = 0, tick = 0;
 const agent = {name: 'CacheCheck', history: {memory: 'Met a player at spawn. Base is a small oak house nearby.'},
-    blocked_actions: [], task: {}, self_prompter: {isStopped: () => true}, bot: {entity: {position: {}}, inventory: {}}};
+    blocked_actions: [], self_prompter: {isStopped: () => true}, bot: {entity: {position: {}}, inventory: {}}};
 const prompter = new Prompter(agent, {name: 'CacheCheck', model: `anthropic/${model}`, embedding: false, cooldown: 0,
     use_function_calling: !textPath});
 const replaceStrings = prompter.replaceStrings.bind(prompter);

@@ -53,7 +53,7 @@ function setup(t, script = []) {
     const labels = [];
     bot.on('action_start', ({ action }) => labels.push(action));
     const agent = {
-        name: 'Bot', bot, shut_up: true, blocked_actions: [], task: {},
+        name: 'Bot', bot, shut_up: true, blocked_actions: [],
         prompter: { profile: { cartography_enabled: true }, getInitModes: () => null },
         self_prompter: { isActive: () => false, stopLoop() {}, handleUserPromptedCmd() {} },
         clearBotLogs() { bot.output = ''; bot.interrupt_code = false; },

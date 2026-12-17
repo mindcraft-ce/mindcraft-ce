@@ -148,7 +148,7 @@ test('prompt caching off sends the request it sent before', async () => {
 
 test('the prompter leaves the fresh state it adds out of the cache', async () => {
     setSettings({base_profile: 'assistant', num_examples: 0});
-    const agent = {name: 'TestBot', history: {memory: ''}, blocked_actions: [], task: {},
+    const agent = {name: 'TestBot', history: {memory: ''}, blocked_actions: [],
         bot: {entity: {position: {x: 0, y: 64, z: 0}}, inventory: {}}};
     const prompter = new Prompter(agent, {name: 'TestBot', model: 'ollama/test', cooldown: 0});
     // Each per-turn block is filled in by itself (prompter.withFresh).
@@ -161,7 +161,7 @@ test('the prompter leaves the fresh state it adds out of the cache', async () =>
 
 test('a role prompt that names the stats sends them once, with the parts caching moves', async () => {
     setSettings({base_profile: 'assistant', num_examples: 0});
-    const agent = {name: 'TestBot', history: {memory: ''}, blocked_actions: [], task: {},
+    const agent = {name: 'TestBot', history: {memory: ''}, blocked_actions: [],
         bot: {entity: {position: {x: 0, y: 64, z: 0}}, inventory: {}}};
     const prompter = new Prompter(agent, {name: 'TestBot', model: 'ollama/test', cooldown: 0,
         rp_agent: 'You are TestBot. $STATS Remember: $MEMORY'});

@@ -50,10 +50,6 @@ export class AgentProcess {
                 this.start(true, 'Agent process restarted.', count_id);
                 return;
             }
-            if (code > 1) {
-                console.log(`Ending task`);
-                process.exit(code);
-            }
 
             if (this.restartsAfter(code, signal)) {
                 // agent must run for at least 10 seconds before restarting

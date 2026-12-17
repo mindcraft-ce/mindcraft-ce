@@ -400,17 +400,6 @@ export function createMindServer(host_public = false, port = 8080) {
             shutdown();
         });
 
-        // Task agents may end their run without receiving operator credentials.
-        socket.on('finish-task', (agentName) => {
-            if (!requireAgent(agentName)) return;
-            const agent = agent_connections[agentName];
-            if (curAgentName !== agentName || agent.socket !== socket || !agent.settings.task) {
-                socket.emit('agent-auth-error', { error: 'Only a connected task agent can finish a task run.' });
-                return;
-            }
-            shutdown();
-        });
-
         socket.on('send-message', (agentName, data) => {
             if (!requireControl()) return;
             const agent = agent_connections[agentName];

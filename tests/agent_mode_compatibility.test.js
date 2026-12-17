@@ -9,7 +9,6 @@ function setup() {
     setSettings({language: 'en', max_commands: 3, agent_max_steps: 3});
     const agent = new Agent();
     agent.name = 'TestBot';
-    agent.task = {data: null};
     agent.actions = {executing: false};
     agent.blocked_actions = [];
     agent.self_prompter = {isActive: () => false, shouldInterrupt: () => false, handleUserPromptedCmd: () => {}};

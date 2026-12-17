@@ -96,10 +96,6 @@ class MindServerProxy {
         this.socket.on('agents-status', (agents) => {
             this.agents = agents;
             this.convoManager.updateAgents(agents);
-            if (this.agent?.task) {
-                console.log(this.agent.name, 'updating available agents');
-                this.agent.task.updateAvailableAgents(agents);
-            }
         });
 
         this.socket.on('restart-agent', (agentName) => {
@@ -144,10 +140,6 @@ class MindServerProxy {
 
     login() {
         this.socket.emit('login-agent', this.agent.name);
-    }
-
-    shutdown() {
-        this.socket.emit('finish-task', this.name);
     }
 
     getSocket() {
