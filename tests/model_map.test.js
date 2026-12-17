@@ -46,6 +46,15 @@ test('making a model loads its provider, and only its provider', { skip: noHooks
     assert.deepEqual(PROVIDER_LIBRARIES.filter(name => name !== 'openai' && loaded.includes(name)), []);
 });
 
+test('an unknown model or api throws without loading any provider library', { skip: noHooks }, () => {
+    const loaded = importsOf(`
+        for (const call of [() => selectAPI('nobody/model'), () => selectAPI({ api: 'nobody', model: 'x' }),
+            () => createModel({ api: 'nobody', model: 'x' })]) {
+            try { call(); } catch (error) { if (!/Unknown (api|model)/.test(error.message)) throw error; }
+        }`);
+    assert.deepEqual(PROVIDER_LIBRARIES.filter(name => loaded.includes(name)), []);
+});
+
 test('model names resolve to their api as before', () => {
     assert.deepEqual(selectAPI('ollama/llama3'), { model: 'llama3', api: 'ollama' });
     assert.deepEqual(selectAPI('local/llama3'), { model: 'llama3', api: 'ollama' }, 'an alias');

@@ -8,9 +8,11 @@ const __dirname = path.dirname(__filename);
 const require = createRequire(import.meta.url);
 
 // Discover the model classes in this directory without loading them. Each model class declares
-// `static prefix = '<api>'`, which is read from its file's text; the file, and the provider library it
-// imports, is loaded only when a model of that api is made. A bot uses one or two providers, and loading every
-// provider's library in each bot process costs far more memory and start-up time than the bot needs.
+// `static prefix = '<api>'` as a string literal, which is read from its file's text; the file, and the provider
+// library it imports, is loaded only when a model of that api is made. A bot uses one or two providers, and
+// loading every provider's library in each bot process costs far more memory and start-up time than the bot
+// needs. Requiring a literal keeps an unknown api or model from having to load every provider to find out it
+// is unknown.
 const providerFiles = readdirSync(__dirname)
     .filter(f => f.endsWith('.js') && f !== '_model_map.js' && f !== 'prompter.js')
     .map(f => path.join(__dirname, f));
@@ -44,19 +46,6 @@ function loadFile(file) {
 // Whether a model class for this api was found, loaded or not.
 const foundAPI = api => Boolean(api && (apiFiles[api] || apiMap[api]));
 
-// Whether there is a model class for this api. A name not found in the files' text may still be a class that
-// sets its prefix another way: then every provider file is loaded once, to look.
-let allLoaded = false;
-function knownAPI(api) {
-    if (!api) return false;
-    if (foundAPI(api)) return true;
-    if (!allLoaded) {
-        allLoaded = true;
-        for (const file of providerFiles) loadFile(file);
-    }
-    return Boolean(apiMap[api]);
-}
-
 // The model class for an api, loaded the first time it is asked for.
 function classOf(api) {
     if (!apiMap[api] && apiFiles[api]) loadFile(apiFiles[api]);
@@ -78,9 +67,7 @@ export function selectAPI(profile) {
     const prefixAPI = apiAliases[modelPrefix] || modelPrefix;
     if (!profile.api) {
         // Match a whole provider name, so ollama_cloud cannot resolve to ollama.
-        // A model named with a prefix ("ollama/...") names its api; a bare model name is only looked up.
-        const named = profile.model?.includes('/');
-        const api = (named ? knownAPI(prefixAPI) : foundAPI(prefixAPI)) ? prefixAPI : null;
+        const api = foundAPI(prefixAPI) ? prefixAPI : null;
         if (api) {
             profile.api = api;
         }
@@ -105,7 +92,7 @@ export function selectAPI(profile) {
             throw new Error(`Unknown model: ${profile.model}`);
         }
     }
-    if (!knownAPI(profile.api)) {
+    if (!foundAPI(profile.api)) {
         throw new Error(`Unknown api: ${profile.api}`);
     }
     let model_name = profile.model;
@@ -123,7 +110,7 @@ export function createModel(profile) {
         // then set model to null so it uses the default model for that api
         profile.model = null;
     }
-    const ModelClass = knownAPI(profile.api) ? classOf(profile.api) : null;
+    const ModelClass = foundAPI(profile.api) ? classOf(profile.api) : null;
     if (!ModelClass) {
         throw new Error(`Unknown api: ${profile.api}`);
     }
