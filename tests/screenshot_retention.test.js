@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cleanupScreenshots, pruneScreenshots } from '../src/agent/vision/camera.js';
+import { needsViewerPackages } from './helpers/viewer_packages.js';
+
+const { cleanupScreenshots, pruneScreenshots } = needsViewerPackages ? {} : await import('../src/agent/vision/camera.js');
 
 const name = n => `screenshot_2026-12-04T16-00-0${n}-000Z`;
 
-test('legacy vision keeps existing screenshots while native vision enables cleanup', async t => {
+test('legacy vision keeps existing screenshots while native vision enables cleanup', { skip: needsViewerPackages }, async t => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'screenshot-retention-'));
     t.after(() => rm(dir, {recursive:true, force:true}));
     for (let i=0; i<3; i++) await writeFile(path.join(dir, `${name(i)}.jpg`), 'image');
@@ -17,7 +19,7 @@ test('legacy vision keeps existing screenshots while native vision enables clean
     assert.deepEqual(await readdir(dir), [`${name(2)}.jpg`]);
 });
 
-test('cleanup retains the current and newest generated screenshots, leaving other files alone', async t => {
+test('cleanup retains the current and newest generated screenshots, leaving other files alone', { skip: needsViewerPackages }, async t => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'screenshot-retention-'));
     t.after(() => rm(dir, {recursive:true, force:true}));
     for (let i=0; i<5; i++) await writeFile(path.join(dir, `${name(i)}.jpg`), 'image');
@@ -30,7 +32,7 @@ test('cleanup retains the current and newest generated screenshots, leaving othe
     ].sort());
 });
 
-test('zero context images still leaves the current screenshot for legacy vision', async t => {
+test('zero context images still leaves the current screenshot for legacy vision', { skip: needsViewerPackages }, async t => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'screenshot-retention-'));
     t.after(() => rm(dir, {recursive:true, force:true}));
     for (let i=0; i<2; i++) await writeFile(path.join(dir, `${name(i)}.jpg`), 'image');

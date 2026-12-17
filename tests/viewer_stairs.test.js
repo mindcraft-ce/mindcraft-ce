@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { Vec3 } from 'vec3';
+import { needsViewerPackages } from './helpers/viewer_packages.js';
 
 const require = createRequire(import.meta.url);
 const Block = require('prismarine-block')('1.21.4');
-const { getSectionGeometry } = require('prismarine-viewer/viewer/lib/models');
-const blockStates = require('prismarine-viewer/public/blocksStates/1.21.4.json');
+const { getSectionGeometry } = needsViewerPackages ? {} : require('prismarine-viewer/viewer/lib/models');
+const blockStates = needsViewerPackages ? null : require('prismarine-viewer/public/blocksStates/1.21.4.json');
 
 function geometry(stateId) {
     const air = Block.fromStateId(0, 0);
@@ -20,7 +21,7 @@ function geometry(stateId) {
     return getSectionGeometry(0,0,0,world,blockStates);
 }
 
-test('oak stairs produce visible geometry while air remains empty', () => {
+test('oak stairs produce visible geometry while air remains empty', { skip: needsViewerPackages }, () => {
     const stair = Block.fromStateId(3000, 0);
     assert.equal(stair.name, 'oak_stairs');
     assert.ok(geometry(3000).positions.length > 0);

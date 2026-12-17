@@ -1,9 +1,23 @@
 import { Vec3 } from 'vec3';
-import { Camera } from "./camera.js";
+import { createRequire } from 'module';
 import * as world from '../library/world.js';
 import fs from 'fs';
 import settings from '../settings.js';
 import { visionSettings } from './vision_settings.js';
+import { viewerLoadError } from './viewer_packages.js';
+
+const require = createRequire(import.meta.url);
+
+// The camera is loaded only when vision is on, with the packages it draws with (an optional install,
+// viewer_packages.js). Loaded synchronously (require of an ES module), so the interpreter is ready as soon as it
+// is made.
+function loadCamera() {
+    try {
+        return require('./camera.js').Camera;
+    } catch (cause) {
+        throw viewerLoadError(cause, 'vision');
+    }
+}
 
 export class VisionInterpreter {
     constructor(agent, allow_vision) {
@@ -11,6 +25,14 @@ export class VisionInterpreter {
         this.allow_vision = allow_vision;
         this.fp = './bots/'+agent.name+'/screenshots/';
         if (allow_vision) {
+            let Camera;
+            try {
+                Camera = loadCamera();
+            } catch (error) {
+                this.cameraError = error;
+                console.error('Camera unavailable:', error.message);
+                return;
+            }
             const profile = agent.prompter?.profile || {};
             const options = visionSettings(profile, settings);
             if (!options.nativeVision) {

@@ -136,7 +136,7 @@ See [docs/cartography.md](docs/cartography.md) for per-bot settings and how rout
 
 3. Copy `keys.example.json` to `keys.json` and fill in credentials required by your chosen provider. Set the model in `andy.json` or another profile. The default Andy configuration and local providers do not require a paid API key; a [free Andy key](#get-a-free-andy-key) raises the anonymous limits.
 
-4. In terminal/command prompt, run `npm install` from the installed directory
+4. In terminal/command prompt, run `npm install` from the installed directory. Vision and the browser view (`allow_vision`, `render_bot_view`) need packages that are an optional install; `npm install --omit=optional` leaves them out if you don't use either
 
 5. Start a Minecraft Java server or open a world to LAN. Set `host`, `port` and `auth` in `settings.js` to match it. A LAN world's displayed port can change each time. The sample configuration uses `localhost:55916`.
 
