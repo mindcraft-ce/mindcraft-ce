@@ -5257,14 +5257,9 @@ async function findAndGoToVillager(bot, id) {
         let entities = world.getNearbyEntities(bot, 16);
         let villager_list = "Available villagers:\n";
         for (let entity of entities) {
-            if (entity.name === 'villager') {
-                if (entity.metadata && entity.metadata[16] === true) {
-                    villager_list += `${entity.id}: baby villager\n`;
-                } else {
-                    const profession = world.getVillagerProfession(entity);
-                    villager_list += `${entity.id}: ${profession}\n`;
-                }
-            }
+            const villager = mc.villagerOf(entity);
+            if (!villager) continue;
+            villager_list += villager.baby ? `${entity.id}: baby villager\n` : `${entity.id}: ${world.getVillagerProfession(entity)}\n`;
         }
         if (villager_list === "Available villagers:\n") {
             log(bot, "No villagers found nearby.");
@@ -5274,12 +5269,13 @@ async function findAndGoToVillager(bot, id) {
         return null;
     }
     
-    if (entity.entityType !== bot.registry.entitiesByName.villager.id) {
+    const villager = mc.villagerOf(entity);
+    if (!villager) {
         log(bot, 'Entity is not a villager');
         return null;
     }
     
-    if (entity.metadata && entity.metadata[16] === true) {
+    if (villager.baby) {
         log(bot, 'This is either a baby villager or a villager with no job - neither can trade');
         return null;
     }

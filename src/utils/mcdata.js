@@ -279,6 +279,32 @@ export function actsWhenClicked(blockName) {
     return ACTS_WHEN_CLICKED.has(blockName) || ACTS_WHEN_CLICKED_ENDINGS.some(ending => blockName.endsWith(ending));
 }
 
+// A villager's job, by the number its villager data gives.
+const VILLAGER_PROFESSIONS = ['Unemployed', 'Armorer', 'Butcher', 'Cartographer', 'Cleric', 'Farmer', 'Fisherman',
+    'Fletcher', 'Leatherworker', 'Librarian', 'Mason', 'Nitwit', 'Shepherd', 'Toolsmith', 'Weaponsmith'];
+
+/**
+ * What a villager is, read from its entity: { baby, profession, level }, or null for an entity that is no
+ * villager. The profession is null when it can't be known: a baby the server sent no job for.
+ */
+export function villagerOf(entity) {
+    if (entity?.name !== 'villager') return null;
+    const metadata = entity.metadata ?? {};
+    // Entry 16 says whether it is a baby; the protocol sends it as a boolean, and some versions as a number.
+    const baby = metadata[16] === true || metadata[16] === 1;
+    // The job and level are kept together, in entry 18 of the metadata up to Minecraft 1.21 and in 19
+    // from 26.1, which added an entry before it. So look for the entry shaped like villager data. It is never
+    // a bare number: from 26.1 entry 18 is a count that runs down while a villager shakes its head, so it is
+    // not read as a job.
+    const data = Object.values(metadata)
+        .find(value => value && typeof value === 'object' && value.villagerProfession !== undefined);
+    if (data) return { baby, profession: VILLAGER_PROFESSIONS[data.villagerProfession] ?? 'Unknown', level: data.level || 1 };
+    // A server sends only the entries that differ from what a new mob starts with, and a villager starts
+    // with no job, as a novice. So a grown villager the server sent no job for has none.
+    if (entity.metadata && !baby) return { baby, profession: 'Unemployed', level: 1 };
+    return { baby, profession: null, level: null };
+}
+
 // The three air blocks Minecraft has. A plain name test (includes('air')) also matches *_stairs.
 const AIR_BLOCKS = new Set(['air', 'cave_air', 'void_air']);
 export function isAir(blockName) {
