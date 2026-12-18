@@ -6232,6 +6232,10 @@ export async function useToolOnBlock(bot, toolName, block) {
      * @param {Block} block - the block reference to use the tool on.
      * @returns {Promise<boolean>} true if action succeeded
      */
+    if (/_pickaxe$/.test(toolName)) {
+        log(bot, `Right-clicking with ${toolName} does not mine or break ${block.name}. Use collectBlocks or breakBlockAt to mine it.`);
+        return false;
+    }
     const filling = toolName === 'bucket' && (block.name === 'water' || block.name === 'lava');
     if (filling) {
         if (!bot.inventory.items().some(item => item.name === 'bucket')) {

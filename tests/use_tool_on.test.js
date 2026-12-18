@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { useToolOn } from '../src/agent/library/skills.js';
+import { useToolOn, useToolOnBlock } from '../src/agent/library/skills.js';
+import { getToolDefinitions } from '../src/agent/commands/tool_registry.js';
+import { getCommand } from '../src/agent/commands/index.js';
 
 test('survival use accepts a bare hand and rejects a missing inventory tool', async () => {
     const calls = [];
@@ -15,4 +17,24 @@ test('survival use accepts a bare hand and rejects a missing inventory tool', as
     assert.deepEqual(calls, ['hand', 'activated']);
     assert.equal(await useToolOn(bot, 'shears', 'nothing'), false);
     assert.deepEqual(calls, ['hand', 'activated']);
+});
+
+test('right-clicking a block with a pickaxe is rejected with mining guidance', async () => {
+    const bot = {
+        output: '',
+        activateBlock: () => { throw new Error('must not right-click'); },
+        pathfinder: { setMovements: () => { throw new Error('must not move'); } },
+    };
+    assert.equal(await useToolOnBlock(bot, 'diamond_pickaxe', { name: 'obsidian' }), false);
+    assert.match(bot.output, /does not mine or break obsidian/);
+    assert.match(bot.output, /collectBlocks or breakBlockAt/);
+});
+
+test('breakBlockAt is a native mining tool and useOn says it does not mine', () => {
+    const breakBlock = getToolDefinitions({}).find(tool => tool.function.name === 'breakBlockAt');
+    assert.ok(breakBlock);
+    assert.deepEqual(breakBlock.function.parameters.required, ['x', 'y', 'z']);
+    assert.match(breakBlock.function.description, /Mine\/break the single block/);
+    assert.match(getCommand('!collectBlocks').description, /Mine and collect/);
+    assert.match(getCommand('!useOn').description, /NOT break or mine/);
 });
