@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { withAction } from '../src/agent/action_context.js';
+import { withAction, releaseAction } from '../src/agent/action_context.js';
+import { withCraftProgress } from '../src/agent/skill_progress.js';
 import { ActionManager } from '../src/agent/action_runtime.js';
 import { ProgressTracker } from '../src/agent/progress.js';
 import { reportSkillProgress } from '../src/agent/library/skills.js';
@@ -64,4 +65,70 @@ test('the watchdog recognises an active dig only for its estimated duration', ()
 
     now = 66_000;
     assert.equal(tracker.healthy(20_000), false);
+});
+
+
+test('real crafting window updates refresh the watchdog while craft remains pending', async () => {
+    let now = 0;
+    const bot = new EventEmitter();
+    bot.inventory = new EventEmitter();
+    bot.currentWindow = null;
+    const actions = new ActionManager({ bot });
+    actions.progress = new ProgressTracker(() => now);
+    actions.attachSkillProgress(bot);
+
+    const controller = new AbortController();
+    const owner = { id: 4, bot, controller, signal: controller.signal, cleanups: new Set() };
+    let finishCraft;
+    const pendingCraft = withAction(owner, () => withCraftProgress(
+        bot, 'Crafting oak planks', () => new Promise(resolve => { finishCraft = resolve; })
+    ));
+
+    const window = new EventEmitter();
+    now = 25_000;
+    bot.emit('windowOpen', window);
+    assert.equal(actions.progress.message, 'Crafting oak planks: crafting window opened.');
+    now = 26_000;
+    window.emit('updateSlot', 0, null, { type: 5 });
+    assert.equal(actions.progress.message, 'Crafting oak planks: window slot 0 updated.');
+    assert.equal(actions.progress.updatedAt, now);
+    assert.equal(actions.progress.healthy(20_000), true);
+
+    finishCraft();
+    await pendingCraft;
+    const completedAt = actions.progress.updatedAt;
+    now = 50_000;
+    window.emit('updateSlot', 0, null, { type: 5 });
+    assert.equal(actions.progress.updatedAt, completedAt, 'listeners are removed when crafting completes');
+});
+
+test('action cancellation removes craft listeners before late window updates', async () => {
+    let now = 0;
+    const bot = new EventEmitter();
+    bot.inventory = new EventEmitter();
+    bot.currentWindow = null;
+    const actions = new ActionManager({ bot });
+    actions.progress = new ProgressTracker(() => now);
+    actions.attachSkillProgress(bot);
+
+    const controller = new AbortController();
+    const owner = { id: 5, bot, controller, signal: controller.signal, cleanups: new Set() };
+    let finishCraft;
+    const pendingCraft = withAction(owner, () => withCraftProgress(
+        bot, 'Crafting iron tools', () => new Promise(resolve => { finishCraft = resolve; })
+    ));
+
+    const window = new EventEmitter();
+    bot.emit('windowOpen', window);
+    now = 10_000;
+    controller.abort(new Error('Action cancelled'));
+    releaseAction(owner);
+
+    const progressAtCancellation = actions.progress.updatedAt;
+    now = 20_000;
+    window.emit('updateSlot', 1, null, { type: 6 });
+    assert.equal(actions.progress.updatedAt, progressAtCancellation, 'late slot changes cannot refresh an aborted action');
+
+    finishCraft();
+    await pendingCraft;
 });
