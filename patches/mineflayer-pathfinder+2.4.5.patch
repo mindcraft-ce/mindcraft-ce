@@ -1311,7 +1311,7 @@ index 0b8b9de..c3c1775 100644
        // otherwise chaining waypoints does not work properly.
        setTimeout(() => {
 diff --git a/node_modules/mineflayer-pathfinder/lib/movements.js b/node_modules/mineflayer-pathfinder/lib/movements.js
-index a7e3505..b6adff3 100644
+index a7e3505..ad77fef 100644
 --- a/node_modules/mineflayer-pathfinder/lib/movements.js
 +++ b/node_modules/mineflayer-pathfinder/lib/movements.js
 @@ -23,11 +23,20 @@ class Movements {
@@ -1678,12 +1678,12 @@ index a7e3505..b6adff3 100644
      cost += this.getNumEntitiesAt(block.position, 0, 0, 0) * this.entityCost
      if (block.safe) return cost
 -    if (!this.safeToBreak(block)) return 100 // Can't break, so can't move
-+    // An open door or gate is passed through, and a shut one is opened by the move that walks into it. A shut
-+    // trapdoor is opened only by the climb up through it (getMoveClimbUpThroughTrapdoor), and dug by any other
-+    // move: nothing would open it for that move, and the bot would walk into it.
-+    if (block.openable && (block._properties?.open === true || (this.canOpenDoors && !block.name.endsWith('trapdoor')))) {
-+      return cost
-+    }
++    // An open door or gate is passed through. A shut one is opened only by the step straight into it
++    // (getMoveForward), with a click, and no other move goes through it: nothing would open it for that move,
++    // and the bot would walk into it. A shut trapdoor is opened only by the climb up through it
++    // (getMoveClimbUpThroughTrapdoor), and dug by any other move.
++    if (block.openable && block._properties?.open === true) return cost
++    if (block.openable && this.canOpenDoors && !block.name.endsWith('trapdoor')) return 100
 +
 +    if (!this.safeToBreak(block, false, overhead)) return 100 // Can't break, so can't move
 +    cost += this.exclusionBreak(block) // under 100, a price on breaking it
@@ -1736,7 +1736,7 @@ index a7e3505..b6adff3 100644
      if (cost > 100) return
      cost += this.safeOrBreak(blockH, toBreak)
      if (cost > 100) return
-@@ -379,41 +604,84 @@ class Movements {
+@@ -379,41 +604,85 @@ class Movements {
          cost += this.exclusionBreak(blockD)
          toBreak.push(blockD.position)
        }
@@ -1748,9 +1748,12 @@ index a7e3505..b6adff3 100644
      }
  
 -    cost += this.safeOrBreak(blockB, toBreak)
++    // Open fence gates and doors. A shut trapdoor in the way is stood on (getMoveJumpUp) or dug: opened, its
++    // panel swings up into the cell the bot walks into.
++    const clickC = this.canOpenDoors && blockC.openable && !blockC.name.endsWith('trapdoor') && !(blockC.getProperties?.().open ?? blockC._properties?.open)
 +    const plateDoor = this.plateOpensDoor(blockC, this.getBlock(node, 0, 0, 0))
 +    if (plateDoor && this.plateOpensDoor(blockB, this.getBlock(node, 0, 0, 0))) cost += 1
-+    else cost += this.safeOrBreak(blockB, toBreak)
++    else if (!(clickC && blockC.name.endsWith('_door') && blockB.type === blockC.type)) cost += this.safeOrBreak(blockB, toBreak) // a door's upper half opens with its lower
      if (cost > 100) return
  
 -    // Open fence gates
@@ -1761,9 +1764,7 @@ index a7e3505..b6adff3 100644
 +      if (cost > 100) return
 +    }
 +
-+    // Open fence gates and doors. A shut trapdoor in the way is stood on (getMoveJumpUp) or dug: opened, its
-+    // panel swings up into the cell the bot walks into.
-+    if (this.canOpenDoors && blockC.openable && !blockC.name.endsWith('trapdoor') && !(blockC.getProperties?.().open ?? blockC._properties?.open)) {
++    if (clickC) {
        toPlace.push({ x: node.x + dir.x, y: node.y, z: node.z + dir.z, dx: 0, dy: 0, dz: 0, useOne: true }) // Indicate that a block should be used on this block not placed
 +    } else if (plateDoor) {
 +      cost += 1 // the plate the bot stands on opens it
@@ -1826,7 +1827,7 @@ index a7e3505..b6adff3 100644
      cost1 += this.safeOrBreak(blockB1, toBreak1)
      cost1 += this.safeOrBreak(blockC1, toBreak1)
      if (blockD1.height - block0.height > 1.2) cost1 += this.safeOrBreak(blockD1, toBreak1)
-@@ -423,10 +691,16 @@ class Movements {
+@@ -423,10 +692,16 @@ class Movements {
      const blockB2 = this.getBlock(node, dir.x, y + 1, 0)
      const blockC2 = this.getBlock(node, dir.x, y, 0)
      const blockD2 = this.getBlock(node, dir.x, y - 1, 0)
@@ -1843,7 +1844,7 @@ index a7e3505..b6adff3 100644
      if (cost1 < cost2) {
        cost += cost1
        toBreak.push(...toBreak1)
-@@ -436,6 +710,19 @@ class Movements {
+@@ -436,6 +711,19 @@ class Movements {
      }
      if (cost > 100) return
  
@@ -1863,7 +1864,7 @@ index a7e3505..b6adff3 100644
      cost += this.safeOrBreak(this.getBlock(node, dir.x, y, dir.z), toBreak)
      if (cost > 100) return
      cost += this.safeOrBreak(this.getBlock(node, dir.x, y + 1, dir.z), toBreak)
-@@ -445,21 +732,30 @@ class Movements {
+@@ -445,21 +733,30 @@ class Movements {
  
      const blockD = this.getBlock(node, dir.x, -1, dir.z)
      if (y === 1) { // Case jump up by 1
@@ -1896,7 +1897,7 @@ index a7e3505..b6adff3 100644
      let blockLand = this.getBlock(node, dir.x, -2, dir.z)
      while (blockLand.position && blockLand.position.y > this.bot.game.minY) {
        if (blockLand.liquid && blockLand.safe) return blockLand
-@@ -530,7 +826,7 @@ class Movements {
+@@ -530,7 +827,7 @@ class Movements {
      let cost = 1 // move cost
      const toBreak = []
      const toPlace = []
@@ -1905,7 +1906,7 @@ index a7e3505..b6adff3 100644
      if (cost > 100) return
  
      if (!block1.climbable) {
-@@ -538,6 +834,7 @@ class Movements {
+@@ -538,6 +835,7 @@ class Movements {
  
        if (!block1.replaceable) {
          if (!this.safeToBreak(block1)) return
@@ -1913,7 +1914,7 @@ index a7e3505..b6adff3 100644
          toBreak.push(block1.position)
        }
  
-@@ -546,7 +843,7 @@ class Movements {
+@@ -546,7 +844,7 @@ class Movements {
  
        cost += this.exclusionPlace(block1)
        toPlace.push({ x: node.x, y: node.y - 1, z: node.z, dx: 0, dy: 1, dz: 0, jump: true })
@@ -1922,7 +1923,7 @@ index a7e3505..b6adff3 100644
      }
  
      if (cost > 100) return
-@@ -554,6 +851,40 @@ class Movements {
+@@ -554,6 +852,40 @@ class Movements {
      neighbors.push(new Move(node.x, node.y + 1, node.z, node.remainingBlocks - toPlace.length, cost, toBreak, toPlace))
    }
  
@@ -1963,7 +1964,7 @@ index a7e3505..b6adff3 100644
    // Jump up, down or forward over a 1 block gap
    getMoveParkourForward (node, dir, neighbors) {
      const block0 = this.getBlock(node, 0, -1, 0)
-@@ -562,6 +893,7 @@ class Movements {
+@@ -562,6 +894,7 @@ class Movements {
        !this.getBlock(node, dir.x, 0, dir.z).safe ||
        !this.getBlock(node, dir.x, 1, dir.z).safe) return
      if (this.getBlock(node, 0, 0, 0).liquid) return // cant jump from water
@@ -1971,7 +1972,7 @@ index a7e3505..b6adff3 100644
  
      let cost = 1
  
-@@ -576,7 +908,21 @@ class Movements {
+@@ -576,7 +909,21 @@ class Movements {
  
      const maxD = this.allowSprinting ? 4 : 2
  
@@ -1993,7 +1994,7 @@ index a7e3505..b6adff3 100644
        const dx = dir.x * d
        const dz = dir.z * d
        const blockA = this.getBlock(node, dx, 2, dz)
-@@ -587,17 +933,19 @@ class Movements {
+@@ -587,17 +934,19 @@ class Movements {
        if (blockC.safe) cost += this.getNumEntitiesAt(blockC.position, 0, 0, 0) * this.entityCost
  
        if (ceilingClear && blockB.safe && blockC.safe && blockD.physical) {
@@ -2015,7 +2016,7 @@ index a7e3505..b6adff3 100644
            break
          }
        } else if ((ceilingClear || d === 2) && blockB.safe && blockC.safe && blockD.safe && floorCleared) {
-@@ -606,7 +954,7 @@ class Movements {
+@@ -606,7 +955,7 @@ class Movements {
          if (blockE.physical) {
            cost += this.exclusionStep(blockD)
            cost += this.getNumEntitiesAt(blockD.position, 0, 0, 0) * this.entityCost
@@ -2024,7 +2025,7 @@ index a7e3505..b6adff3 100644
          }
          floorCleared = floorCleared && !blockE.physical
        } else if (!blockB.safe || !blockC.safe) {
-@@ -655,9 +1003,69 @@ class Movements {
+@@ -655,9 +1004,69 @@ class Movements {
  
      this.getMoveDown(node, neighbors)
      this.getMoveUp(node, neighbors)
@@ -2050,8 +2051,7 @@ index a7e3505..b6adff3 100644
 +      return !this.getBlock(move, 0, 0, 0).liquid || !this.nearAvoidedWhileSwimming(move)
 +    })
 +  }
- 
--    return neighbors
++
 +  // Whether a move ends in a landing that breaks what it lands on: down on to farmland, or a jump across to
 +  // farmland at the level it left from. By block types alone: the search asks this for every move.
 +  tramples (node, move) {
@@ -2062,8 +2062,9 @@ index a7e3505..b6adff3 100644
 +    // into water standing on it, or down a ladder or a vine: no fall to speak of
 +    const at = world.getBlockType(new Vec3(move.x, move.y, move.z))
 +    return !this.liquids.has(at) && !this.climbables.has(at)
-   }
-+
++  }
+ 
+-    return neighbors
 +  // A swimming bot floats with its head up in the block above its head node, and drifts up to
 +  // a third of a block off its node's center. A cobweb, fire or lava it brushes that way catches or burns it,
 +  // and a bot can't swim out of a cobweb.
@@ -2075,7 +2076,7 @@ index a7e3505..b6adff3 100644
 +      }
 +    }
 +    return false
-+  }
+   }
 +
 +  // Update lava avoidance based on bot's current state
 +  updateLavaAvoidance () {
