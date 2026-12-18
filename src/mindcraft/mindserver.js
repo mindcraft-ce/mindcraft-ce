@@ -1286,12 +1286,12 @@ export function createMindServer(host_public = false, port = 8080, options = {})
 
         // the Records pages can show a saved session without loading it: its conversations as {records}, and a
         // page of its firehose (see firehosePage), both read from the save
-        socket.on('get-saved-firehose', (name, options, callback) => {
+        socket.on('get-saved-firehose', async (name, options, callback) => {
             if (typeof options === 'function') [options, callback] = [{}, options];
             if (!requireControl(callback)) return;
             try {
                 sessions.readSession(name);
-                callback?.(savedFirehosePage(sessions.sessionFirehose(name), options ?? {}));
+                callback?.(await savedFirehosePage(sessions.sessionFirehose(name), options ?? {}));
             } catch (err) { callback?.({ error: err.message }); }
         });
 

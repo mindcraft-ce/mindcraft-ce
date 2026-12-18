@@ -188,7 +188,7 @@ test('saving a copied or diverged session firehose replaces it instead of append
     sessions.setDirs({ bots, sessions: saves });
 });
 
-test('firehose skips malformed lines, normalizes fields, truncates partial tails and pages safely', () => {
+test('firehose skips malformed lines, normalizes fields, truncates partial tails and pages safely', async () => {
     const dir = path.join(root, 'firehose-hardening');
     const file = path.join(dir, 'firehose.jsonl');
     mkdirSync(dir, { recursive: true });
@@ -198,12 +198,12 @@ test('firehose skips malformed lines, normalizes fields, truncates partial tails
         'null\n' +
         '{"n":2,"from":"b","text":123}\n' +
         '{"n":3,"from":"a","text":"last"}\n');
-    const page = firehose.savedFirehosePage(file, {});
+    const page = await firehose.savedFirehosePage(file, {});
     assert.equal(page.total, 3);
     assert.deepEqual(page.events.map(e => e.text), ['first', '123', 'last']);
     assert.deepEqual(page.events.map(e => e.from), ['a', 'b', 'a']);
     assert.deepEqual(page.events.map(e => e.n), [0, 1, 2]);
-    const filtered = firehose.savedFirehosePage(file, { text: '12' });
+    const filtered = await firehose.savedFirehosePage(file, { text: '12' });
     assert.deepEqual(filtered.events.map(e => e.text), ['123']);
     assert.deepEqual(page.senders, ['a', 'b']);
 
@@ -213,7 +213,7 @@ test('firehose skips malformed lines, normalizes fields, truncates partial tails
     const working = path.join(dir, 'working.jsonl');
     firehose.resumeFirehose(working, saved, 'log-id');
     firehose.logEvent('c', 'new');
-    const resumed = firehose.savedFirehosePage(working, {});
+    const resumed = await firehose.savedFirehosePage(working, {});
     assert.deepEqual(resumed.events.map(e => e.text), ['kept', 'new']);
     assert.doesNotMatch(read(working), /cut/);
     assert.equal(read(working).trim().split('\n').length, 2);
