@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
-index b38bd30..7be855b 100644
+index b38bd30..5fe6a7c 100644
 --- a/node_modules/mineflayer-pathfinder/index.js
 +++ b/node_modules/mineflayer-pathfinder/index.js
 @@ -14,6 +14,7 @@ const interactableBlocks = require('./lib/interactable.json')
@@ -1004,7 +1004,24 @@ index b38bd30..7be855b 100644
        path.shift()
        if (path.length === 0) { // done
          // If the block the bot is standing on is not a full block only checking for the floored position can fail as
-@@ -598,39 +1257,139 @@ function inject (bot) {
+@@ -594,43 +1253,156 @@ function inject (bot) {
+         fullStop()
+         return
+       }
++      // A goal met before the end of the path. A fresh search ends at the first node that meets its goal, so this
++      // is the world having changed since the plan: most often the path's own digs, which the search goes on
++      // without (see ownChanges). A goal to see a buried block is met once the digs on the way have bared one of
++      // its faces, and the rest of the path, planned before that, would dig on into the block itself.
++      if (!dynamicGoal && stateGoal && stateGoal.isEnd(p.floored())) {
++        bot.emit('goal_reached', stateGoal)
++        stateGoal = null
++        path = []
++        astarContext = null
++        astartTimedout = false
++        fullStop()
++        return
++      }
+       // not done yet
        nextPoint = path[0]
        if (nextPoint.toBreak.length > 0 || nextPoint.toPlace.length > 0) {
          fullStop()
