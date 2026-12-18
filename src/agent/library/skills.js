@@ -2,6 +2,7 @@ import * as mc from "../../utils/mcdata.js";
 import * as world from "./world.js";
 import { worldQueries } from './world_queries.js';
 import { collectBlocks, blockTypes } from './mining.js';
+import { opening } from './windows.js';
 import { assertActionOwner, actionContext, onActionCleanup, cancellable } from '../action_context.js';
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
@@ -115,25 +116,6 @@ async function equipHighestAttack(bot) {
 }
 
 // ---- windows: chests, furnaces, crafting tables (y1d) ----
-
-/**
- * Runs something that opens a window, and calls the wait off the moment the action is interrupted. A server
- * that will not open a window says nothing, so the wait is all there is; uninterruptible, it got the agent
- * killed for not stopping. A window that turns up after the wait was given up is closed again.
- */
-async function opening(bot, open) {
-    const watch = setInterval(() => { if (bot.interrupt_code) bot.cancelWindowOpen?.(); }, 100);
-    try {
-        return await open();
-    } catch (err) {
-        const late = (window) => { try { bot.closeWindow(window); } catch (e) { /* gone already */ } };
-        bot.once?.('windowOpen', late);
-        setTimeout(() => bot.removeListener?.('windowOpen', late), 3000);
-        throw err;
-    } finally {
-        clearInterval(watch);
-    }
-}
 
 /** Whether a block is within a hand's reach of the bot's eyes, measured to the nearest point of the block. */
 function withinReach(bot, block, reach = 4.5) {
@@ -2761,7 +2743,7 @@ export async function putInChest(bot, itemName, num=-1) {
     }
     let to_put = num === -1 ? item.count : Math.min(num, item.count);
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
-    const chestContainer = await bot.openContainer(chest);
+    const chestContainer = await opening(bot, () => bot.openContainer(chest));
     await chestContainer.deposit(item.type, null, to_put);
     await chestContainer.close();
     log(bot, `Successfully put ${to_put} ${itemName} in the chest.`);
@@ -2785,7 +2767,7 @@ export async function takeFromChest(bot, itemName, num=-1) {
         return false;
     }
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
-    const chestContainer = await bot.openContainer(chest);
+    const chestContainer = await opening(bot, () => bot.openContainer(chest));
     
     // Find all matching items in the chest
     let matchingItems = chestContainer.containerItems().filter(item => item.name === itemName);
@@ -2830,7 +2812,7 @@ export async function viewChest(bot) {
         return false;
     }
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
-    const chestContainer = await bot.openContainer(chest);
+    const chestContainer = await opening(bot, () => bot.openContainer(chest));
     let items = chestContainer.containerItems();
     if (items.length === 0) {
         log(bot, `The chest is empty.`);
@@ -5714,7 +5696,7 @@ export async function showVillagerTrades(bot, id) {
     }
     
     try {
-        const villager = await bot.openVillager(villagerEntity);
+        const villager = await opening(bot, () => bot.openVillager(villagerEntity));
         
         if (!villager.trades || villager.trades.length === 0) {
             log(bot, 'This villager has no trades available - might be sleeping, a baby, or jobless');
@@ -5756,7 +5738,7 @@ export async function tradeWithVillager(bot, id, index, count) {
     }
     
     try {
-        const villager = await bot.openVillager(villagerEntity);
+        const villager = await opening(bot, () => bot.openVillager(villagerEntity));
         
         if (!villager.trades || villager.trades.length === 0) {
             log(bot, 'This villager has no trades available - might be sleeping, a baby, or jobless');
