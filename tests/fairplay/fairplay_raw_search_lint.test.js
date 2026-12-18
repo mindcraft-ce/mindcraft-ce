@@ -52,6 +52,11 @@ const ALLOWED = [
     },
     {
         file: 'src/agent/library/skills.js',
+        line: 'if (!bot.interrupt_code) rememberUnreached(bot, [...attempts.keys()].filter(id => bot.entities[id]));',
+        why: 'Notes which of the items the pickup tried, all found through world.*, are still lying there, so they are not tried again at once. Only "is it gone" again.',
+    },
+    {
+        file: 'src/agent/library/skills.js',
         line: 'return known === undefined ? null : known === bot.entities[entity.id];',
         why: 'Tells a mob attackEntity sees from a stand-in for one that just slipped out of view, both found through world.*, so a kill is claimed only for a death the bot watched. It learns nothing about where anything is.',
     },

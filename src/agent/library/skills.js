@@ -2255,6 +2255,25 @@ async function stepToward(bot, item, maxMs = 800) {
 // What a step taken in water adds to the cost of a pick-up walk, in steps on dry ground.
 const WADING_COST = 4;
 
+// The items each bot's pickup could not get to (behind glass, in lava, across a gap), by entity id, with when it
+// gave up on them. They are left alone for a while: every caller (the item-collecting mode, a stay, following)
+// would otherwise send the bot at the same item again a second later.
+const UNREACHED_FOR_MS = 120000;
+const unreachedItems = new WeakMap();
+
+function gaveUpOn(bot, item) {
+    const at = unreachedItems.get(bot)?.get(item.id);
+    return at !== undefined && Date.now() - at < UNREACHED_FOR_MS;
+}
+
+function rememberUnreached(bot, ids) {
+    let unreached = unreachedItems.get(bot);
+    if (!unreached) unreachedItems.set(bot, unreached = new Map());
+    const now = Date.now();
+    for (const [id, at] of unreached) if (now - at >= UNREACHED_FOR_MS) unreached.delete(id);
+    for (const id of ids) unreached.set(id, now);
+}
+
 export async function pickupNearbyItems(bot, allowDig=false) {
     assertActionOwner(bot);
     /**
@@ -2293,7 +2312,7 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         while (Date.now() < deadline && !bot.interrupt_code) {
             assertActionOwner(bot);
             const nearest = world.getNearestEntityWhere(bot, entity => entity.name === 'item' &&
-                (attempts.get(entity.id) || 0) < 2, 8);
+                (attempts.get(entity.id) || 0) < 2 && !gaveUpOn(bot, entity), 8);
             if (!nearest) break;
             const tries = attempts.get(nearest.id) || 0;
             attempts.set(nearest.id, tries + 1);
@@ -2312,6 +2331,9 @@ export async function pickupNearbyItems(bot, allowDig=false) {
                 if (bot.interrupt_code) break;
             }
         }
+        // What was tried and is still lying there could not be reached. An item whose try was cut short by an
+        // interrupt may yet be reachable.
+        if (!bot.interrupt_code) rememberUnreached(bot, [...attempts.keys()].filter(id => bot.entities[id]));
     } finally {
         unregister();
         if (!actionContext(bot)?.signal.aborted) restore();
@@ -4553,14 +4575,11 @@ export async function followPlayer(bot, username, distance=4, seconds=-1) {
 
 
 export async function itemToCollect(bot, memory, wait = 2) {
-    const tried = memory.tried ?? (memory.tried = new Map());
-    if (tried.size > 200) tried.clear();
-    const item = world.getNearestEntityWhere(bot, entity => entity.name === 'item' && Date.now() - (tried.get(entity.id) ?? 0) > 120000, 8);
+    const item = world.getNearestEntityWhere(bot, entity => entity.name === 'item' && !gaveUpOn(bot, entity), 8);
     if (item && item !== memory.prev_item && await world.isClearPath(bot, item) && bot.inventory.emptySlotCount() > 1) {
         if (memory.noticed_at === undefined || memory.noticed_at === -1) memory.noticed_at = Date.now();
         if (Date.now() - memory.noticed_at > wait * 1000) {
             memory.prev_item = item;
-            tried.set(item.id, Date.now());
             memory.noticed_at = -1;
             return item;
         }
@@ -5365,19 +5384,14 @@ export async function stay(bot, seconds=30, strict=false) {
     for (const mode of paused) pauseMode(bot, mode);
     const picks_up = !strict && modeIsOn(bot, 'item_collecting');
     const home = bot.entity.position.clone();
-    let item_seen_at = -1;
+    // what is picked up, by the item-collecting mode's own rule
+    const collecting = { prev_item: null, noticed_at: -1 };
     let picked_up = false;
     let start = Date.now();
     let floating = false;
     while (!bot.interrupt_code && (seconds === -1 || Date.now() - start < seconds*1000)) {
         if (picks_up) {
-            const item = world.getNearestEntityWhere(bot, entity => entity.name === 'item' && entity.position.distanceTo(bot.entity.position) < 8, 8);
-            if (!item || bot.inventory.emptySlotCount() <= 1) {
-                item_seen_at = -1;
-            } else if (item_seen_at === -1) {
-                item_seen_at = Date.now();
-            } else if (Date.now() - item_seen_at > 1000) {
-                item_seen_at = -1;
+            if (await itemToCollect(bot, collecting, 1)) {
                 const carried = () => bot.inventory.items().reduce((sum, stack) => sum + stack.count, 0);
                 const before = carried();
                 await pickupNearbyItems(bot);
