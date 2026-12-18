@@ -2117,18 +2117,30 @@
             }
         }
 
-        function readForm(prefix) {
+        // the settings as the form has them, each read by its type in the spec. A number, object or array field
+        // left empty is the setting's default. A field whose text is not of its type is left out, and why goes
+        // into `problems`, so that it is never sent as the text it holds
+        function readForm(prefix, problems = []) {
             const out = {};
             for (const [key, cfg] of Object.entries(settingsSpec)) {
                 if (key === 'profile') continue;
                 const input = byId(prefix + key);
                 if (!input) continue;
-                if (cfg.type === 'boolean') out[key] = input.checked;
-                else if (cfg.type === 'number') out[key] = Number(input.value);
-                else if (cfg.type === 'array' || cfg.type === 'object') {
-                    try { out[key] = JSON.parse(input.value); } catch { out[key] = input.value; }
+                const label = cfg.label ?? key;
+                if (cfg.type === 'boolean') { out[key] = input.checked; continue; }
+                if (cfg.type !== 'number' && cfg.type !== 'array' && cfg.type !== 'object') { out[key] = input.value; continue; }
+                const text = input.value.trim();
+                if (text === '') { out[key] = cfg.default === undefined ? undefined : JSON.parse(JSON.stringify(cfg.default)); continue; }
+                if (cfg.type === 'number') {
+                    if (Number.isFinite(Number(text))) out[key] = Number(text);
+                    else problems.push(`${label}: not a number`);
+                    continue;
                 }
-                else out[key] = input.value;
+                let value;
+                try { value = JSON.parse(text); } catch { problems.push(`${label}: not valid JSON`); continue; }
+                const fits = cfg.type === 'array' ? Array.isArray(value) : value !== null && typeof value === 'object' && !Array.isArray(value);
+                if (fits) out[key] = value;
+                else problems.push(`${label}: not a JSON ${cfg.type}`);
             }
             return out;
         }
@@ -2370,7 +2382,10 @@
             e.target.value = '';
         });
         byId('createBtn').addEventListener('click', () => {
-            socket.emit('create-agent', { profile: readCreateProfile(), ...readForm('create-'), base_profile: createBase() }, res => {
+            const problems = [];
+            const settings = readForm('create-', problems);
+            if (problems.length) return setCreateStatus(problems.join('. '), true);
+            socket.emit('create-agent', { profile: readCreateProfile(), ...settings, base_profile: createBase() }, res => {
                 if (!res.success) return setCreateStatus(res.error || 'Could not create the agent', true);
                 createDialog.close();
             });
@@ -2477,7 +2492,20 @@
             markCoding('agent-');
             const model = byId('profile-model');
             const no_model = !!model && model.value.trim() === '' && !profileDefaults.model;
-            byId('applySettingsBtn').disabled = byId('applyOnlyBtn').disabled = no_model || !settingsChanged();
+            // a field that can't be read as its type is said under the form, and holds Apply back until it is fixed
+            const problems = [];
+            readForm('agent-', problems);
+            const status = byId('settingsStatus');
+            if (problems.length) {
+                status.textContent = problems.join('. ');
+                status.classList.add('error');
+                status.dataset.form = 'true';
+            } else if (status.dataset.form) {
+                status.textContent = '';
+                status.classList.remove('error');
+                delete status.dataset.form;
+            }
+            byId('applySettingsBtn').disabled = byId('applyOnlyBtn').disabled = no_model || problems.length > 0 || !settingsChanged();
             byId('applySettingsBtn').title = no_model ? 'The profile needs a model' : '';
         }
         // an agent that is not connected has no process to restart: its changes can be kept for later, or it can be started with them
@@ -2519,12 +2547,13 @@
             profileDefaults = res?.defaults || {};
             buildSettingsForm();
             byId('settingsAdvanced').open = byId('settingsPromptsBox').open = false;
+            byId('settingsStatus').textContent = '';
+            byId('settingsStatus').classList.remove('error');
+            delete byId('settingsStatus').dataset.form;
             onSettingsInput();
             const offline = settingsAgentOffline();
             byId('applyOnlyBtn').hidden = !offline;
             byId('applySettingsBtn').textContent = offline ? 'Apply and start' : 'Apply and restart';
-            byId('settingsStatus').textContent = '';
-            byId('settingsStatus').classList.remove('error');
             settingsDialog.showModal();
         }
         byId('discardSettingsBtn').addEventListener('click', () => {
@@ -2533,8 +2562,11 @@
         });
         function applySettings(start) {
             if (!settingsAgent) return;
-            const edited = { profile: readProfileForm(), load_memory: originalSettings?.load_memory ?? settingsSpec.load_memory.default, ...readForm('agent-') };
+            const problems = [];
+            const settings = readForm('agent-', problems);
             const status = byId('settingsStatus');
+            if (problems.length) { status.textContent = problems.join('. '); status.classList.add('error'); return; }
+            const edited = { profile: readProfileForm(), load_memory: originalSettings?.load_memory ?? settingsSpec.load_memory.default, ...settings };
             status.textContent = 'Applying…';
             status.classList.remove('error');
             byId('applySettingsBtn').disabled = byId('applyOnlyBtn').disabled = true;

@@ -72,7 +72,7 @@ function pageSocket(server_settings) {
         },
     };
 }
-const el = () => ({ value: '', textContent: '', hidden: false, open: false, checked: false, disabled: false, classList: { add() {}, remove() {} } });
+const el = () => ({ value: '', textContent: '', hidden: false, open: false, checked: false, disabled: false, dataset: {}, classList: { add() {}, remove() {} } });
 
 function settingsDialogPage(server_settings) {
     const els = new Proxy({}, { get: (all, id) => all[id] ??= el() });
