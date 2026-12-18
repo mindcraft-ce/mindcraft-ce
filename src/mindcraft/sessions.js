@@ -391,10 +391,10 @@ export function copySession(from, to) {
 
 /**
  * Moves the working folders of these agents aside, whole (see moveAside), so that what they held is kept and
- * the names are free. Returns [{name, aside}] for each one there was.
+ * the names are free. Returns [{name, aside}] for each one there was. Each is added to `set_aside` as it is
+ * moved, so a caller that passes its own list knows what was moved even when a later one throws.
  */
-export function setAsideAgents(names, label) {
-    const set_aside = [];
+export function setAsideAgents(names, label, set_aside = []) {
     for (const name of names) {
         const working = agentDir(dirs.bots, name);
         if (lstatOrNull(working)) set_aside.push({ name, aside: moveAside(working, label) });

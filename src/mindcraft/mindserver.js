@@ -2,10 +2,9 @@ import { Server } from 'socket.io';
 import express from 'express';
 import http from 'http';
 import path from 'path';
-import os from 'os';
 import { fileURLToPath } from 'url';
 import * as mindcraft from './mindcraft.js';
-import { readFileSync, existsSync, mkdtempSync, cpSync, rmSync, mkdirSync } from 'fs';
+import { readFileSync, existsSync, copyFileSync, renameSync, rmSync } from 'fs';
 import {
     isAuthorizedControlRequest,
     resolveControlToken,
@@ -140,33 +139,40 @@ function savedAutosave(name) {
     try { return sessions.readSession(name, false)?.autosave ?? true; } catch { return true; }
 }
 
-/** Snapshots the working bots folder and firehose so a failed load can put them back. */
-function backupWorkingState() {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-load-'));
-    const botsBackup = path.join(dir, 'bots');
-    const hasBots = existsSync(sessions.dirs.bots);
-    if (hasBots) cpSync(sessions.dirs.bots, botsBackup, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+/**
+ * Sets aside what a load replaces, so that a failed load can put it back: the working folders of the session's
+ * agents, moved aside whole by a rename (see sessions.setAsideAgents), which costs the same however big they are
+ * and needs no room, and a copy of the firehose, beside it. Fills in `backup` as it goes: a step that throws
+ * leaves in it all that was done before.
+ */
+function backupWorkingState(backup, names) {
     const info = firehoseInfo();
-    let firehoseBackup = null;
+    backup.firehose = { file: info.file, id: info.id, copy: null };
     if (info.file && existsSync(info.file)) {
-        firehoseBackup = path.join(dir, 'firehose.jsonl');
-        cpSync(info.file, firehoseBackup, { preserveTimestamps: true });
+        const copy = `${info.file}.before-load`;
+        copyFileSync(info.file, copy);
+        backup.firehose.copy = copy;
     }
-    return { dir, botsBackup, hasBots, firehose: { ...info, backup: firehoseBackup } };
+    sessions.setAsideAgents(names, 'replaced', backup.set_aside);
 }
 
+/** Puts back what backupWorkingState set aside, after a failed load. */
 function restoreWorkingState(backup) {
-    if (!backup) return;
-    const bots = sessions.dirs.bots;
-    if (existsSync(bots)) rmSync(bots, { recursive: true, force: true });
-    if (backup.hasBots) cpSync(backup.botsBackup, bots, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
-    else mkdirSync(bots, { recursive: true });
-    if (backup.firehose?.file) {
-        if (backup.firehose.backup && existsSync(backup.firehose.backup)) {
-            resumeFirehose(backup.firehose.file, backup.firehose.backup, backup.firehose.id);
-        } else {
-            startFirehose(backup.firehose.file);
-        }
+    const attempt = (what, step) => {
+        try { step(); } catch (err) { console.error(`Could not put back ${what}: ${err.message}`); }
+    };
+    // the folders the load wrote are copies of the save, which still has them
+    for (const name of backup.restored) {
+        attempt(`the folder of ${name}`, () => rmSync(path.join(sessions.dirs.bots, name), { recursive: true, force: true }));
+    }
+    for (const { name, aside } of backup.set_aside) {
+        attempt(`the folder of ${name} (it is in ${aside})`, () => renameSync(aside, path.join(sessions.dirs.bots, name)));
+    }
+    if (backup.firehose_replaced && backup.firehose?.file) {
+        attempt('the firehose', () => {
+            if (backup.firehose.copy) resumeFirehose(backup.firehose.file, backup.firehose.copy, backup.firehose.id);
+            else startFirehose(backup.firehose.file);
+        });
         emitToControl('firehose-reset');
     }
 }
@@ -185,15 +191,16 @@ async function loadSessionNow(name, world = {}, copy = false, wake = false, note
     const loaded_note = note ? `${LOADED_NOTE}
 Note from the user: ${note}` : LOADED_NOTE;
     // Validate the session fully before anything running is touched.
-    sessions.validateSession(name);
+    let target = sessions.validateSession(name);
     const loaded = copy ? sessions.copySession(name, sessions.nextCopyName(name)) : name;
-    if (copy) sessions.validateSession(loaded);
+    if (copy) target = sessions.validateSession(loaded);
     const clone = (value) => {
         try { return JSON.parse(JSON.stringify(value)); } catch { return value; }
     };
-    const working_backup = backupWorkingState();
+    // what a failed load puts back (see backupWorkingState): `restored` names the folders the load wrote
+    const backup = { set_aside: [], restored: [], firehose: null, firehose_replaced: false };
     const previous = {
-        working_backup,
+        backup,
         name: session.name,
         saved: session.saved,
         world: session.world,
@@ -210,11 +217,16 @@ Note from the user: ${note}` : LOADED_NOTE;
     runAutosave(false);
     session.loading = true;
     try {
+        // the agents are stopped first, so that what they write as they exit is in what is set aside
         await Promise.all(Object.keys(agent_connections).map(agent => agent_control.destroyAgentAndWait(agent)));
         for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
+        const names = target.agents.map(agent => agent.name);
+        backupWorkingState(backup, names);
+        backup.restored = names;
         const restored = restore_session(loaded);
         for (const group of Object.keys(bot_messages)) delete bot_messages[group];
         Object.assign(bot_messages, restored.conversations);
+        backup.firehose_replaced = true;
         resumeFirehose(firehoseInfo().file, sessions.sessionFirehose(loaded), restored.session.firehose_id);
         emitToControl('firehose-reset');
         const where = cleanWorld(restored.session.world);
@@ -258,13 +270,14 @@ Note from the user: ${note}` : LOADED_NOTE;
         if (failed.length > 0) throw new Error(`Could not restore agents: ${failed.join('; ')}`);
         agentsStatusUpdate();
         emitToControl('session-status', sessionStatus());
-        return { name: loaded, failed };
+        // the folders that were replaced stay set aside: the page can say where they went
+        return { name: loaded, failed, set_aside: backup.set_aside.map(entry => path.basename(entry.aside)) };
     } catch (error) {
         await restorePreviousSession(previous);
         throw error;
     } finally {
         session.loading = false;
-        rmSync(working_backup.dir, { recursive: true, force: true });
+        if (backup.firehose?.copy) rmSync(backup.firehose.copy, { force: true });
     }
 }
 
@@ -279,7 +292,7 @@ async function restorePreviousSession(previous) {
     for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
     Object.assign(session, { name: previous.name, saved: previous.saved, world: previous.world });
     runAutosave(false);
-    restoreWorkingState(previous.working_backup);
+    restoreWorkingState(previous.backup);
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
     Object.assign(bot_messages, previous.bot_messages || {});
     let restore_failed = false;
