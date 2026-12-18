@@ -470,6 +470,8 @@ export function startAgentWatchdog(agentName, { delayMs = agentWatchdogMs(), pro
 }
 
 function isAgentSocketAuthorized(socket, agentName) {
+    // the name comes from the client: anything but a string could throw when it is used as a key
+    if (typeof agentName !== 'string' || !Object.hasOwn(agent_connections, agentName)) return false;
     const connection = agent_connections[agentName];
     if (!connection?.process_token) return false;
     return isAuthorizedControlRequest(socket.handshake.auth?.agentToken, connection.process_token);
@@ -709,7 +711,8 @@ export function createMindServer(host_public = false, port = 8080, options = {})
 
         const requireAgent = (agentName, callback) => {
             if (isAgentSocketAuthorized(socket, agentName)) return true;
-            const error = `Unauthorized agent process '${agentName}'.`;
+            const error = typeof agentName === 'string'
+                ? `Unauthorized agent process '${agentName}'.` : 'Unauthorized agent process.';
             if (typeof callback === 'function') callback({ error });
             else socket.emit('agent-auth-error', { error });
             return false;
@@ -868,12 +871,14 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         });
 
         socket.on('get-settings', (agentName, callback) => {
+            // an agent process may ask this, so the callback is checked like the name: whatever the client sent
+            if (typeof callback !== 'function') callback = null;
             if (!controlAuthorized() && !requireAgent(agentName, callback)) return;
             const conn = agentConnection(agentName);
             if (conn) {
                 callback?.({ settings: conn.settings });
             } else {
-                callback?.({ error: `Agent '${agentName}' not found.` });
+                callback?.({ error: typeof agentName === 'string' ? `Agent '${agentName}' not found.` : 'Agent not found.' });
             }
         });
 
@@ -915,12 +920,12 @@ export function createMindServer(host_public = false, port = 8080, options = {})
 
         socket.on('chat-message', (agentName, json) => {
             if (!curAgentName || !requireAgent(curAgentName)) return;
-            const target = agent_connections[agentName];
+            const target = agentConnection(agentName);
             if (!target?.socket) {
-                console.warn(`Agent ${curAgentName} tried to send a message to unavailable agent ${agentName}`);
+                console.warn(`Agent ${curAgentName} tried to send a message to unavailable agent ${typeof agentName === 'string' ? agentName : '?'}`);
                 return;
             }
-            console.log(`${curAgentName} sending message to ${agentName}: ${json.message}`);
+            console.log(`${curAgentName} sending message to ${agentName}: ${json?.message}`);
             target.socket.emit('chat-message', curAgentName, json);
         });
 
