@@ -3675,6 +3675,17 @@ export function startDoorInterval(bot) {
 // How long a /tp is given to move the bot.
 const TELEPORT_WAIT_MS = 2000;
 
+// Sends a /tp and waits for it to land: the bot stays where it is until the server moves it, a tick or more
+// later, and a teleport refused (no permission, a bad target) never moves it at all. `arrived` says whether the
+// bot is where the teleport was to take it. Gives whether it got there in time.
+async function teleport(bot, command, arrived) {
+    bot.chat(command);
+    const until = Date.now() + TELEPORT_WAIT_MS;
+    while (!arrived() && Date.now() < until && !bot.interrupt_code)
+        await new Promise(resolve => setTimeout(resolve, 50));
+    return arrived();
+}
+
 export async function goToPosition(bot, x, y, z, min_distance=2) {
     assertActionOwner(bot);
     /**
@@ -3694,15 +3705,9 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
         return false;
     }
     if (modeIsOn(bot, 'cheat')) {
-        bot.chat('/tp @s ' + x + ' ' + y + ' ' + z);
-        // The bot stays where it is until the server moves it, a tick or more later. A teleport refused (no
-        // permission, a bad position) never moves it at all.
         const target = new Vec3(x, y, z);
         const there = () => bot.entity.position.distanceTo(target) <= Math.max(min_distance, 1);
-        const until = Date.now() + TELEPORT_WAIT_MS;
-        while (!there() && Date.now() < until && !bot.interrupt_code)
-            await new Promise(resolve => setTimeout(resolve, 50));
-        if (!there()) {
+        if (!await teleport(bot, '/tp @s ' + x + ' ' + y + ' ' + z, there)) {
             if (!bot.interrupt_code) log(bot, `Sent /tp to ${x}, ${y}, ${z}, but the bot did not move there.`);
             return false;
         }
@@ -4396,7 +4401,15 @@ export async function goToPlayer(bot, username, distance=3) {
         return true;
     }
     if (modeIsOn(bot, 'cheat')) {
-        bot.chat('/tp @s ' + username);
+        // The bot lands on the player; until then it may not even know where they are.
+        const beside = () => {
+            const player = world.getPlayerEntity(bot, username);
+            return Boolean(player) && player.position.distanceTo(bot.entity.position) <= Math.max(distance, 1);
+        };
+        if (!await teleport(bot, '/tp @s ' + username, beside)) {
+            if (!bot.interrupt_code) log(bot, `Sent /tp to ${username}, but the bot did not move to them.`);
+            return false;
+        }
         log(bot, `Teleported to ${username}.`);
         return true;
     }
