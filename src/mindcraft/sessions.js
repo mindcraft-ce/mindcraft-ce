@@ -419,17 +419,39 @@ export function removeSession(name) {
     rmSync(sessionDir(name), { recursive: true, force: true });
 }
 
+/** How many set-aside folders of each agent are kept, of each kind (`replaced`, `removed`): the newest. */
+export const KEEP_SET_ASIDE = 3;
+
 /**
  * Moves the working folders of these agents aside, whole (see moveAside), so that what they held is kept and
  * the names are free. Returns [{name, aside}] for each one there was. Each is added to `set_aside` as it is
- * moved, so a caller that passes its own list knows what was moved even when a later one throws.
+ * moved, so a caller that passes its own list knows what was moved even when a later one throws. Of an agent's
+ * folders set aside with this label, only the newest KEEP_SET_ASIDE are kept: a session loaded again and again
+ * does not leave a full copy of its folders each time.
  */
 export function setAsideAgents(names, label, set_aside = []) {
     for (const name of names) {
         const working = agentDir(dirs.bots, name);
-        if (lstatOrNull(working)) set_aside.push({ name, aside: moveAside(working, label) });
+        if (!lstatOrNull(working)) continue;
+        set_aside.push({ name, aside: moveAside(working, label) });
+        pruneSetAside(name, label);
     }
     return set_aside;
+}
+
+// Deletes all but the newest KEEP_SET_ASIDE of `bots/<name>.<label>-<time>`. One that can't be deleted is left:
+// it takes room, and nothing else.
+function pruneSetAside(name, label) {
+    const prefix = `${name}.${label}-`;
+    const time = entry => Number(entry.slice(prefix.length));
+    const older = readdirSync(dirs.bots)
+        .filter(entry => entry.startsWith(prefix) && /^\d+$/.test(entry.slice(prefix.length)))
+        .sort((a, b) => time(b) - time(a))
+        .slice(KEEP_SET_ASIDE);
+    for (const entry of older) {
+        try { rmSync(path.join(dirs.bots, entry), { recursive: true, force: true }); }
+        catch (err) { console.error(`Could not delete the old folder ${entry}: ${err.message}`); }
+    }
 }
 
 /**

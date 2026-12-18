@@ -1438,7 +1438,7 @@
         // nothing was set aside
         function setAsideNote(set_aside, what) {
             if (!Array.isArray(set_aside) || !set_aside.length) return null;
-            return `${what} The bot folders that were there were moved aside, not deleted. They are in the bots folder as ${set_aside.join(', ')}.`;
+            return `${what} The bot folders that were there were moved aside, not deleted. They are in the bots folder as ${set_aside.join(', ')}. Only the newest few of each bot are kept: older ones are deleted.`;
         }
 
         function openEndDialog() {
