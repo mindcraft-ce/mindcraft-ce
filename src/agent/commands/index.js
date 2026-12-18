@@ -154,12 +154,18 @@ export function parseCommandMessage(message) {
 
     const params = commandParams(command);
     const paramNames = commandParamNames(command);
+    const required = params.filter(param => !param.optional).length;
     
-    if (args.length !== params.length)
-        return `Command ${command.name} was given ${args.length} args, but requires ${params.length} args.`;
+    if (args.length < required || args.length > params.length) {
+        const wanted = required === params.length ? `${params.length}` : `${required} to ${params.length}`;
+        return `Command ${command.name} was given ${args.length} args, but requires ${wanted} args.`;
+    }
 
-    
-    for (let i = 0; i < args.length; i++) {
+    for (let i = 0; i < params.length; i++) {
+        if (i >= args.length) {
+            args[i] = params[i].default;
+            continue;
+        }
         const param = params[i];
         //Remove any extra characters
         let arg = args[i].trim();

@@ -7,7 +7,7 @@ import { createCanvas } from 'node-canvas-webgl/lib/index.js';
 import fs from 'fs/promises';
 import { Vec3 } from 'vec3';
 import { EventEmitter } from 'events';
-import { getVersion } from 'prismarine-viewer/viewer/lib/version.js';
+import { getVersion, supportedVersions } from 'prismarine-viewer/viewer/lib/version.js';
 
 import worker_threads from 'worker_threads';
 import { randomUUID } from 'node:crypto';
@@ -33,6 +33,13 @@ export function assertSupportedViewerVersion(serverVersion) {
         throw error;
     }
     return viewerVersion;
+}
+
+export function resolveViewerAssetVersion(serverVersion) {
+    // prismarine-viewer only ships block models and textures for some versions.
+    // Legacy/render_bot_view can draw with the closest set it has; native vision
+    // still requires the exact matching block-state registry.
+    return getVersion(serverVersion) ?? supportedVersions[supportedVersions.length - 1];
 }
 
 export async function pruneScreenshots(directory, maxContextImages, currentFilename) {
@@ -72,31 +79,71 @@ export class Camera extends EventEmitter {
         this.viewerVersion = this.nativeVision ? assertSupportedViewerVersion(this.bot.version) : null;
         this.canvas = createCanvas(this.width, this.height);
         this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas });
-        this.viewer = new Viewer(this.renderer);
+        // each meshing worker keeps its own copy of the world and block data, about 350 MB, so use one
+        this.viewer = new Viewer(this.renderer, 1);
+        this.closed = false;
         this.initError = null;
+        // The viewer starts a tween for every move of every entity, and only viewer.update() ends and
+        // frees them. render() calls it, but with nobody watching the view nothing renders, so the tweens
+        // pile up until the process runs out of memory (about 30 MB a minute standing in the open).
+        this.tweenTimer = setInterval(() => this.viewer.update(), 250);
+        this.tweenTimer.unref?.();
         this.ready = this._init();
         void this.ready.then(
-            () => this.emit('ready'),
+            () => {
+                if (this.closed) return;
+                this.emit('ready');
+            },
             (error) => {
                 this.initError = error;
                 console.error('Camera initialization failed:', error);
+                this.close();
             }
         );
+    }
+
+    /** Stops following the bot, clears the entity tween timer and frees the viewer workers and GL context. */
+    close() {
+        if (this.closed) return;
+        this.closed = true;
+        clearInterval(this.tweenTimer);
+        this.tweenTimer = null;
+        try { this.viewer.update(); } catch { /* it never finished starting */ }
+        try { this.worldView?.removeListenersFromBot(this.bot); } catch { /* it never finished starting */ }
+        for (const worker of this.viewer.world.workers) {
+            try { worker.terminate(); } catch { /* already stopped */ }
+        }
+        // renderer.dispose() needs a browser window in node, so free the headless GL context directly
+        try { this.renderer.getContext().getExtension('STACKGL_destroy_context')?.destroy(); }
+        catch (error) { console.warn('Could not free the camera\'s GL context:', error.message); }
     }
 
     async _init () {
         const botPos = this.bot.entity.position;
         const center = new Vec3(botPos.x, botPos.y+this.bot.entity.height, botPos.z);
-        this.viewer.setVersion(this.nativeVision ? this.viewerVersion : this.bot.version);
+        if (this.nativeVision) {
+            this.viewer.setVersion(this.viewerVersion);
+        } else {
+            // prismarine-viewer only has block models and textures for some versions, so use the closest set it has.
+            // chunks still have to be decoded with the real version, or block state ids map to the wrong blocks.
+            const assetVersion = resolveViewerAssetVersion(this.bot.version);
+            this.viewer.setVersion(assetVersion);
+            if (assetVersion !== this.bot.version) {
+                for (const worker of this.viewer.world.workers) {
+                    worker.postMessage({ type: 'version', version: this.bot.version });
+                }
+            }
+        }
         const worldView = new WorldView(this.bot.world, this.viewDistance, center);
+        this.worldView = worldView;
         this.viewer.listen(worldView);
         worldView.listenToBot(this.bot);
         await worldView.init(center);
-        this.worldView = worldView;
     }
 
     async capture() {
         await this.ready;
+        if (this.closed) throw new Error('Camera is closed.');
 
         let center = new Vec3(this.bot.entity.position.x, this.bot.entity.position.y+this.bot.entity.height, this.bot.entity.position.z);
         if (!this.nativeVision) this.viewer.camera.position.set(center.x, center.y, center.z);

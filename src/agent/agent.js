@@ -4,9 +4,11 @@ import { VisionInterpreter } from './vision/vision_interpreter.js';
 import { Prompter } from '../models/prompter.js';
 import { initModes } from './modes.js';
 import { initBot } from '../utils/mcdata.js';
+import { installReflexes } from './reflexes.js';
+import { isHostile } from './library/mobs.js';
+import * as world from './library/world.js';
 import { containsCommand, commandExists, executeCommand, truncCommandMessage, isAction, blacklistCommands } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
-import { NPCContoller } from './npc/controller.js';
 import { MemoryBank } from './memory_bank.js';
 import { SelfPrompter } from './self_prompter.js';
 import convoManager from './conversation.js';
@@ -15,7 +17,6 @@ import { keepChatPiecesPlain } from '../utils/text.js';
 import { addBrowserViewer } from './vision/browser_viewer.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
-import { Task } from './tasks/tasks.js';
 import { speak } from './speak.js';
 import { AgentSystem } from './agents/system.js';
 import { DecisionService } from './decisions.js';
@@ -35,11 +36,20 @@ export class Agent {
     // Where Cartography's map feed takes its chunks from (the `source` option in topography/feed.js).
     // Set before start(); null keeps the default, the columns the server has sent the bot.
     feedSource = null;
+    // What players said within settings.listen_cooldown of each other, waiting to be answered together.
+    player_messages = [];
+    player_message_timer = null;
+    player_message_generation = 0;
 
-    async start(load_mem=false, init_message=null, count_id=0) {
+    async start(load_mem=false, init_message=null, count_id=0, note=null) {
         this.last_sender = null;
         this.count_id = count_id;
+        this.prompting = 0;
         this._disconnectHandled = false;
+        if (this.player_message_timer) clearTimeout(this.player_message_timer);
+        this.player_message_generation = (this.player_message_generation ?? 0) + 1;
+        this.player_messages = [];
+        this.player_message_timer = null;
 
         // Initialize components
         this.actions = new ActionManager(this);
@@ -59,7 +69,6 @@ export class Agent {
         
         this.history = new History(this);
         this.coder = new Coder(this);
-        this.npc = new NPCContoller(this);
         this.memory_bank = new MemoryBank();
         this.self_prompter = new SelfPrompter(this);
         this.decisions = new DecisionService(this, this.prompter.profile.decisions ?? settings.decisions);
@@ -67,23 +76,16 @@ export class Agent {
         if (this.prompter.use_tools) this.agentSystem = new AgentSystem(this);
         await this.prompter.initExamples();
 
-        // load mem first before doing task
         let save_data = null;
         if (load_mem) {
             save_data = this.history.load();
         }
-        let taskStart = null;
-        if (save_data) {
-            taskStart = save_data.taskStart;
-        } else {
-            taskStart = Date.now();
-        }
-        this.task = new Task(this, settings.task, taskStart);
-        this.blocked_actions = settings.blocked_actions.concat(this.task.blocked_actions || []);
+        this.blocked_actions = settings.blocked_actions || [];
         blacklistCommands(this.blocked_actions);
 
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
+        installReflexes(this.bot);
         this.bot.on('mining_progress', ({message}) => this.actions.reportProgress(message));
         // The feed owns the chunk events and the seen ledger (see topography/feed.js).
         this.feed = new Feed(this, { source: this.feedSource });
@@ -140,23 +142,8 @@ export class Agent {
                 console.log(`${this.name} spawned.`);
                 this.clearBotLogs();
               
-                this._setupEventHandlers(save_data, init_message);
+                this._setupEventHandlers(save_data, init_message, note);
                 this.startEvents();
-              
-                if (!load_mem) {
-                    if (settings.task) {
-                        this.task.initBotTask();
-                        this.task.setAgentGoal();
-                    }
-                } else {
-                    // set the goal without initializing the rest of the task
-                    if (settings.task) {
-                        this.task.setAgentGoal();
-                    }
-                }
-
-                await new Promise((resolve) => setTimeout(resolve, 10000));
-                this.checkAllPlayersPresent();
 
             } catch (error) {
                 console.error('Error in spawn event:', error);
@@ -165,7 +152,7 @@ export class Agent {
         });
     }
 
-    async _setupEventHandlers(save_data, init_message) {
+    async _setupEventHandlers(save_data, init_message, note=null) {
         this.agentSystem?.onSpawn();
         const ignore_messages = [
             "Set own game mode to",
@@ -177,10 +164,10 @@ export class Agent {
         ];
         
         const respondFunc = async (username, message) => {
-            if (message === "") return;
-            if (username === this.name) return;
-            if (settings.only_chat_with.length > 0 && !settings.only_chat_with.includes(username)) return;
             try {
+                if (message === "") return;
+                if (username === this.name) return;
+                if (settings.only_chat_with.length > 0 && !settings.only_chat_with.includes(username)) return;
                 if (ignore_messages.some((m) => message.startsWith(m))) return;
 
                 this.shut_up = false;
@@ -192,7 +179,7 @@ export class Agent {
                 }
                 else {
                     let translation = await handleEnglishTranslation(message);
-                    this.handleMessage(username, translation);
+                    await this.gatherMessage(username, translation);
                 }
             } catch (error) {
                 console.error('Error handling message:', error);
@@ -203,10 +190,12 @@ export class Agent {
 
         this.bot.on('whisper', respondFunc);
         
-        this.bot.on('chat', (username, message) => {
+        this.bot.on('chat', (username, message, translate) => {
+            // output of another player's command, like "[steve: Set the time to 1000]", looks like chat from them
+            if (translate === 'chat.type.admin') return;
             if (serverProxy.getNumOtherAgents() > 0) return;
             // only respond to open chat messages when there are no other agents
-            respondFunc(username, message);
+            void respondFunc(username, message).catch(error => console.error('Error handling message:', error));
         });
 
         // Set up auto-eat
@@ -217,12 +206,30 @@ export class Agent {
         });
         this.bot.autoEat.enableAuto();
 
+        // (z1) not in a fight. A meal takes the sword out of the hand and stands the bot still for 1.6 s, and the
+        // auto-eat started one at 14 food with a zombie in its face. It waits until nothing hostile is in reach
+        // and no fight is on; a bot that is starving eats all the same. Entity lookups go through world.js so
+        // fair play applies here too.
+        const eat = this.bot.autoEat?.eat;
+        if (typeof eat === 'function') {
+            this.bot.autoEat.eat = async (...args) => {
+                const bot = this.bot;
+                if (bot.food > 6 && bot.entity) {
+                    if (bot.in_combat || this.actions?.currentActionLabel === 'action:attack'
+                        || this.actions?.currentActionLabel === 'action:attackPlayer') return false;
+                    if (world.getNearbyEntities(bot, 6).some(entity => entity !== bot.entity && isHostile(entity))) return false;
+                }
+                return await eat.apply(this.bot.autoEat, args);
+            };
+        }
+
         if (save_data?.self_prompt) {
             if (init_message) {
-                this.history.add('system', init_message);
+                await this.history.add('system', init_message);
             }
             await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state);
         }
+        if (note) this.bot.modes.behavior_log += note + '\n';
         if (save_data?.last_sender) {
             this.last_sender = save_data.last_sender;
             if (convoManager.otherAgentInGame(this.last_sender)) {
@@ -236,20 +243,8 @@ export class Agent {
         else if (init_message) {
             await this.handleMessage('system', init_message, 2);
         }
-        else {
+        else if (!note) {
             this.openChat("Hello world! I am "+this.name);
-        }
-    }
-
-    checkAllPlayersPresent() {
-        if (!this.task || !this.task.agent_names) {
-          return;
-        }
-
-        const missingPlayers = this.task.agent_names.filter(name => !this.bot.players[name]);
-        if (missingPlayers.length > 0) {
-            console.log(`Missing players/bots: ${missingPlayers.join(', ')}`);
-            this.cleanKill('Not all required players/bots are present in the world. Exiting.', 4);
         }
     }
 
@@ -280,7 +275,6 @@ export class Agent {
 
     async handleMessage(source, message, max_responses=null) {
         const legacyStopGeneration = this.legacyStopGeneration;
-        await this.checkTaskDone();
         if (!source || !message) {
             console.warn('Received empty message from', source);
             return false;
@@ -304,17 +298,7 @@ export class Agent {
                     this.routeResponse(source, `Command '${user_command_name}' does not exist.`);
                     return false;
                 }
-                if (['!stop', '!restart', '!clearChat'].includes(user_command_name)) this.agentSystem?.cancelTask();
-                if (user_command_name === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
-                this.routeResponse(source, `*${source} used ${user_command_name.substring(1)}*`);
-                if (user_command_name === '!newAction') {
-                    // all user-initiated commands are ignored by the bot except for this one
-                    // add the preceding message to the history to give context for newAction
-                    this.history.add(source, message);
-                }
-                let execute_res = await executeCommand(this, message);
-                if (execute_res) 
-                    this.routeResponse(source, execute_res);
+                await this.runUserCommand(source, user_command_name, () => executeCommand(this, message), message);
                 return true;
             }
         }
@@ -346,12 +330,23 @@ export class Agent {
         if (!self_prompt && this.self_prompter.isActive()) // message is from user during self-prompting
             max_responses = 1; // force only respond to this message, then let self-prompting take over
         if (this.agentSystem) {
-            return await this.agentSystem.handleMessage(source, message, checkInterrupt, max_responses);
+            this.prompting = (this.prompting ?? 0) + 1;
+            try {
+                return await this.agentSystem.handleMessage(source, message, checkInterrupt, max_responses);
+            } finally {
+                this.prompting = Math.max(0, (this.prompting ?? 1) - 1);
+            }
         }
         for (let i=0; i<max_responses; i++) {
             if (checkInterrupt()) break;
             let history = this.history.getHistory();
-            let res = await this.prompter.promptConvo(history, !self_prompt && !from_other_bot);
+            this.prompting = (this.prompting ?? 0) + 1;
+            let res;
+            try {
+                res = await this.prompter.promptConvo(history, !self_prompt && !from_other_bot);
+            } finally {
+                this.prompting = Math.max(0, (this.prompting ?? 1) - 1);
+            }
             if (checkInterrupt()) break;
 
             console.log(`${this.name} full response to ${source}: ""${res}""`);
@@ -365,10 +360,10 @@ export class Agent {
 
             if (command_name) { // contains query or command
                 res = truncCommandMessage(res); // everything after the command is ignored
-                this.history.add(this.name, res);
+                await this.history.add(this.name, res);
                 
                 if (!commandExists(command_name)) {
-                    this.history.add('system', `Command ${command_name} does not exist.`);
+                    await this.history.add('system', `Command ${command_name} does not exist.`);
                     console.warn('Agent hallucinated command:', command_name)
                     continue;
                 }
@@ -402,13 +397,14 @@ export class Agent {
                 used_command = true;
 
                 if (execute_res)
-                    this.history.add('system', execute_res);
+                    await this.history.add('system', execute_res);
                 else
                     break;
             }
             else { // conversation response
-                this.history.add(this.name, res);
+                await this.history.add(this.name, res);
                 this.routeResponse(source, res);
+                this.history.save();
                 break;
             }
             
@@ -416,6 +412,36 @@ export class Agent {
         }
 
         return used_command;
+    }
+
+    /**
+     * Runs one command for a player or the MindServer page without asking the model.
+     * @param {string} source - who gave it.
+     * @param {string} commandName - the command's name, with its '!'.
+     * @param {() => Promise<any>} run - runs the command and returns what it reported.
+     * @param {string|null} message - what was typed, for a newAction's prompt context.
+     * @returns {Promise<any>} what the command reported.
+     */
+    async runUserCommand(source, commandName, run, message = null) {
+        if (['!stop', '!restart', '!clearChat'].includes(commandName)) this.agentSystem?.cancelTask();
+        if (commandName === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
+        this.routeResponse(source, `*${source} used ${commandName.substring(1)}*`);
+        // The model does not see a command someone else runs on it unless it is in the recent behaviors log.
+        if (this.bot?.modes && typeof this.bot.modes.behavior_log === 'string') {
+            this.bot.modes.behavior_log += `${source} ran the command ${commandName.substring(1)} on you.\n`;
+        }
+        if (commandName === '!newAction') {
+            // all user-initiated commands are ignored by the bot except for this one
+            // add the preceding message to the history to give context for newAction. A bare prompt (a
+            // caller that did not build the command text) is saved in command form so $CODE_DOCS finds it.
+            const text = typeof message === 'string' && containsCommand(message) === '!newAction'
+                ? message : `!newAction(${JSON.stringify(typeof message === 'string' ? message : '')})`;
+            await this.history.add(source, text);
+        }
+        const result = await run();
+        if (result)
+            this.routeResponse(source, result);
+        return result;
     }
 
     async routeResponse(to_player, message) {
@@ -447,25 +473,78 @@ export class Agent {
             to_translate = to_translate.substring(0, translate_up_to);
             remaining = message.substring(translate_up_to);
         }
-        message = (await handleTranslation(to_translate)).trim() + " " + remaining;
+        message = [(await handleTranslation(to_translate)).trim(), remaining].filter(part => part).join(' ');
         // newlines are interpreted as separate chats, which triggers spam filters. replace them with spaces
         message = message.replaceAll('\n', ' ');
         // a long message goes out in pieces, and a piece starting with '/' would run as a command.
         // mineflayer cuts chat every 256 characters, or 100 on versions before 1.11.
         message = keepChatPiecesPlain(message, this.bot.supportFeature?.('lessCharsInChat') ? 100 : 256);
+        const limit = settings.max_ingame_chat_chars ?? 1000;
+        const inGameMessage = message.length > limit && limit > 0
+            ? message.substring(0, limit - 3) + '...' : message;
 
         if (settings.only_chat_with.length > 0) {
             for (let username of settings.only_chat_with) {
-                this.bot.whisper(username, message);
+                this.bot.whisper(username, inGameMessage);
             }
+            sendOutputToServer(this.name, message);
         }
         else {
             if (settings.speak) {
                 speak(to_translate, this.prompter.profile.speak_model);
             }
-            if (settings.chat_ingame) {this.bot.chat(message);}
+            if (settings.chat_ingame) {this.bot.chat(inGameMessage);}
             sendOutputToServer(this.name, message);
         }
+    }
+
+    /**
+     * Takes what a player said. The model is asked settings.listen_cooldown milliseconds after the first message,
+     * with everything said in that time before it as one prompt, so several messages in a row cost one answer.
+     * A typed !command is not held back, and with a cooldown of 0 nothing is. An immediate command invalidates
+     * any older batch waiting on the timer (putting what was said into history), so a delay can never make an
+     * older message run after a newer command such as !stop.
+     */
+    async gatherMessage(source, message) {
+        const cooldown = settings.listen_cooldown ?? 1000;
+        const command = containsCommand(message);
+        if (!(cooldown > 0) || command) {
+            if (command) {
+                const pending = this._invalidatePlayerMessages();
+                for (const m of pending) await this.history.add(m.source, m.message);
+            }
+            return await this.handleMessage(source, message);
+        }
+        this.player_messages ??= [];
+        this.player_messages.push({ source, message });
+        const generation = this.player_message_generation;
+        this.player_message_timer ??= setTimeout(async () => {
+            this.player_message_timer = null;
+            const messages = this.player_messages.splice(0);
+            const last = messages.pop();
+            if (!last || generation !== this.player_message_generation) return;
+            try {
+                // earlier messages go into history as they were said; the last one is what gets answered
+                for (const m of messages) {
+                    if (generation !== this.player_message_generation) return;
+                    await this.history.add(m.source, m.message);
+                }
+                if (generation !== this.player_message_generation) return;
+                await this.handleMessage(last.source, last.message);
+            } catch (error) {
+                console.error('Error handling message:', error);
+            }
+        }, cooldown);
+    }
+
+    /** Drops any chat batch waiting on the cooldown timer and returns its messages. */
+    _invalidatePlayerMessages() {
+        this.player_message_generation = (this.player_message_generation ?? 0) + 1;
+        if (this.player_message_timer) {
+            clearTimeout(this.player_message_timer);
+            this.player_message_timer = null;
+        }
+        return (this.player_messages ?? []).splice(0);
     }
 
     startEvents() {
@@ -522,6 +601,8 @@ export class Agent {
                 console.log('Agent died: ', message);
                 let death_pos = this.bot.entity.position;
                 this.memory_bank.rememberPlace('last_death_position', death_pos.x, death_pos.y, death_pos.z);
+                try { await this.history.save(); }
+                catch (error) { console.error('Error saving history after death:', error); }
                 let death_pos_text = null;
                 if (death_pos) {
                     death_pos_text = `x: ${death_pos.x.toFixed(2)}, y: ${death_pos.y.toFixed(2)}, z: ${death_pos.z.toFixed(2)}`;
@@ -547,16 +628,18 @@ export class Agent {
             }, 1000);
         });
 
-        // Init NPC controller
-        this.npc.init();
-
         // This update loop ensures that each update() is called one at a time, even if it takes longer than the interval
         const INTERVAL = 300;
         let last = Date.now();
         setTimeout(async () => {
             while (true) {
                 let start = Date.now();
-                await this.update(start - last);
+                // one error in a mode or the self prompter ended this loop for good, and with it every mode
+                try {
+                    await this.update(start - last);
+                } catch (err) {
+                    console.error('Error in the agent update loop:', err);
+                }
                 let remaining = INTERVAL - (Date.now() - start);
                 if (remaining > 0) {
                     await new Promise((resolve) => setTimeout(resolve, remaining));
@@ -573,11 +656,22 @@ export class Agent {
         await this.bot.modes.update();
         this.self_prompter.update(delta);
         pushPositionIfMoved(this);
-        await this.checkTaskDone();
     }
 
     isIdle() {
-        return !this.taskAgent?.is_running && !this.actions.executing;
+        // an action that is waiting for another to stop is about to run: the gap between the two is not idleness
+        return !this.taskAgent?.is_running && !this.actions.executing && !this.actions.waiting;
+    }
+
+    /**
+     * What the agent is doing now: acting on an action, waiting on the model, working on its goal, or idle.
+     * @returns {{status: string, action?: string}}
+     */
+    getStatus() {
+        if (!this.isIdle()) return { status: 'acting', action: (this.actions.currentActionLabel || 'an action').replace(/^(action|mode):/, '') };
+        if ((this.prompting ?? 0) > 0) return { status: 'thinking' };
+        if (this.self_prompter?.isActive?.()) return { status: 'acting', action: 'its goal' };
+        return { status: 'idle' };
     }
 
     // Ends the process when the bot is kicked, its connection ends, or it can't connect. Handled once, for
@@ -628,21 +722,5 @@ export class Agent {
         }
         this.history.save();
         process.exit(code);
-    }
-    async checkTaskDone() {
-        if (this.task.data) {
-            let res = this.task.isDone();
-            if (res) {
-                await this.history.add('system', `Task ended with score : ${res.score}`);
-                await this.history.save();
-                // await new Promise(resolve => setTimeout(resolve, 3000)); // Wait 3 second for save to complete
-                console.log('Task finished:', res.message);
-                this.killAll();
-            }
-        }
-    }
-
-    killAll() {
-        serverProxy.shutdown();
     }
 }

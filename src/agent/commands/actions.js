@@ -3,6 +3,7 @@ import * as world from '../library/world.js';
 import settings from '../settings.js';
 import convoManager from '../conversation.js';
 import { routeOrNull } from '../library/route_travel.js';
+import { serverProxy } from '../mindserver_proxy.js';
 
 
 function runAsAction (actionFn, resume = false, timeout = -1) {
@@ -106,13 +107,14 @@ export const actionsList = [
     },
     {
         name: '!followPlayer',
-        description: 'Endlessly follow the given player.',
+        description: 'Follow the given player for a number of seconds, or endlessly with no limit. Being interrupted ends it.',
         params: {
             'player_name': {type: 'string', description: 'name of the player to follow.'},
-            'follow_dist': {type: 'float', description: 'The distance to follow from.', domain: [0, Infinity]}
+            'follow_dist': {type: 'float', description: 'The distance to follow from.', domain: [0, Infinity], optional: true, default: 4},
+            'seconds': {type: 'int', description: 'The number of seconds to follow for. -1 for until interrupted.', domain: [-1, Number.MAX_SAFE_INTEGER], optional: true, default: -1}
         },
-        perform: runAsAction(async (agent, player_name, follow_dist) => {
-            return await skills.followPlayer(agent.bot, player_name, follow_dist);
+        perform: runAsAction(async (agent, player_name, follow_dist, seconds) => {
+            return await skills.followPlayer(agent.bot, player_name, follow_dist, seconds);
         }, true)
     },
     {
@@ -172,6 +174,7 @@ export const actionsList = [
         perform: async function (agent, name) {
             const pos = agent.bot.entity.position;
             agent.memory_bank.rememberPlace(name, pos.x, pos.y, pos.z);
+            await agent.history?.save?.();
             return `Location saved as "${name}".`;
         }
     },
@@ -314,11 +317,37 @@ export const actionsList = [
         })
     },
     {
+        name: '!fillBlocks',
+        description: 'Fill a box between two corners with one block type, or clear it with "air". Much faster than newAction for simple shapes like floors, walls and pillars.',
+        params: {
+            'type': { type: 'string', description: 'The block type to fill with.' },
+            'x1': { type: 'int', description: 'x coordinate of the first corner' },
+            'y1': { type: 'int', description: 'y coordinate of the first corner' },
+            'z1': { type: 'int', description: 'z coordinate of the first corner' },
+            'x2': { type: 'int', description: 'x coordinate of the opposite corner' },
+            'y2': { type: 'int', description: 'y coordinate of the opposite corner' },
+            'z2': { type: 'int', description: 'z coordinate of the opposite corner' }
+        },
+        perform: runAsAction(async (agent, type, x1, y1, z1, x2, y2, z2) => {
+            return await skills.fillBlocks(agent.bot, type, x1, y1, z1, x2, y2, z2);
+        })
+    },
+    {
         name: '!attack',
-        description: 'Attack and kill the nearest entity of a given type.',
-        params: {'type': { type: 'string', description: 'The type of entity to attack.'}},
-        perform: runAsAction(async (agent, type) => {
-            return await skills.attackNearest(agent.bot, type, true);
+        description: 'Attack and kill the nearest entity of a given type, or several one after another.',
+        params: {
+            'type': { type: 'string', description: 'The type of entity to attack.'},
+            'num': { type: 'int', description: 'How many of that type to kill, one after another.', domain: [1, Number.MAX_SAFE_INTEGER], optional: true, default: 1 }
+        },
+        perform: runAsAction(async (agent, type, num) => {
+            let killed = 0;
+            for (let i = 0; i < (num ?? 1) && !agent.bot.interrupt_code; i++) {
+                if (!await skills.attackNearest(agent.bot, type, true)) break;
+                killed++;
+            }
+            if ((num ?? 1) > 1)
+                skills.log(agent.bot, `Killed ${killed} of the ${num} ${type} asked for.`);
+            return killed > 0;
         })
     },
     {
@@ -343,10 +372,13 @@ export const actionsList = [
     },
     {
         name: '!stay',
-        description: 'Stay in the current location no matter what. Pauses all modes.',
-        params: {'type': { type: 'int', description: 'The number of seconds to stay. -1 for forever.', domain: [-1, Number.MAX_SAFE_INTEGER] }},
-        perform: runAsAction(async (agent, seconds) => {
-            return await skills.stay(agent.bot, seconds);
+        description: 'Stay in the current location. You still defend yourself, avoid danger and pick up items dropped near you, which ends the stay, unless strict is true: strict pauses all modes so nothing moves you. Only stay strictly somewhere safe.',
+        params: {
+            'type': { type: 'int', description: 'The number of seconds to stay. -1 for forever.', domain: [-1, Number.MAX_SAFE_INTEGER] },
+            'strict': { type: 'boolean', description: 'Stay no matter what: pauses all modes, so you will not defend yourself, avoid danger or pick anything up.', optional: true, default: false }
+        },
+        perform: runAsAction(async (agent, seconds, strict) => {
+            return await skills.stay(agent.bot, seconds, strict);
         })
     },
     {
@@ -363,6 +395,7 @@ export const actionsList = [
             if (modes.isOn(mode_name) === on)
             return `Mode ${mode_name} is already ${on ? 'on' : 'off'}.`;
             modes.setOn(mode_name, on);
+            serverProxy.reportModes(modes.getList()); // kept by the MindServer: a restart starts from it
             return `Mode ${mode_name} is now ${on ? 'on' : 'off'}.`;
         }
     },

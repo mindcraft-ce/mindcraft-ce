@@ -37,7 +37,7 @@ function scene() {
 // "search:" comes back empty-handed.
 function fairAgent(bot, config = STRICT) {
     const agent = {
-        name: 'Fairy', bot, task: null, openChat: () => {},
+        name: 'Fairy', bot, openChat: () => {},
         prompter: { profile: {}, getInitModes: () => ({}) },
         actions: { runAction: (label) => Promise.resolve(label.startsWith('search:')
             ? { success: false, text: 'Could not find any sand in 64 blocks.', message: 'Could not find any sand in 64 blocks.' }

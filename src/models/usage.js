@@ -82,6 +82,9 @@ export class UsageMeter {
             const original=model[key];if(typeof original!=='function') continue;
             const meter=this;
             model[key]=async function(...args) {
+                // A provider method may call another instrumented method on itself (sendVisionRequest ->
+                // sendRequest). The outer request is already being metered, so do not count it again.
+                if(requests.getStore()) return await original.apply(this,args);
                 meter.assertAvailable();
                 const request={recorded:false};
                 return await requests.run(request,async()=>{

@@ -23,7 +23,7 @@ const image = (file) => ({type:'image',mimeType:'image/jpeg',path:file});
 const completion = (message) => ({choices:[{finish_reason:'stop',message}]});
 
 test('1.21.11 columns keep block identities and are rejected by the older native viewer registry', { skip: needsViewerPackages }, async () => {
-    const { assertSupportedViewerVersion, resolveViewerVersion } = await import('../src/agent/vision/camera.js');
+    const { assertSupportedViewerVersion, resolveViewerAssetVersion, resolveViewerVersion } = await import('../src/agent/vision/camera.js');
     const version = '1.21.11';
     const data = mcData(version);
     const Column = ChunkColumn(version);
@@ -35,6 +35,9 @@ test('1.21.11 columns keep block identities and are rejected by the older native
         assert.equal(column.getBlock(position).name, name);
 
     assert.equal(resolveViewerVersion(version), null);
+    assert.equal(resolveViewerAssetVersion(version), '1.21.4');
+    assert.equal(resolveViewerAssetVersion('9.9.9'), '1.21.4');
+    assert.equal(resolveViewerAssetVersion('1.21.4'), '1.21.4');
     assert.throws(() => assertSupportedViewerVersion(version), error => error.code === 'unsupported_version');
     const oldColumn = ChunkColumn('1.21.4').fromJson(column.toJson());
     assert.notDeepEqual(positions.map(position => oldColumn.getBlock(position).name), ['oak_stairs','white_wool','crafting_table']);

@@ -3,13 +3,13 @@
 	<task>Write javascript codeblocks to control the bot based on the conversation.</task>
 	<syntax>
 		<format>You MUST use markdown codeblocks: ```js ... ```</format>
-		<imports>Available: `Vec3`, `skills`, `world`, `bot`.</imports>
+		<imports>Available: `Vec3`, `skills`, `world`, `bot`, `mcData` (minecraft-data for this version, read-only), `goals` (the mineflayer-pathfinder goals), and `require` for these packages and no others: minecraft-data, vec3, mineflayer-pathfinder (goals, Movements), prismarine-item, prismarine-block, prismarine-entity, prismarine-recipe.</imports>
 		<async>Code MUST be asynchronous and MUST USE AWAIT. No setTimeout/setInterval.</async>
 	</syntax>
 	<constraints>
 		<forbidden>DO NOT output JSON objects. DO NOT output `{\"name\": ...}`. DO NOT use commands like !this.</forbidden>
 		<rule>Only use javascript codeblocks.</rule>
-		<rule>Do not import external libraries.</rule>
+		<rule>Do not import external libraries; only the listed packages can be required.</rule>
 		<rule>Do not speak conversationally; only output codeblocks.</rule>
 		<rule>Plan step-by-step in comments.</rule>
 		<error_handling>If an error occurs, write a new block to fix it.</error_handling>

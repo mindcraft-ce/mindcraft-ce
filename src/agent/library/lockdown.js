@@ -17,8 +17,12 @@ export function lockdown() {
     consoleTaming: 'unsafe',
     errorTaming: 'unsafe',
     stackFiltering: 'verbose',
-    // allow eval outside of created compartments
-    // (mineflayer dep "protodef" uses eval)
+    // allow eval outside of created compartments.
+    // Deliberate CE choice: mineflayer's protodef dependency compiles schemas
+    // with eval, and its Ajv-based validation uses new Function. Switching this
+    // to 'no-eval' makes protodef fail to compile (SES_NO_EVAL) and breaks bot
+    // connections. Generated code still cannot reach host eval/Function from
+    // the compartment (SES rejects constructor escape and no eval is endowed).
     evalTaming: 'unsafeEval',
   });
 
@@ -30,6 +34,7 @@ export const makeCompartment = (endowments = {}) => {
     // provide untamed Math, Date, etc
     Math,
     Date,
+    harden: () => { throw new Error('harden is not available in generated code'); },
     // standard endowments
     ...endowments
   });
