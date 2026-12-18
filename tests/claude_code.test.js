@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { selectAPI, createModel } from '../src/models/_model_map.js';
@@ -22,18 +22,22 @@ test('the profile selects claude-code/sonnet without native tools or embeddings'
     assert.equal(profile.embedding, false);
 });
 
-test('sendRequest runs the CLI headless with tools and API keys disabled', { skip: process.platform === 'win32' && 'fake CLI is a POSIX script' }, async () => {
+test('sendRequest runs the CLI headless with tools and all credentials removed', { skip: process.platform === 'win32' && 'fake CLI is a POSIX script' }, async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-claude-code-test-'));
     const outputPath = path.join(dir, 'captured.json');
     const cliPath = path.join(dir, 'fake-claude');
     const script = `#!/usr/bin/env node
 const fs = require('fs');
+const path = require('path');
 const args = process.argv.slice(2);
 const promptIndex = args.indexOf('--system-prompt-file');
 const promptFile = promptIndex >= 0 ? args[promptIndex + 1] : null;
-fs.writeFileSync(process.env.FAKE_CLAUDE_OUTPUT, JSON.stringify({
+fs.writeFileSync(${JSON.stringify(outputPath)}, JSON.stringify({
     args,
     prompt: promptFile ? fs.readFileSync(promptFile, 'utf8') : null,
+    promptDir: promptFile ? path.dirname(promptFile) : null,
+    promptMode: promptFile ? (fs.statSync(promptFile).mode & 0o777) : null,
+    promptDirMode: promptFile ? (fs.statSync(path.dirname(promptFile)).mode & 0o777) : null,
     stdin: fs.readFileSync(0, 'utf8'),
     env: {
         apiKey: process.env.ANTHROPIC_API_KEY ?? null,
@@ -45,6 +49,12 @@ fs.writeFileSync(process.env.FAKE_CLAUDE_OUTPUT, JSON.stringify({
         openaiKey: process.env.OPENAI_API_KEY ?? null,
         geminiKey: process.env.GEMINI_API_KEY ?? null,
         andyKey: process.env.ANDY_API_KEY ?? null,
+        cartographyToken: process.env.CARTOGRAPHY_TOKEN ?? null,
+        awsSecret: process.env.AWS_SECRET_ACCESS_KEY ?? null,
+        githubToken: process.env.GITHUB_TOKEN ?? null,
+        databaseUrl: process.env.DATABASE_URL ?? null,
+        pgPassword: process.env.PGPASSWORD ?? null,
+        claudeOauth: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null,
         home: process.env.HOME ?? null,
         path: process.env.PATH ? 'set' : null,
     },
@@ -55,10 +65,12 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     chmodSync(cliPath, 0o755);
     const savedKey = process.env.ANTHROPIC_API_KEY;
     const savedToken = process.env.ANTHROPIC_AUTH_TOKEN;
-    const savedOutput = process.env.FAKE_CLAUDE_OUTPUT;
-    const savedEnv = Object.fromEntries([
-        'MINDCRAFT_AGENT_TOKEN', 'MINDCRAFT_CONTROL_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'ANDY_API_KEY', 'HOME',
-    ].map(key => [key, process.env[key]]));
+    const envKeys = [
+        'MINDCRAFT_AGENT_TOKEN', 'MINDCRAFT_CONTROL_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'ANDY_API_KEY',
+        'CARTOGRAPHY_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'GITHUB_TOKEN', 'DATABASE_URL', 'PGPASSWORD',
+        'CLAUDE_CODE_OAUTH_TOKEN', 'HOME',
+    ];
+    const savedEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
     process.env.ANTHROPIC_API_KEY = 'must-not-leak';
     process.env.ANTHROPIC_AUTH_TOKEN = 'must-not-leak';
     process.env.MINDCRAFT_AGENT_TOKEN = 'mindserver-agent-secret';
@@ -66,8 +78,13 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     process.env.OPENAI_API_KEY = 'openai-secret';
     process.env.GEMINI_API_KEY = 'gemini-secret';
     process.env.ANDY_API_KEY = 'andy-secret';
+    process.env.CARTOGRAPHY_TOKEN = 'cartography-secret';
+    process.env.AWS_SECRET_ACCESS_KEY = 'aws-secret';
+    process.env.GITHUB_TOKEN = 'github-secret';
+    process.env.DATABASE_URL = 'postgres://user:password@example.test/db';
+    process.env.PGPASSWORD = 'pg-secret';
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'claude-secret';
     process.env.HOME = savedEnv.HOME || '/tmp';
-    process.env.FAKE_CLAUDE_OUTPUT = outputPath;
     try {
         const model = createModel(selectAPI({
             model: 'claude-code/sonnet',
@@ -95,6 +112,9 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
         assert.deepEqual(captured.args.slice(14), ['--model', 'sonnet', '--effort', 'low']);
         assert.match(captured.prompt, /^SYSTEM PROMPT/);
         assert.match(captured.prompt, /Environment/);
+        assert.equal(captured.promptMode, 0o600);
+        assert.equal(captured.promptDirMode, 0o700);
+        assert.equal(existsSync(captured.promptDir), false, 'the per-request folder is removed');
         assert.equal(captured.env.apiKey, null);
         assert.equal(captured.env.authToken, null);
         assert.equal(captured.env.agentToken, null);
@@ -102,6 +122,12 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
         assert.equal(captured.env.openaiKey, null);
         assert.equal(captured.env.geminiKey, null);
         assert.equal(captured.env.andyKey, null);
+        assert.equal(captured.env.cartographyToken, null);
+        assert.equal(captured.env.awsSecret, null);
+        assert.equal(captured.env.githubToken, null);
+        assert.equal(captured.env.databaseUrl, null);
+        assert.equal(captured.env.pgPassword, null);
+        assert.equal(captured.env.claudeOauth, null);
         assert.equal(captured.env.home, process.env.HOME);
         assert.equal(captured.env.path, 'set');
         assert.equal(captured.env.telemetry, '1');
@@ -116,12 +142,51 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
         else process.env.ANTHROPIC_API_KEY = savedKey;
         if (savedToken === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;
         else process.env.ANTHROPIC_AUTH_TOKEN = savedToken;
-        if (savedOutput === undefined) delete process.env.FAKE_CLAUDE_OUTPUT;
-        else process.env.FAKE_CLAUDE_OUTPUT = savedOutput;
         for (const [key, value] of Object.entries(savedEnv)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('claude-code rejects unsafe model and effort values before spawning', () => {
+    const model = createModel(selectAPI({ model: 'claude-code/sonnet', params: { effort: 'low' } }));
+    model.model_name = 'sonnet" & calc & "';
+    assert.throws(() => model._run('content', 'system'), /Invalid Claude Code model name/);
+    const second = createModel(selectAPI({ model: 'claude-code/sonnet', params: { effort: 'low' } }));
+    second.params.effort = 'low" & calc & "';
+    assert.throws(() => second._run('content', 'system'), /Invalid Claude Code effort level/);
+});
+
+test('a timed-out CLI request rejects independently, is killed, and removes its prompt file', { skip: process.platform === 'win32' && 'fake CLI is a POSIX script' }, async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-claude-code-timeout-'));
+    const markerPath = path.join(dir, 'marker.json');
+    const cliPath = path.join(dir, 'stuck-claude');
+    const script = `#!/usr/bin/env node
+const fs = require('fs');
+const path = require('path');
+const args = process.argv.slice(2);
+const promptFile = args[args.indexOf('--system-prompt-file') + 1];
+fs.writeFileSync(${JSON.stringify(markerPath)}, JSON.stringify({ promptDir: path.dirname(promptFile) }));
+process.on('SIGTERM', () => {});
+setInterval(() => {}, 1000);
+`;
+    writeFileSync(cliPath, script);
+    chmodSync(cliPath, 0o755);
+    try {
+        const model = createModel(selectAPI({
+            model: 'claude-code/sonnet',
+            params: { cli_path: cliPath },
+        }));
+        model.timeout_ms = 400;
+        const started = Date.now();
+        const result = await model.sendRequest([{ role: 'user', content: 'Hi' }], 'SYSTEM');
+        assert.equal(result, 'My brain disconnected, try again.');
+        assert.ok(Date.now() - started < 3000, 'timeout settled instead of hanging on SIGTERM');
+        const marker = JSON.parse(readFileSync(markerPath, 'utf8'));
+        assert.equal(existsSync(marker.promptDir), false, 'prompt file and its folder are removed after timeout');
+    } finally {
         rmSync(dir, { recursive: true, force: true });
     }
 });
