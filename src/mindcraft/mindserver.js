@@ -84,14 +84,17 @@ export function profileDefaults(base_profile, profile_options = null) {
     // mirror Prompter: explicit xml format or the legacy use_xml_prompts flag (profile overrides settings)
     const xml = format === 'xml' || (options.use_xml_prompts ?? rootSettings.use_xml_prompts ?? false);
     const promptType = use_tools ? 'tools' : 'commands';
+    // with LF line ends, as a textarea gives them: the page tells a default prompt from an edited one by comparing
+    // the two, and a checkout can have the files with CRLF
+    const prompt = (folder, key) => readFileSync(path.join(defaults_dir, folder, `${key}.xml`), 'utf8').replace(/\r\n/g, '\n');
     const overrides = {};
     if (xml || use_tools) {
         for (const key of ['conversing', 'coding', 'saving_memory', 'bot_responder', 'image_analysis'])
-            overrides[key] = readFileSync(path.join(defaults_dir, promptType, `${key}.xml`), 'utf8');
+            overrides[key] = prompt(promptType, key);
     }
     if (use_brain) {
         for (const key of ['brain_agent', 'rp_agent', 'task_agent', 'executor_agent', 'code_agent'])
-            overrides[key] = readFileSync(path.join(defaults_dir, 'tools', `${key}.xml`), 'utf8');
+            overrides[key] = prompt('tools', key);
     }
     return { ...default_profile, ...base, ...overrides };
 }

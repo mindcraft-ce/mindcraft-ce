@@ -1,0 +1,2 @@
+# The default prompts are compared as text with what the MindServer page shows, which has LF line ends
+profiles/defaults/**/*.xml text eol=lf
