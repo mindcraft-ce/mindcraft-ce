@@ -4,6 +4,7 @@ import settings from '../settings.js';
 import convoManager from '../conversation.js';
 import { routeOrNull } from '../library/route_travel.js';
 import { serverProxy } from '../mindserver_proxy.js';
+import { toolResult } from '../tool_result.js';
 
 
 function runAsAction (actionFn, resume = false, timeout = -1) {
@@ -281,9 +282,9 @@ export const actionsList = [
         name: '!breakBlockAt',
         description: 'Mine/break the single block at the exact x, y, z coordinates, equipping the best available tool. Use this for a specific block; use collectBlocks to gather blocks of a type.',
         params: {
-            'x': { type: 'int', description: 'x coordinate of the block to break' },
-            'y': { type: 'int', description: 'y coordinate of the block to break' },
-            'z': { type: 'int', description: 'z coordinate of the block to break' }
+            'x': { type: 'int', description: 'x coordinate of the block to break', domain: [-30000000, 30000000] },
+            'y': { type: 'int', description: 'y coordinate of the block to break', domain: [-64, 320] },
+            'z': { type: 'int', description: 'z coordinate of the block to break', domain: [-30000000, 30000000] }
         },
         perform: runAsAction(async (agent, x, y, z) => {
             return await skills.breakBlockAt(agent.bot, x, y, z);
@@ -418,6 +419,9 @@ export const actionsList = [
             'selfPrompt': { type: 'string', description: 'The goal prompt.' },
         },
         perform: async function (agent, prompt) {
+            if (agent.prompter?.use_brain) {
+                return 'Self-prompting goals are not used in Brain mode; use Brain goals and tasks instead.';
+            }
             if (convoManager.inConversation()) {
                 agent.self_prompter.setPromptPaused(prompt);
             }
@@ -547,7 +551,10 @@ export const actionsList = [
             'target': { type: 'string', description: 'The target as an entity type, block type, or "nothing" for no target.' }
         },
         perform: runAsAction(async (agent, tool_name, target) => {
-            return await skills.useToolOn(agent.bot, tool_name, target);
+            const outcome = {};
+            const ok = await skills.useToolOn(agent.bot, tool_name, target, null, outcome);
+            if (!ok) return false;
+            return outcome.progressed ? toolResult('ok', '', null, { progressed: true }) : true;
         })
     },
 ];

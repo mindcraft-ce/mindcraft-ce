@@ -1,10 +1,10 @@
 import { toolResultText } from '../tool_result.js';
 
-const PROGRESS_ACTIONS = new Set([
-    'collectBlocks', 'breakBlockAt', 'placeBlockAt', 'placeHere', 'fillBlocks', 'tillAndSow',
-    'craftRecipe', 'smeltItem', 'clearFurnace', 'discard', 'givePlayer', 'takeFromChest', 'putInChest',
-    'consume', 'tradeWithVillager', 'attack', 'attackPlayer',
-]);
+// Only actions whose ok result is guaranteed to mean a real world change; actions that can return
+// ok as a no-op (already-placed blocks, already-filled boxes, empty furnaces) rely on inventory or
+// explicit result progress instead.
+const PROGRESS_ACTIONS = new Set(['breakBlockAt', 'attack', 'attackPlayer']);
+const VISITED_TTL_MS = 120000;
 
 function canonicalJson(value) {
     if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -15,7 +15,14 @@ function canonicalJson(value) {
 
 function stateFingerprint(agent) {
     const items = agent?.bot?.inventory?.items?.();
-    return Array.isArray(items) ? items.map(item => `${item?.name}:${item?.count}`).sort().join('|') : '';
+    if (!Array.isArray(items)) return '';
+    const counts = new Map();
+    for (const item of items) {
+        const name = item?.name;
+        if (!name) continue;
+        counts.set(name, (counts.get(name) || 0) + (Number(item?.count) || 0));
+    }
+    return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => `${name}:${count}`).join('|');
 }
 
 export class ToolStallGuard {
@@ -27,7 +34,9 @@ export class ToolStallGuard {
         cycleMaxLength = 4,
         stagnantWarn = 12,
         stagnantStop = 20,
+        visitedTtlMs = VISITED_TTL_MS,
         progressActions = PROGRESS_ACTIONS,
+        now = Date.now,
     } = {}) {
         this.agent = agent;
         this.repeatWarn = repeatWarn;
@@ -37,9 +46,11 @@ export class ToolStallGuard {
         this.cycleMaxLength = cycleMaxLength;
         this.stagnantWarn = stagnantWarn;
         this.stagnantStop = stagnantStop;
-        this.progressActions = progressActions;
+        this.visitedTtlMs = visitedTtlMs;
+        this.progressActions = new Set(progressActions);
+        this.now = now;
         this.progress = stateFingerprint(agent);
-        this.visited = new Set();
+        this.visited = new Map();
         this.addCurrentPosition();
         this.reset();
     }
@@ -57,8 +68,11 @@ export class ToolStallGuard {
         const p = this.agent?.bot?.entity?.position;
         if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) return false;
         const cell = `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
-        if (this.visited.has(cell)) return false;
-        this.visited.add(cell);
+        const now = this.now();
+        const seen = this.visited.get(cell);
+        if (seen !== undefined && now - seen <= this.visitedTtlMs) return false;
+        this.visited.set(cell, now);
+        if (this.visited.size > 2048) this.visited.delete(this.visited.keys().next().value);
         return true;
     }
 
@@ -70,7 +84,9 @@ export class ToolStallGuard {
             progressed = true;
         }
         if (this.addCurrentPosition()) progressed = true;
-        if (result?.status === 'partial' || (result?.status === 'ok' && this.progressActions.has(call?.name))) progressed = true;
+        const broken = Number(result?.broken);
+        if (result?.status === 'partial' || result?.progressed === true || (Number.isFinite(broken) && broken > 0)) progressed = true;
+        if (result?.status === 'ok' && this.progressActions.has(call?.name)) progressed = true;
         return progressed;
     }
 
@@ -126,9 +142,9 @@ export class ToolStallGuard {
             if (repetitions === 0) continue;
             if (repetitions >= this.cycleWarn) {
                 const cycle = this.cycleKey(length);
-                if (!this.warnedCycles.has(cycle)) {
+                if (!this.warnedCycles.has(cycle) && !warning) {
                     this.warnedCycles.add(cycle);
-                    warning ??= 'You are repeating the same sequence of tool calls without making progress. Do not repeat that cycle again. Take a different concrete action toward the request, or tell the player what is blocking you.';
+                    warning = 'You are repeating the same sequence of tool calls without making progress. Do not repeat that cycle again. Take a different concrete action toward the request, or tell the player what is blocking you.';
                 }
             }
             if (repetitions >= this.cycleStop) stallKind ??= 'cycle';

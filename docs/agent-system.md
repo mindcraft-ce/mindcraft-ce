@@ -23,8 +23,9 @@ arguments, numeric ranges, block/item names, blocked actions and coding flags
 are checked before execution. Outcomes distinguish success, partial progress,
 failure, blockers and cancellation; readable results remain in bot history.
 `collectBlocks` mines the nearest blocks of a type and `breakBlockAt` mines one
-specific block; `useOn` is for right-click interactions only and rejects pickaxes
-instead of reporting a no-op as success.
+specific block with coordinate, loaded-block and breakability checks; `useOn` is
+for right-click interactions only, rejects pickaxes on every target, and reports
+progress only for verified interactions (buckets, farming, shears, feeding).
 Text, summary, code, vision and embedding interfaces retain their contracts.
 
 Native mode uses `profiles/defaults/tools/*.xml`. With legacy commands,
@@ -64,10 +65,13 @@ Repeating the same tool call with the same result, repeating a short call cycle,
 or making several calls without inventory, new-position, or action progress gets
 one warning to the model. Continued stalling ends the loop as blocked instead of
 spending the remaining step/call budget; genuine progress resets the detector.
-A `!goal` self-prompting goal stays active across stalled or text-only attempts:
-the next self-prompt includes a short note (native mode asks for native tools and
-`endGoal` when complete), retry delays back off (2s, 10s, 30s, then 60s), and only
-completion or explicit stop/`!endGoal` ends the goal.
+A `!goal` self-prompting goal stays active across stalled, failed, or text-only
+attempts: the next self-prompt includes a short note, and every failed or
+non-progressing attempt backs off (2s, 10s, 30s, then 60s). Native mode asks for
+native tools and `endGoal` when complete; legacy mode uses command syntax. Only
+completion or explicit stop/`!endGoal` ends the goal. Brain mode manages goals
+through Brain tools, so `!goal` self-prompting is refused there; self-prompt
+stalls are not emitted as routine chat messages.
 
 ## Brain, Task and RP
 

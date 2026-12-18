@@ -38,6 +38,14 @@ export class SelfPrompter {
         return delays[index];
     }
 
+    #progressInstruction() {
+        if (this.agent.prompter?.use_brain)
+            return 'Use the Brain supervision tools to assign or complete work toward the goal, or tell the player what is blocking you.';
+        if (this.agent.prompter?.use_tools)
+            return 'Use a tool to make progress toward the goal, or call endGoal if the goal is complete.';
+        return 'Respond with !commandName to make progress toward the goal, or use !endGoal if the goal is complete.';
+    }
+
     #stallNote(kind, progressed) {
         if (progressed)
             return 'Your previous attempt made some progress before stalling. Continue from where you left off with a different concrete next step.';
@@ -50,10 +58,25 @@ export class SelfPrompter {
     }
 
     #promptMessage() {
-        const base = this.agent.prompter?.use_tools
-            ? `You are self-prompting with the goal: '${this.prompt}'. Use the available native tools to make progress toward the goal; call endGoal when the goal is complete.`
-            : `You are self-prompting with the goal: '${this.prompt}'. Your next response MUST contain a command with this syntax: !commandName.`;
+        const base = this.agent.prompter?.use_brain
+            ? `You are self-prompting with the goal: '${this.prompt}'. Use the Brain supervision tools to make progress toward the goal.`
+            : this.agent.prompter?.use_tools
+                ? `You are self-prompting with the goal: '${this.prompt}'. Use the available native tools to make progress toward the goal; call endGoal when the goal is complete.`
+                : `You are self-prompting with the goal: '${this.prompt}'. Your next response MUST contain a command with this syntax: !commandName.`;
         return this.stallNote ? `${base}\n${this.stallNote}\nRespond:` : `${base} Respond:`;
+    }
+
+    #noActionNote() {
+        return `Your previous attempt made no progress because you replied without taking an action. ${this.#progressInstruction()}`;
+    }
+
+    #noProgressNote() {
+        return `Your previous attempt used tools without making progress. Do not repeat that approach; ${this.#progressInstruction()}`;
+    }
+
+    #failedNote(outcome) {
+        const reason = outcome?.cancelled ? 'was interrupted' : 'failed before completing';
+        return `Your previous attempt ${reason}. Try again, or report what is blocking the goal.`;
     }
 
     #clearCooldown() {
@@ -169,13 +192,30 @@ export class SelfPrompter {
                 if (this.interrupt || this.state !== ACTIVE) {
                     break;
                 }
-                if (turnOutcome?.stalled || !used_command) {
-                    const progressed = Boolean(turnOutcome?.progressed);
-                    this.stallCount = progressed ? 0 : this.stallCount + 1;
-                    this.stallNote = turnOutcome?.stalled
-                        ? this.#stallNote(turnOutcome.stallKind, progressed)
-                        : 'Your previous attempt made no progress because you replied without taking an action. Use a tool to make progress toward the goal, or call endGoal if the goal is complete.';
-                    await this.#waitCooldown(progressed ? this.cooldown : Math.max(this.cooldown, this.#stallDelay()));
+                if (turnOutcome?.stalled) {
+                    const progressed = Boolean(turnOutcome.progressed);
+                    this.stallCount++;
+                    this.stallNote = this.#stallNote(turnOutcome.stallKind, progressed);
+                    await this.#waitCooldown(Math.max(this.cooldown, this.#stallDelay()));
+                    continue;
+                }
+                if (turnOutcome?.failed) {
+                    this.stallCount++;
+                    this.stallNote = this.#failedNote(turnOutcome);
+                    await this.#waitCooldown(Math.max(this.cooldown, this.#stallDelay()));
+                    continue;
+                }
+                if (!used_command) {
+                    this.stallCount++;
+                    this.stallNote = this.#noActionNote();
+                    await this.#waitCooldown(Math.max(this.cooldown, this.#stallDelay()));
+                    continue;
+                }
+                const progressed = turnOutcome === null ? true : turnOutcome.progressed !== false;
+                if (!progressed) {
+                    this.stallCount++;
+                    this.stallNote = this.#noProgressNote();
+                    await this.#waitCooldown(Math.max(this.cooldown, this.#stallDelay()));
                     continue;
                 }
                 this.#resetStall();

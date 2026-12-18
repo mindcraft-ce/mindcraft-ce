@@ -102,7 +102,7 @@ class PlaceBlockAtTool extends BaseTool {
             do {
                 assertActionOwner(bot);
                 actual = blockSnapshot(bot, pos);
-                if (halvesMatch(actual)) return toolResult('ok', `Placement verified: ${JSON.stringify(actual)}`);
+                if (halvesMatch(actual)) return toolResult('ok', `Placement verified: ${JSON.stringify(actual)}`, null, { progressed: true });
                 await new Promise(resolve => setTimeout(resolve, 100));
             } while (Date.now() < deadline);
             const half = matches(actual) && otherHalfOf(actual);

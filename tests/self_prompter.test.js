@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SelfPrompter } from '../src/agent/self_prompter.js';
+import { getCommand } from '../src/agent/commands/index.js';
 
 function deferred() {
     let resolve, reject;
@@ -92,7 +93,7 @@ test('pause and stop wait for an in-flight loop turn and do not count interrupte
         handleMessage: async (_source, _message, _max, onResult) => {
             turns++;
             if (turns < 3) {
-                onResult({stalled: false, progressed: false, usedTool: true});
+                onResult({stalled: false, progressed: true, usedTool: true});
                 return true;
             }
             await turn3.promise;
@@ -143,7 +144,7 @@ test('text-only goal turns stay active, add a no-action note and back off; nativ
                 onResult({stalled: false, progressed: false, usedTool: false});
                 return false;
             }
-            onResult({stalled: false, progressed: false, usedTool: true});
+            onResult({stalled: false, progressed: true, usedTool: true});
             if (turns === 3) return true;
             await prompter.stop(false);
             return true;
@@ -167,6 +168,74 @@ test('text-only goal turns stay active, add a no-action note and back off; nativ
     assert.doesNotMatch(prompts[3], /replied without taking an action/);
     assert.ok(times[1] - times[0] >= 15, 'first no-action turn backs off');
     assert.ok(times[2] - times[1] >= 45, 'second consecutive no-action turn backs off further');
+});
+
+test('failed goal attempts are not called text-only replies and still back off', async t => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'warn', () => {});
+
+    const prompts = [], counts = [];
+    let turns = 0, prompter;
+    const agent = createAgent({
+        handleMessage: async (_source, message, _max, onResult) => {
+            turns++;
+            prompts.push(message);
+            counts.push(prompter.stallCount);
+            if (turns === 1) {
+                onResult({stalled: false, progressed: false, usedTool: false, failed: true, cancelled: false, error: 'gateway down'});
+                return false;
+            }
+            await prompter.stop(false);
+            return false;
+        },
+    });
+    prompter = new SelfPrompter(agent);
+    prompter.cooldown = 0;
+    prompter.stallBackoff = [10];
+    prompter.start('mine obsidian');
+    while (prompter.loop_active) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(turns, 2);
+    assert.deepEqual(counts, [0, 1]);
+    assert.match(prompts[1], /previous attempt failed before completing/);
+    assert.doesNotMatch(prompts[1], /replied without taking an action/);
+});
+
+test('legacy and Brain self-prompts use their own available actions', async t => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'warn', () => {});
+
+    for (const [name, prompterProfile, expected, forbidden] of [
+        ['legacy', {use_tools: false}, /!commandName/, /native tools|endGoal when/],
+        ['brain', {use_tools: true, use_brain: true}, /Brain supervision tools/, /endGoal/],
+    ]) {
+        const prompts = [];
+        let prompter, turns = 0;
+        const agent = createAgent({
+            prompter: prompterProfile,
+            handleMessage: async (_source, message, _max, onResult) => {
+                turns++;
+                prompts.push(message);
+                if (name === 'legacy' && turns === 1) {
+                    onResult({stalled: false, progressed: false, usedTool: false});
+                    return false;
+                }
+                onResult({stalled: false, progressed: true, usedTool: true});
+                await prompter.stop(false);
+                return true;
+            },
+        });
+        prompter = new SelfPrompter(agent);
+        prompter.cooldown = 0;
+        prompter.stallBackoff = [0];
+        prompter.start('finish task');
+        while (prompter.loop_active) await new Promise(resolve => setImmediate(resolve));
+        assert.match(prompts[0], expected);
+        assert.doesNotMatch(prompts[0], forbidden);
+        if (name === 'legacy') {
+            assert.match(prompts[1], /!commandName/);
+            assert.match(prompts[1], /!endGoal/);
+        }
+    }
 });
 
 test('stalled goal attempts keep the goal active, add a stall note and back off retries', async t => {
@@ -197,16 +266,23 @@ test('stalled goal attempts keep the goal active, add a stall note and back off 
     while (prompter.loop_active) await new Promise(resolve => setImmediate(resolve));
 
     assert.equal(turns, 5);
-    assert.deepEqual(counts, [0, 1, 2, 0, 0]);
+    assert.deepEqual(counts, [0, 1, 2, 3, 4]);
     assert.ok(active.every(Boolean), 'the goal stays active across stalled attempts');
     assert.doesNotMatch(prompts[0], /stalled/);
     assert.match(prompts[1], /previous attempt stalled/);
     assert.match(prompts[1], /repeated the same tool call/);
     assert.match(prompts[2], /cycle of tool calls/);
     assert.match(prompts[3], /made some progress before stalling/);
-    assert.doesNotMatch(prompts[4], /stalled/);
+    assert.match(prompts[4], /used tools without making progress/);
     assert.ok(times[1] - times[0] >= 15, 'first stall uses the first backoff delay');
     assert.ok(times[2] - times[1] >= 45, 'a second consecutive stall backs off further');
+    assert.ok(times[3] - times[2] >= 75, 'a stalled attempt with earlier progress also backs off');
+});
+
+test('!goal is refused in Brain mode instead of advertising unavailable endGoal', async () => {
+    const agent = {prompter: {use_brain: true}, self_prompter: {start() { throw new Error('must not start'); }, setPromptPaused() { throw new Error('must not pause'); }}};
+    const result = await getCommand('!goal').perform(agent, 'mine obsidian');
+    assert.match(result, /not used in Brain mode/);
 });
 
 test('stop cancels an active cooldown timer immediately without waiting for cooldown expiry', async t => {

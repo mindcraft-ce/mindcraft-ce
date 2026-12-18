@@ -154,7 +154,8 @@ export class ActionManager {
         }
     }
     _finish(owner, result, output) {
-        const ended = {...result, success: ['ok', 'partial'].includes(result.status), message: result.text || output,
+        const text = result.text || output;
+        const ended = {...result, text, success: ['ok', 'partial'].includes(result.status), message: text,
             interrupted: owner.signal.aborted, timedout: Boolean(owner.timedout)};
         if (this.owner === owner) this.lastResult = ended;
         this.agent.bot.emit('action_complete', {id: owner.id, result: ended});

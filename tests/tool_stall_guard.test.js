@@ -72,10 +72,37 @@ test('new positions, inventory changes and partial progress reset the guard', ()
     assert.equal(next('i').warning, null);
 });
 
-test('cancelled calls are ignored and successful progress actions reset the guard', () => {
+test('cancelled calls are ignored and real progress resets the guard', () => {
     const agent = { bot: { inventory: { items: () => [] } } };
     const guard = new ToolStallGuard(agent, {repeatWarn:1,repeatStop:2,cycleWarn:100,cycleStop:100,stagnantWarn:1,stagnantStop:2});
     assert.deepEqual(guard.record(call('stats'), {status: 'cancelled', text: 'stopped'}, 'stopped'), {warning: null, stalled: false, stallKind: null, progressed: false});
-    assert.deepEqual(guard.record(call('collectBlocks', {type: 'oak_log', num: 1}), ok('Collected oak log.'), 'Collected oak log.'), {warning: null, stalled: false, stallKind: null, progressed: true});
+    assert.deepEqual(guard.record(call('collectBlocks', {type: 'oak_log', num: 1}), {status: 'ok', text: 'Collected oak log.', broken: 1}, 'Collected oak log.'), {warning: null, stalled: false, stallKind: null, progressed: true});
     assert.equal(guard.stagnant, 0);
+});
+
+test('ok results from no-op-capable actions and explicit useOn progress are handled correctly', () => {
+    const agent = { bot: { inventory: { items: () => [] } } };
+    const guard = new ToolStallGuard(agent, {repeatWarn:2,repeatStop:3,cycleWarn:100,cycleStop:100,stagnantWarn:100,stagnantStop:100});
+    const place = call('placeBlockAt', {type: 'stone', x: 1, y: 64, z: 0});
+    assert.equal(guard.record(place, {status: 'ok', text: 'Already matches: stone'}).progressed, false);
+    assert.equal(guard.record(place, {status: 'ok', text: 'Already matches: stone'}).progressed, false);
+    const stopped = guard.record(place, {status: 'ok', text: 'Already matches: stone'});
+    assert.equal(stopped.stalled, true);
+    assert.equal(stopped.stallKind, 'repeat');
+
+    const useOn = new ToolStallGuard(agent, {repeatWarn:2,repeatStop:3,cycleWarn:100,cycleStop:100,stagnantWarn:100,stagnantStop:100});
+    const hoe = call('useOn', {tool_name: 'wooden_hoe', target: 'dirt'});
+    assert.equal(useOn.record(hoe, {status: 'ok', text: 'Used wooden_hoe on dirt.', progressed: true}).progressed, true);
+    assert.equal(useOn.record(hoe, {status: 'ok', text: 'Used wooden_hoe on dirt.', progressed: true}).progressed, true);
+});
+
+test('splitting stacks does not count as inventory progress and progressActions accepts arrays', () => {
+    let items = [{name: 'cobblestone', count: 4}];
+    const agent = { bot: { inventory: { items: () => items } } };
+    const guard = new ToolStallGuard(agent, {repeatWarn:2,repeatStop:3,cycleWarn:100,cycleStop:100,stagnantWarn:100,stagnantStop:100,progressActions: ['breakBlockAt']});
+    const query = call('blockAt', {x: 1, y: 2, z: 3});
+    assert.equal(guard.record(query, ok('stone')).progressed, false);
+    items = [{name: 'cobblestone', count: 2}, {name: 'cobblestone', count: 2}];
+    assert.equal(guard.record(query, ok('stone')).progressed, false);
+    assert.equal(guard.record(call('breakBlockAt', {x: 1, y: 2, z: 3}), ok('Broke stone.')).progressed, true);
 });

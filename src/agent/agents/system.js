@@ -69,19 +69,25 @@ export class AgentSystem {
                         console.warn('Native conversation failed:',error.stack||error);
                         await this.say(source,responseProblem(error));
                     }
+                    if(typeof onResult==='function') onResult({stalled:false,usedTool:false,progressed:false,failed:true,cancelled:Boolean(interrupted()),error:error?.message||String(error)});
                     return false;
                 }
-                if(!result.work_done&&result.chat_response&&!interrupted()) await this.say(source,result.chat_response);
+                if(!result.work_done&&result.chat_response&&!interrupted()&&!(result.stalled&&source==='system')) await this.say(source,result.chat_response);
                 await this.agent.history.save();
                 if(typeof onResult==='function') onResult(result);
                 return result.usedTool;
             }
-            try { return await this.assess(source,message,interrupted); }
+            try {
+                const used=await this.assess(source,message,interrupted);
+                if(typeof onResult==='function') onResult({stalled:false,usedTool:Boolean(used),progressed:Boolean(used),brain:true});
+                return used;
+            }
             catch(error) {
                 if(!interrupted()) {
                     console.warn('Brain request failed:',error.stack||error);
                     await this.say(source,responseProblem(error));
                 }
+                if(typeof onResult==='function') onResult({stalled:false,usedTool:false,progressed:false,failed:true,cancelled:Boolean(interrupted()),brain:true,error:error?.message||String(error)});
                 return false;
             }
         });

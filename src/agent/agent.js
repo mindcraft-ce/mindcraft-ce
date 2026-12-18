@@ -411,6 +411,7 @@ export class Agent {
             this.history.save();
         }
 
+        if (typeof onResult === 'function') onResult({stalled:false,usedTool:used_command,progressed:used_command});
         return used_command;
     }
 

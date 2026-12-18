@@ -135,8 +135,8 @@ export class TaskAgent {
                     const recordedContent=snapshot ? buildingSnapshotSummary(snapshot) : content;
                     if(!control) {
                         const verdict=stallGuard.record(call,result,recordedContent);
-                        if(verdict.warning&&!loopWarning) loopWarning=verdict.warning;
-                        if(verdict.progressed) attemptProgressed=true;
+                        if(verdict.progressed) {attemptProgressed=true;loopWarning=null;}
+                        else if(verdict.warning&&!loopWarning) loopWarning=verdict.warning;
                         if(verdict.stalled) {stalled=true;stallKind=stallKind||verdict.stallKind;}
                     }
                     history.push({role:'tool',name:call.name,tool_call_id:call.id,content,
@@ -145,29 +145,34 @@ export class TaskAgent {
                     if(this.cancelJob||shouldInterrupt()) break;
                     this.lastResults.push({name:call.name,...result,...(snapshot ? {text:recordedContent} : {})});this.lastResults=this.lastResults.slice(-8);
                     if(!control) await narrator.afterTool(result,call);
-                    if(handoff) break;
+                    if(handoff||stalled) break;
                 }
                 if(loopWarning&&!stalled&&!handoff) history.push({role:'user',content:loopWarning});
                 await this.agent.history?.save();
-                if(handoff) return {...handoff,steps:step,usedTool};
-                if(stalled) return {chat_response:"I'm stuck repeating the same step without making progress. Could you give me a smaller next step?",steps:step,work_done:false,blocked:true,stalled:true,stallKind:stallKind||'stalled',progressed:attemptProgressed,usedTool};
-                if(executed>=callLimit) return {chat_response:"I'm having trouble finishing this. Could you give me a smaller next step?",steps:step,work_done:false,usedTool};
+                if(handoff) return {...handoff,steps:step,usedTool,progressed:attemptProgressed};
+                if(stalled) {
+                    const message=stallKind==='no_progress'
+                        ?"I'm not making progress with this approach. Could you give me a smaller next step?"
+                        :"I'm stuck repeating the same step without making progress. Could you give me a smaller next step?";
+                    return {chat_response:message,steps:step,work_done:false,blocked:true,stalled:true,stallKind:stallKind||'stalled',progressed:attemptProgressed,usedTool};
+                }
+                if(executed>=callLimit) return {chat_response:"I'm having trouble finishing this. Could you give me a smaller next step?",steps:step,work_done:false,usedTool,progressed:attemptProgressed};
                 if(!calls.length) {
-                    if(conversation) return {chat_response:visible,steps:step,work_done:true,usedTool};
-                    if(parsed?.work_done===true) return {chat_response:visible,steps:step,work_done:true,usedTool};
+                    if(conversation) return {chat_response:visible,steps:step,work_done:true,usedTool,progressed:attemptProgressed};
+                    if(parsed?.work_done===true) return {chat_response:visible,steps:step,work_done:true,usedTool,progressed:attemptProgressed};
                     noTools++;
                     if(this.agent.decisions?.enabled) {
                         const status=await this.agent.decisions.taskStatus(this.currentTaskDescription,this.lastResults);
-                        if(status==='done') return {chat_response:visible,steps:step,work_done:true,usedTool};
-                        if(status==='blocked') return {chat_response:visible||'Task blocked.',steps:step,work_done:false,blocked:true,usedTool};
+                        if(status==='done') return {chat_response:visible,steps:step,work_done:true,usedTool,progressed:attemptProgressed};
+                        if(status==='blocked') return {chat_response:visible||'Task blocked.',steps:step,work_done:false,blocked:true,usedTool,progressed:attemptProgressed};
                     }
-                    if(noTools>=3) return {chat_response:"I'm not making progress with this approach. Could you give me a smaller next step?",steps:step,work_done:false,blocked:true,usedTool};
+                    if(noTools>=3) return {chat_response:"I'm not making progress with this approach. Could you give me a smaller next step?",steps:step,work_done:false,blocked:true,usedTool,progressed:attemptProgressed};
                     history.push({role:'user',content:'Continue the next concrete step with native tools, or call taskDone/taskBlocked with evidence.'});
                 } else noTools=0;
             }
-            return {chat_response:this.cancelJob||shouldInterrupt()?'':"I'm having trouble finishing this. Could you give me a smaller next step?",steps:this.currentStep,work_done:false,usedTool};
+            return {chat_response:this.cancelJob||shouldInterrupt()?'':"I'm having trouble finishing this. Could you give me a smaller next step?",steps:this.currentStep,work_done:false,usedTool,progressed:attemptProgressed};
         } catch(error) {
-            if(this.cancelJob||shouldInterrupt()) return {chat_response:'',steps:this.currentStep,work_done:false,usedTool};
+            if(this.cancelJob||shouldInterrupt()) return {chat_response:'',steps:this.currentStep,work_done:false,usedTool,progressed:attemptProgressed};
             throw error;
         } finally {
             narrator?.close();this.narrator=null;this.requestRole=null;

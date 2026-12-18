@@ -2340,7 +2340,15 @@ export async function breakBlockAt(bot, x, y, z) {
      **/
     if (x == null || y == null || z == null) throw new Error('Invalid position to break block at.');
     let block = bot.blockAt(Vec3(x, y, z));
+    if (!block) {
+        log(bot, `Block at x:${x}, y:${y}, z:${z} is not loaded or visible.`);
+        return false;
+    }
     if (block.name !== 'air' && block.name !== 'water' && block.name !== 'lava') {
+        if (block.diggable === false || (typeof block.hardness === 'number' && block.hardness < 0)) {
+            log(bot, `Cannot break ${block.name} at x:${x}, y:${y}, z:${z}: it is unbreakable.`);
+            return false;
+        }
         if (modeIsOn(bot, 'cheat')) {
             if (useDelay) { await new Promise(resolve => setTimeout(resolve, blockPlaceDelay)); }
             let msg = '/setblock ' + Math.floor(x) + ' ' + Math.floor(y) + ' ' + Math.floor(z) + ' air';
@@ -6017,7 +6025,7 @@ function metaField(bot, entity, key, fallback) {
     return entity.metadata?.[index >= 0 ? index : fallback];
 }
 
-export async function useToolOn(bot, toolName, targetName, found=null) {
+export async function useToolOn(bot, toolName, targetName, found=null, outcome=null) {
     assertActionOwner(bot);
     /**
      * Equip a tool and use it on the nearest target.
@@ -6025,9 +6033,15 @@ export async function useToolOn(bot, toolName, targetName, found=null) {
      * @param {string} toolName - item name of the tool to equip, or "hand" for no tool.
      * @param {string} targetName - entity type, block type, or "nothing" for no target
      * @param {{block: Block} | {entity: Entity}} found - the one block or entity to use it on. Defaults to the nearest of targetName.
+     * @param {{progressed?: boolean} | null} outcome - optional object marked when the action changed the world or inventory.
      * @returns {Promise<boolean>} true if action succeeded
      */
-    if (found?.block) return await useToolOnBlock(bot, toolName, found.block);
+    toolName = String(toolName ?? '').trim();
+    if (/_pickaxe$/.test(toolName)) {
+        log(bot, `Right-clicking with ${toolName} does not mine or break blocks. Use collectBlocks or breakBlockAt to mine it.`);
+        return false;
+    }
+    if (found?.block) return await useToolOnBlock(bot, toolName, found.block, outcome);
     if (found?.entity) targetName = found.entity.name ?? found.entity.username ?? 'entity';
     if (toolName !== 'hand' && bot.game?.gameMode !== 'creative' &&
         !bot.inventory.slots.some(slot => slot?.name === toolName)) {
@@ -6087,6 +6101,7 @@ export async function useToolOn(bot, toolName, targetName, found=null) {
                 log(bot, `Used ${toolName} on ${targetName}, but it was not shorn.`);
                 return false;
             }
+            if (outcome) outcome.progressed = true;
             await new Promise(resolve => setTimeout(resolve, 250));
             await pickupNearbyItems(bot);
         }
@@ -6096,11 +6111,13 @@ export async function useToolOn(bot, toolName, targetName, found=null) {
                 log(bot, `Used ${toolName} on ${targetName}, but got no milk.`);
                 return false;
             }
+            if (outcome) outcome.progressed = true;
         }
         else if (given) {
             for (let i = 0; i < 8 && count(toolName) >= tool_before && !bot.interrupt_code; i++) await new Promise(resolve => setTimeout(resolve, 50));
             fed.set(entity.id, Date.now());
             if (count(toolName) < tool_before) {
+                if (outcome) outcome.progressed = true;
                 log(bot, `Used ${toolName} on ${targetName}: it took it.`);
                 return true;
             }
@@ -6131,7 +6148,7 @@ export async function useToolOn(bot, toolName, targetName, found=null) {
             log(bot, `Could not find any ${targetName}.`);
             return false;
         }
-        return await useToolOnBlock(bot, toolName, block);
+        return await useToolOnBlock(bot, toolName, block, outcome);
     }
     return true;
 }
@@ -6223,15 +6240,17 @@ async function fillBucketFrom(bot, source) {
     return false;
 }
 
-export async function useToolOnBlock(bot, toolName, block) {
+export async function useToolOnBlock(bot, toolName, block, outcome=null) {
     assertActionOwner(bot);
     /**
      * Use a tool on a specific block.
      * @param {MinecraftBot} bot
      * @param {string} toolName - item name of the tool to equip, or "hand" for no tool.
      * @param {Block} block - the block reference to use the tool on.
+     * @param {{progressed?: boolean} | null} outcome - optional object marked when the action changed the world or inventory.
      * @returns {Promise<boolean>} true if action succeeded
      */
+    toolName = String(toolName ?? '').trim();
     if (/_pickaxe$/.test(toolName)) {
         log(bot, `Right-clicking with ${toolName} does not mine or break ${block.name}. Use collectBlocks or breakBlockAt to mine it.`);
         return false;
@@ -6243,7 +6262,10 @@ export async function useToolOnBlock(bot, toolName, block) {
             return false;
         }
         const filled = await fillBucketFrom(bot, block);
-        if (filled !== null) return filled;
+        if (filled !== null) {
+            if (filled && outcome) outcome.progressed = true;
+            return filled;
+        }
     }
     const full_name = `${block.name}_bucket`;
     const full_before = filling ? bot.inventory.items().filter(item => item.name === full_name).length : 0;
@@ -6293,6 +6315,7 @@ export async function useToolOnBlock(bot, toolName, block) {
             log(bot, `Used ${toolName} on ${block.name}, but the bucket came away empty.`);
             return false;
         }
+        if (outcome) outcome.progressed = true;
     }
     if (farm) {
         const done = () => SOWN[toolName] ? queryBlock(bot, block.position.offset(0, 1, 0))?.name === SOWN[toolName] : queryBlock(bot, block.position)?.name === 'farmland';
@@ -6301,6 +6324,7 @@ export async function useToolOnBlock(bot, toolName, block) {
             log(bot, `Used ${toolName} on ${block.name} at ${block.position}, but ${SOWN[toolName] ? 'nothing was sown' : 'it was not tilled'}.`);
             return false;
         }
+        if (outcome) outcome.progressed = true;
     }
     log(bot, `Used ${toolName} on ${block.name}.`);
     return true;
