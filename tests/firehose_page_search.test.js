@@ -55,3 +55,61 @@ test('a saved log is given long enough to be read the first time, and the page s
     page.waiting.shift()();
     assert.equal(page.scope.events.length, 1);
 });
+
+// a log of `count` events where every `every`th one matches, answered as the MindServer answers a filtered
+// search: back from `before`, at most `scan` events read per request, `partial` when it stopped short
+function filteredLog(count, every, scan = 1000) {
+    return (options) => {
+        let end = options.before ?? count;
+        const found = [];
+        let read = 0;
+        while (end > 0 && found.length < options.limit && read < scan) {
+            end--; read++;
+            if (end % every === 0) found.push(event(end, 'andy', `match ${end}`));
+        }
+        return { events: found.reverse(), next: end, total: count, senders: ['andy'], partial: found.length < options.limit && end > 0 };
+    };
+}
+
+test('a filtered search that stopped short carries on by itself until the page is full', () => {
+    const page = firehosePage({ answer: filteredLog(10000, 25) });
+    page.scope.text = 'match';
+    page.load(false);
+    assert.equal(page.scope.events.length, 200, 'a full page, not the first short answer');
+    assert.ok(page.asked.length > 1);
+    // each request goes on from where the last stopped, and asks only for what the page still needs
+    for (let i = 1; i < page.asked.length; i++) assert.ok(page.asked[i].options.before < (page.asked[i - 1].options.before ?? Infinity));
+    assert.equal(page.scope.loading, false);
+    assert.equal(page.scope.searching, false);
+});
+
+test('a search with few matches carries on to the start of the log, and then says so', () => {
+    const page = firehosePage({ answer: filteredLog(5000, 2500) });
+    page.scope.text = 'match';
+    page.load(false);
+    assert.deepEqual(page.scope.events.map(e => e.n), [0, 2500]);
+    assert.equal(page.scope.next, 0);
+    assert.match(page.topNote(), /start of the log/);
+});
+
+test('while it searches the page says so and can be stopped, and a stopped search can be taken up again', () => {
+    const page = firehosePage({ answer: filteredLog(10000, 5000), hold: true });
+    page.scope.text = 'match';
+    page.load(false);
+    page.waiting.shift()();
+    assert.equal(page.scope.searching, true);
+    assert.match(page.topNote(), /Searching/);
+    assert.match(page.topNote(), /id="stopSearch"/);
+
+    page.scope.stopped = true; // the Stop button
+    page.waiting.shift()();
+    assert.equal(page.waiting.length, 0, 'no request after the stop');
+    assert.equal(page.scope.loading, false);
+    assert.ok(page.scope.next > 0);
+    assert.match(page.topNote(), /stopped/i);
+    assert.match(page.topNote(), /id="older"/);
+
+    page.scope.stopped = false; // Search further
+    page.load(true);
+    assert.equal(page.asked.at(-1).options.before, page.scope.next);
+});
