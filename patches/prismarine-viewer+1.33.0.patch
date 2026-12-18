@@ -40,15 +40,6 @@ index 8945452..b9691e1 100644
    })
  
    return mesh
-@@ -203,7 +205,7 @@ function getMesh (texture, jsonModel) {
- class Entity {
-   constructor (version, type, scene) {
-     const e = entities[type]
--    if (!e) throw new Error(`Unknown entity ${type}`)
-+    if (!e) return; //throw new Error(`Unknown entity ${type}`)
- 
-     this.mesh = new THREE.Object3D()
-     for (const [name, jsonModel] of Object.entries(e.geometry)) {
 diff --git a/node_modules/prismarine-viewer/viewer/lib/models.js b/node_modules/prismarine-viewer/viewer/lib/models.js
 index 9f8938e..7517058 100644
 --- a/node_modules/prismarine-viewer/viewer/lib/models.js

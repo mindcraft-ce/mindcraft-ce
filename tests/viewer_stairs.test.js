@@ -27,3 +27,16 @@ test('oak stairs produce visible geometry while air remains empty', { skip: need
     assert.ok(geometry(3000).positions.length > 0);
     assert.equal(geometry(0).positions.length, 0);
 });
+
+test('an unknown named entity with a size still reaches the box fallback mesh', { skip: needsViewerPackages }, () => {
+    const { Entities } = require('prismarine-viewer/viewer/lib/entities');
+    const scene = { children: [], add(mesh) { this.children.push(mesh); }, remove() {} };
+    const entities = new Entities(scene);
+    entities.update({ id: 1, name: 'not_a_real_entity', width: 0.6, height: 1.8 });
+    assert.ok(entities.entities[1], 'unknown named entity gets a fallback mesh');
+    assert.equal(entities.entities[1].isMesh, true);
+    assert.equal(entities.entities[1].geometry.type, 'BoxGeometry');
+    const unsized = new Entities(scene);
+    unsized.update({ id: 2, name: 'not_a_real_entity_without_size' });
+    assert.equal(unsized.entities[2], undefined);
+});

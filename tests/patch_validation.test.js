@@ -37,6 +37,13 @@ test('viewer patch restores the numWorkers hunk and camera uses one worker', () 
     assert.match(camera, /new Viewer\(this\.renderer, 1\)/);
 });
 
+test('viewer patch keeps unknown entities on the fallback path instead of returning an unset mesh', () => {
+    const patch = patchText('prismarine-viewer+1.33.0.patch');
+    assert.doesNotMatch(patch, /if \(!e\) return/);
+    assert.match(patch, /typeof entity\.width !== 'number'/);
+    assert.match(patch, /if \(typeof entity\.width !== 'number' \|\| typeof entity\.height !== 'number'\) return null/);
+});
+
 test('pathfinder patch has one lava branch, not a duplicated unreachable one', () => {
     const patch = patchText('mineflayer-pathfinder+2.4.5.patch');
     const added = patch.split('\n').filter(line => line.includes('+') && line.includes('} else if (bot.entity.isInLava) {'));
