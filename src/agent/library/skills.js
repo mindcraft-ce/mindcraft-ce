@@ -3509,15 +3509,6 @@ export async function goToGoal(bot, goal) {
     if (bot.oxygenLevel === undefined || bot.oxygenLevel < 10)
         await swimToSurface(bot);
 
-    const nonDestructiveMovements = new pf.Movements(bot);
-    const dontBreakBlocks = ['glass', 'glass_pane'];
-    for (let block of dontBreakBlocks) {
-        nonDestructiveMovements.blocksCantBreak.add(mc.getBlockId(block));
-    }
-    nonDestructiveMovements.placeCost = 2;
-    nonDestructiveMovements.digCost = 10;
-
-    const destructiveMovements = new pf.Movements(bot);
     // the blocks a search wanted to dig and could not, for want of a tool, and how often: said when no path is found
     const no_tool = new Map();
 
@@ -3530,52 +3521,55 @@ export async function goToGoal(bot, goal) {
         no_tool.set(block.name, (no_tool.get(block.name) ?? 0) + 1);
         return 100;
     };
-    for (const movements of [nonDestructiveMovements, destructiveMovements]) {
+
+    // The ways a route may move, tried in this order. The walk moves the way of the first search that found a route.
+    const ways = {
+        // a way that breaks nothing at all: through the doors, up the ladders. a dig costs the other searches
+        // little, so they would go through the wall of a house rather than walk round to its door
+        intact: () => ({ canDig: false, placeCost: 2 }),
+        // where that way comes down on farmland, which breaks it and its crop, a way that leaves no trace
+        traceless: () => ({ canDig: false, neverTrample: true, scafoldingBlocks: [], allow1by1towers: false }),
+        // digging, but not glass, and only where a way round would be much longer
+        nonDestructive: () => ({ placeCost: 2, digCost: 10, cantBreak: ['glass', 'glass_pane'] }),
+        destructive: () => ({}),
+    };
+    // Every search, and the walk, gets Movements of its own built here: all of them price the same blocks out, and
+    // a setting made for one search can't carry over to another, or to the walk.
+    const movementsFor = (way, overrides = {}) => {
+        const { cantBreak = [], ...options } = { ...ways[way](), ...overrides };
+        const movements = Object.assign(new pf.Movements(bot), options);
+        for (const name of cantBreak) movements.blocksCantBreak.add(mc.getBlockId(name));
         movements.exclusionAreasBreak?.push(stopAt);
-    }
+        return movements;
+    };
 
-    let final_movements = destructiveMovements;
-
+    let walk_way = 'destructive';
     const pathfind_timeout = 1000;
     // a full search takes a while. under water that is breath, so look only briefly there
     const search_ms = bot.entity.isInWater ? 100 : pathfind_timeout;
-    // first a way that breaks nothing at all: through the doors, up the ladders. a dig costs the search only 10,
-    // so it would go through the wall of a house rather than walk round to its door
-    const intactMovements = new pf.Movements(bot);
-    intactMovements.canDig = false;
-    intactMovements.placeCost = 2;
-    intactMovements.exclusionAreasBreak?.push(stopAt);
-    // this search is the scout: it only marks its landings on farmland
-    intactMovements.trampleCost = 0;
-    // and where that way comes down on farmland, which breaks it and its crop, a way that leaves no trace
-    const traceless = new pf.Movements(bot);
-    traceless.canDig = false;
-    traceless.neverTrample = true;
-    traceless.scafoldingBlocks = [];
-    traceless.allow1by1towers = false;
-    traceless.exclusionAreasBreak?.push(stopAt);
-    const intact = bot.entity.isInWater ? null : await searchPath(bot, intactMovements, goal, pathfind_timeout / 2);
+    // the first search is the scout: landings on farmland cost it nothing, it only marks them
+    const intact = bot.entity.isInWater ? null : await searchPath(bot, movementsFor('intact', { trampleCost: 0 }), goal, pathfind_timeout / 2);
     if (bot.interrupt_code) return false;
     const over_farmland = intact?.status === 'success' && intact.path?.some(move => move.trampling ||
         queryBlock(bot, new Vec3(move.x, move.y - 1, move.z))?.name === 'farmland');
-    if (over_farmland &&
-        (await searchPath(bot, traceless, goal, pathfind_timeout))?.status === 'success') {
-        if (bot.interrupt_code) return false;
-        final_movements = traceless;
+    const traceless = over_farmland ? await searchPath(bot, movementsFor('traceless'), goal, pathfind_timeout) : null;
+    if (bot.interrupt_code) return false;
+    if (traceless?.status === 'success') {
+        walk_way = 'traceless';
         log(bot, `Found a path that leaves everything as it is.`);
     }
     else if (intact?.status === 'success') {
-        final_movements = intactMovements;
+        walk_way = 'intact';
         log(bot, `Found a path that breaks no blocks.`);
     }
     else {
-        const nonDestructivePath = await searchPath(bot, nonDestructiveMovements, goal, search_ms);
+        const nonDestructivePath = await searchPath(bot, movementsFor('nonDestructive'), goal, search_ms);
         if (bot.interrupt_code) return false;
         if (nonDestructivePath?.status === 'success') {
-            final_movements = nonDestructiveMovements;
+            walk_way = 'nonDestructive';
             log(bot, `Found non-destructive path.`);
         } else {
-            const destructivePath = await searchPath(bot, destructiveMovements, goal, pathfind_timeout);
+            const destructivePath = await searchPath(bot, movementsFor('destructive'), goal, pathfind_timeout);
             if (bot.interrupt_code) return false;
             if (destructivePath?.status === 'success') {
                 log(bot, `Found destructive path.`);
@@ -3639,7 +3633,7 @@ export async function goToGoal(bot, goal) {
     }, 1000);
 
     const prof_t1 = Date.now();
-    bot.pathfinder.setMovements(final_movements);
+    bot.pathfinder.setMovements(movementsFor(walk_way));
     const remaining = () => (typeof goal.heuristic === 'function' ? goal.heuristic(bot.entity.position.floored()) : 0);
     let closest = remaining();
     let swam_to_shore = false;
