@@ -41,6 +41,10 @@ const state = {
     failCreateName: null,
 };
 const control = {
+    getAgentProcess() { return undefined; },
+    startAgent() {},
+    stopAgent() {},
+    setRestartMessage() {},
     async createAgent(settings, options = {}) {
         const name = settings.profile.name;
         if (state.failCreateName === name) throw new Error('create exploded');

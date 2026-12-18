@@ -38,6 +38,10 @@ let tokenCounter = 0;
 const tokens = new Map();
 const state = { created: [], destroyed: [], failName: null, delay: null };
 const control = {
+    getAgentProcess() { return undefined; },
+    startAgent() {},
+    stopAgent() {},
+    setRestartMessage() {},
     async createAgent(settings, options = {}) {
         const name = settings.profile.name;
         if (state.delay?.name === name) {

@@ -41,6 +41,9 @@ const control = {
     created: [], destroyed: [],
     processes: new Map(),
     getAgentProcess(name) { return this.processes.get(name); },
+    startAgent() {},
+    stopAgent() {},
+    setRestartMessage() {},
     async createAgent(settings, options) {
         this.created.push({ ...JSON.parse(JSON.stringify(settings)), options });
         const name = settings.profile.name;

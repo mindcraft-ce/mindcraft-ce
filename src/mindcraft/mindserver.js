@@ -48,7 +48,10 @@ const WAKE_MESSAGE = 'Your session was loaded from a save. Carry on from where y
 const LOADED_NOTE = 'Your session was loaded from a save. Time has passed since your last turn, and the world may have changed.';
 let autosave_ms = 30000;
 let autosave_timer = null;
-let agent_control = mindcraft; // what starts and stops agent processes. A test puts a stand-in here
+// What creates, starts, stops and destroys agent processes: mindcraft.js, or a stand-in a test passes to
+// createMindServer. Every handler goes through it: createAgent, destroyAgentAndWait, startAgent, stopAgent,
+// setRestartMessage and getAgentProcess.
+let agent_control = mindcraft;
 let restore_session = sessions.restoreSession; // a test can inject a restore failure here
 const pending_agent_ops = new Set(); // names with an in-flight create/destroy
 const WORLD_KEYS = ['host', 'port', 'minecraft_version', 'auth'];
@@ -449,7 +452,7 @@ export function clearAgentWatchdog(agentName) {
  *     long to wait, where an agent's AgentProcess is found, and the AgentProcess watched (by default the
  *     one found now; one being started isn't found until its start returns)
  */
-export function startAgentWatchdog(agentName, { delayMs = agentWatchdogMs(), processOf = mindcraft.getAgentProcess, agentProcess = processOf(agentName) } = {}) {
+export function startAgentWatchdog(agentName, { delayMs = agentWatchdogMs(), processOf = name => agent_control.getAgentProcess(name), agentProcess = processOf(agentName) } = {}) {
     clearAgentWatchdog(agentName);
     const connection = agent_connections[agentName];
     const child = agentProcess?.process;
@@ -495,7 +498,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         if (shutdownRequested) return;
         shutdownRequested = true;
         console.log('Shutting down');
-        for (const agentName in agent_connections) mindcraft.stopAgent(agentName);
+        for (const agentName in agent_connections) agent_control.stopAgent(agentName);
         setTimeout(() => {
             console.log('Exiting MindServer');
             globalThis.process.exit(0);
@@ -856,11 +859,8 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             try {
                 returned = await agent_control.createAgent(settings);
                 if (!returned?.success && Object.hasOwn(agent_connections, name)) {
-                    try {
-                        if (typeof agent_control.destroyAgentAndWait === 'function') await agent_control.destroyAgentAndWait(name);
-                        else if (agent_control.destroyAgent) agent_control.destroyAgent(name);
-                        else mindcraft.destroyAgent(name);
-                    } catch { /* best effort cleanup of a failed create */ }
+                    try { await agent_control.destroyAgentAndWait(name); }
+                    catch { /* best effort cleanup of a failed create */ }
                     delete agent_connections[name];
                 }
             } finally {
@@ -957,9 +957,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             }
             agent.setSettings(settings);
             const first = typeof settings.init_message === 'string' && settings.init_message.trim() ? settings.init_message : null;
-            const agentProcess = (typeof agent_control.getAgentProcess === 'function'
-                ? agent_control.getAgentProcess(agentName)
-                : mindcraft.getAgentProcess(agentName));
+            const agentProcess = agent_control.getAgentProcess(agentName);
             if (!agent.socket && agentProcess?.setInitialOptions) {
                 // Apply only to a stopped agent: keep the edited first message for its first start.
                 const current = agentProcess.initial_options || {};
@@ -970,13 +968,13 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 });
             }
             if (agent.socket) {
-                mindcraft.setRestartMessage(agentName, first);
+                agent_control.setRestartMessage(agentName, first);
                 agent.socket.emit('restart-agent');
             }
             else if (options?.start) {
                 agent.stopped = false;
-                mindcraft.setRestartMessage(agentName, first);
-                mindcraft.startAgent(agentName);
+                agent_control.setRestartMessage(agentName, first);
+                agent_control.startAgent(agentName);
             }
             callback?.({ success: true });
         });
@@ -1006,7 +1004,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 return;
             }
             agent.stopped = true; // kept with the session
-            mindcraft.stopAgent(agentName);
+            agent_control.stopAgent(agentName);
             callback?.({ success: true });
         });
 
@@ -1020,7 +1018,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 return;
             }
             agent.stopped = false;
-            mindcraft.startAgent(agentName);
+            agent_control.startAgent(agentName);
             callback?.({ success: true });
         });
 
@@ -1036,8 +1034,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             pending_agent_ops.add(agentName);
             clearAgentWatchdog(agentName);
             try {
-                if (typeof agent_control.destroyAgentAndWait === 'function') await agent_control.destroyAgentAndWait(agentName);
-                else await mindcraft.destroyAgentAndWait(agentName);
+                await agent_control.destroyAgentAndWait(agentName);
                 if (agent_connections[agentName] === agent) delete agent_connections[agentName];
                 agentsStatusUpdate();
                 callback?.({ success: true });
@@ -1054,7 +1051,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             console.log('Killing all agents');
             for (const agentName in agent_connections) {
                 agent_connections[agentName].stopped = true;
-                mindcraft.stopAgent(agentName);
+                agent_control.stopAgent(agentName);
             }
             callback?.({ success: true });
         });
