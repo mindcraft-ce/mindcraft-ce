@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
-index b38bd30..c4f8e09 100644
+index b38bd30..cbf6a02 100644
 --- a/node_modules/mineflayer-pathfinder/index.js
 +++ b/node_modules/mineflayer-pathfinder/index.js
 @@ -14,6 +14,7 @@ const interactableBlocks = require('./lib/interactable.json')
@@ -786,7 +786,7 @@ index b38bd30..c4f8e09 100644
              })
          }
  
-@@ -512,63 +1044,127 @@ function inject (bot) {
+@@ -512,63 +1044,122 @@ function inject (bot) {
      // Handle block placement
      // TODO: sneak when placing or make sure the block is not interactive
      if (placing || nextPoint.toPlace.length > 0) {
@@ -881,11 +881,6 @@ index b38bd30..c4f8e09 100644
 +            if (toPlace.jump) {
 +              if (towerBlocks.size > 64) towerBlocks.clear()
 +              towerBlocks.set(refBlock.position.offset(toPlace.dx, toPlace.dy, toPlace.dz).toString(), performance.now())
-+              // The bot comes down on a tower block before the server has answered, so the block is put into
-+              // the bot's own world at once. Only there: beside the bot nothing needs it before the answer,
-+              // and a block that is refused (something in the way, sand still falling) would be planned on
-+              // and stepped onto in the meantime, and the refusal would look like a success to placeBlock.
-+              bot.world.setBlockStateId(refBlock.position.offset(toPlace.dx, toPlace.dy, toPlace.dz), 1)
 +            }
              if (interactableBlocks.includes(refBlock.name)) {
                bot.setControlState('sneak', true)
@@ -924,7 +919,7 @@ index b38bd30..c4f8e09 100644
        }
        return
      }
-@@ -576,13 +1172,64 @@ function inject (bot) {
+@@ -576,13 +1167,64 @@ function inject (bot) {
      let dx = nextPoint.x - p.x
      const dy = nextPoint.y - p.y
      let dz = nextPoint.z - p.z
@@ -990,7 +985,7 @@ index b38bd30..c4f8e09 100644
        path.shift()
        if (path.length === 0) { // done
          // If the block the bot is standing on is not a full block only checking for the floored position can fail as
-@@ -594,43 +1241,156 @@ function inject (bot) {
+@@ -594,43 +1236,156 @@ function inject (bot) {
          fullStop()
          return
        }
