@@ -1981,11 +1981,13 @@
             const result = agentEl(n, 'cmdResult');
             const params = {};
             for (const p of command.params) {
-                const input = form.elements[p.name];
+                // by namedItem: a param named length, item or namedItem would read the collection's own member
+                const input = form.elements.namedItem(p.name);
                 if (!input) continue;
+                const kind = form.elements.namedItem(`${p.name}__kind`);
                 if (input.type === 'checkbox') params[p.name] = input.checked;
                 else if (input.value === '') continue; // left out, so an optional param gets its default
-                else if (form.elements[`${p.name}__kind`]) params[p.name] = { [form.elements[`${p.name}__kind`].value]: input.value.trim() };
+                else if (kind) params[p.name] = { [kind.value]: input.value.trim() };
                 else if (p.type === 'object' || p.type === 'array') {
                     try {
                         params[p.name] = JSON.parse(input.value);
