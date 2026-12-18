@@ -110,6 +110,17 @@ export const HAND_OPENED_DOORS = [
 
 
 /**
+ * Matches the bot's movement hitbox to what a Paper server simulates. Java/Paper use single-precision
+ * floats for a player's width and height; prismarine-physics defaults are doubles, which can leave the
+ * bot a fraction wider or taller than the server's collision box.
+ */
+export function matchServerHitbox(bot) {
+    if (!bot?.physics) return;
+    bot.physics.playerHalfWidth = Math.fround(0.6) / 2;
+    bot.physics.playerHeight = Math.fround(1.8);
+}
+
+/**
  * Throttle position packets to avoid kicks on Paper/Spigot servers.
  * Paper enforces stricter packet rate limits than vanilla, causing ECONNRESET
  * when mineflayer sends position updates faster than 50ms apart.
@@ -213,14 +224,17 @@ export function initBot(username) {
     bot.loadPlugin(collectblock);
     bot.loadPlugin(autoEat);
     bot.loadPlugin(armorManager); // auto equip armor
-    // what acts after the pathfinder and the other plugins have had their turn in a tick
-    startTickPhase(bot, 'late');
+    // Plugins are injected on inject_allowed. The late phase must attach its physicsTick listener after
+    // pathfinder and pvp have attached theirs, so it is started only once injection has happened. The
+    // handler arrays exist already from the early phase, so late handlers registered before that are kept.
+    bot.once('inject_allowed', () => startTickPhase(bot, 'late'));
     bot.once('spawn', () => guardBotActions(bot));
     bot.once('resourcePack', () => {
         bot.acceptResourcePack();
     });
 
-bot.once('login', () => {
+bot.on('login', () => {
+    matchServerHitbox(bot);
     if (!settings.minecraft_version || settings.minecraft_version === 'auto') {
         mc_version = bot.version;
     } else {
@@ -229,6 +243,7 @@ bot.once('login', () => {
     mcdata = minecraftData(mc_version);
     Item = prismarine_items(mc_version);
 });
+    bot.on('spawn', () => matchServerHitbox(bot));
 
     return bot;
 }

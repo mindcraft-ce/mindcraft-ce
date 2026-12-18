@@ -13,6 +13,8 @@ import { worldQueries } from './library/world_queries.js';
 const NARRATION_INTERVAL_MS = 2000;
 const NARRATION_REPEAT_MS = 30000;
 const narrationByAgent = new WeakMap();
+// Decision-relevant local block probes go through world.js's provider, so fair play's sight rules apply.
+const localBlock = (bot, pos) => worldQueries().believedAt(bot, pos);
 
 export function say(agent, message) {
     agent.bot.modes.behavior_log += message + '\n';
@@ -57,13 +59,13 @@ const modes_list = [
             const bot = agent.bot;
             skills.ownAir(bot);
             skills.rememberDeaths(bot);
-            let block = bot.blockAt(bot.entity.position);
-            let blockAbove = bot.blockAt(bot.entity.position.offset(0, 1, 0));
+            let block = localBlock(bot, bot.entity.position);
+            let blockAbove = localBlock(bot, bot.entity.position.offset(0, 1, 0));
             if (!block) block = {name: 'air'}; // hacky fix when blocks are not loaded
             if (!blockAbove) blockAbove = {name: 'air'};
             // water is also every waterlogged block: a flooded cave is full of glow lichen, and a bot with its head in
             // one was taken to be in the air, by this mode and by swimToSurface, and drowned with nothing done about it
-            const head_wet = skills.isWaterBlock(bot.blockAt(bot.entity.position.offset(0, 1.62, 0)));
+            const head_wet = skills.isWaterBlock(localBlock(bot, bot.entity.position.offset(0, 1.62, 0)));
             const above_wet = head_wet || skills.isWaterBlock(blockAbove);
             const air = bot.oxygenLevel;
             const idle = agent.isIdle();
@@ -143,7 +145,7 @@ const modes_list = [
                         // the two meet is where the bot caught fire, and going back into it killed it
                         const lavaNear = (position) => {
                             for (let dx = -2; dx <= 2; dx++) for (let dy = -3; dy <= 1; dy++) for (let dz = -2; dz <= 2; dz++)
-                                if (bot.blockAt(position.offset(dx, dy, dz))?.name === 'lava') return true;
+                                if (localBlock(bot, position.offset(dx, dy, dz))?.name === 'lava') return true;
                             return false;
                         };
                         let nearestWater = world.getNearestBlocks(bot, ['water'], 20, 400).find(water => !lavaNear(water.position));
@@ -158,7 +160,7 @@ const modes_list = [
                 }
             }
             else if (!skills.isFleeing(bot) && Date.now() - bot.lastDamageTime < 3000 && (bot.health < 5 || bot.lastDamageTaken >= bot.health)
-                && !bot.in_duel && !bot.shielding_creeper && !(typeof bot.blockAt === 'function' && skills.isSheltered(bot)) && !bot.towering
+                && !bot.in_duel && !bot.shielding_creeper && !skills.isSheltered(bot) && !bot.towering
                 && !(bot.no_break && skills.archerInSight(bot, 8))
                 && !(TRAVEL.includes(agent.actions.currentActionLabel) && skills.nowhereToHide(bot))) { // (y2a) nor off a pillar it is building to get out of reach: a bot hit on its last jump up walked off the top into the pack. Nor out of a rush at an archer that attackEntity has chosen to see through. Nor off its way somewhere when it is shot at and there is nowhere to hide: it stood on its bridge and burned
                 // (from m5c) not out of a fight with archers behind a shield, mid-creeper-block, or already walled in
@@ -196,7 +198,7 @@ const modes_list = [
             const bot = agent.bot;
             // (y2a) nor when walled in with mobs about: after 20 s in its shelter the bot dug itself out into the arrows
             if (agent.isIdle() || !agent.actions.executing || agent.actions.handlesStuck) return;
-            const sheltered = typeof bot.blockAt === 'function' && skills.isSheltered(bot);
+            const sheltered = skills.isSheltered(bot);
             if (sheltered && world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 16)) {
                 agent.actions.progress?.reset?.();
                 return;
@@ -374,7 +376,7 @@ const modes_list = [
                 && ['player', 'mob', 'hostile', 'animal', 'passive'].includes(entity.type) && flat(entity.position, door) < 0.9 && level(entity.position, door));
             // what the bot opened is put back as it was, once the bot is through it
             for (const [key, door] of bot.doors_used) {
-                const block = bot.blockAt(door.position);
+                const block = localBlock(bot, door.position);
                 const open = block && skills.closable(block) ? block.getProperties().open : undefined;
                 // as it was again, and done with: but not before it has been seen changed, since the server's word
                 // that it opened comes a moment after the bot's use of it
@@ -423,7 +425,7 @@ const modes_list = [
                 this.tried.set(key, now + 50000); // a walk that fails is not tried again for a minute
                 void execute(this, agent, async () => {
                     await skills.goToPosition(bot, position.x, position.y, position.z, 3);
-                    const there = bot.blockAt(position);
+                    const there = localBlock(bot, position);
                     if (bot.interrupt_code || !there || !skills.closable(there) || there.getProperties().open !== true) return;
                     if (bot.entity.position.distanceTo(position.offset(0.5, 0.5, 0.5)) > 4.5 || occupied(position)) return;
                     try { await bot._activateBlock(there); } catch (err) { /* action interrupted or gone */ }
@@ -514,9 +516,15 @@ export async function execute(mode, agent, func, timeout=-1) {
 }
 
 let _agent = null;
-const modes_map = {};
+// Null-prototype map: names like "constructor" or "__proto__" are not modes, whatever the caller sends.
+const modes_map = Object.create(null);
 for (let mode of modes_list) {
     modes_map[mode.name] = mode;
+}
+function modeOf(mode_name) {
+    if (typeof mode_name !== 'string' || !Object.hasOwn(modes_map, mode_name))
+        throw new Error(`Unknown mode "${mode_name}".`);
+    return modes_map[mode_name];
 }
 
 class ModeController {
@@ -532,27 +540,27 @@ class ModeController {
     }
 
     exists(mode_name) {
-        return modes_map[mode_name] != null;
+        return typeof mode_name === 'string' && Object.hasOwn(modes_map, mode_name);
     }
 
     setOn(mode_name, on) {
-        modes_map[mode_name].on = on;
+        modeOf(mode_name).on = Boolean(on);
     }
 
     isOn(mode_name) {
-        return modes_map[mode_name].on;
+        return modeOf(mode_name).on;
     }
 
     isPaused(mode_name) {
-        return !!modes_map[mode_name]?.paused;
+        return this.exists(mode_name) && !!modes_map[mode_name].paused;
     }
 
     pause(mode_name) {
-        modes_map[mode_name].paused = true;
+        modeOf(mode_name).paused = true;
     }
 
     unpause(mode_name) {
-        const mode = modes_map[mode_name];
+        const mode = modeOf(mode_name);
         //if  unpause func is defined and mode is currently paused
         if (mode.unpause && mode.paused) {
             mode.unpause();
@@ -628,9 +636,10 @@ class ModeController {
     }
 
     loadJson(json) {
+        if (!json || typeof json !== 'object') return;
         for (let mode of modes_list) {
-            if (json[mode.name] != undefined) {
-                mode.on = json[mode.name];
+            if (Object.hasOwn(json, mode.name) && json[mode.name] != undefined) {
+                mode.on = Boolean(json[mode.name]);
             }
         }
     }

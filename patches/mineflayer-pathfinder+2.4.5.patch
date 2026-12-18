@@ -1004,7 +1004,7 @@ index b38bd30..7be855b 100644
        path.shift()
        if (path.length === 0) { // done
          // If the block the bot is standing on is not a full block only checking for the floored position can fail as
-@@ -598,39 +1257,142 @@ function inject (bot) {
+@@ -598,39 +1257,139 @@ function inject (bot) {
        nextPoint = path[0]
        if (nextPoint.toBreak.length > 0 || nextPoint.toPlace.length > 0) {
          fullStop()
@@ -1092,9 +1092,6 @@ index b38bd30..7be855b 100644
 +        bot.setControlState('forward', !underCeiling && (Math.abs(rawDx) > reach || Math.abs(rawDz) > reach || bot.entity.onGround))
 +        bot.entity.velocity.y -= 0.04 // goDownInWater, what holding sneak does. prismarine-physics leaves it out
 +      }
-+    } else if (bot.entity.isInLava) {
-+      bot.setControlState('jump', true)
-+      bot.setControlState('sprint', false)
 +    } else if (bot.entity.isInLava) {
        bot.setControlState('jump', true)
        bot.setControlState('sprint', false)

@@ -16,6 +16,9 @@ export class History {
         // turns, so a process that exits while a summary is being written (cleanKill doesn't wait for it)
         // still keeps them.
         this.summarizing = [];
+        // Compactions run one at a time: add() callers do not all await it, and two summaries at once
+        // read the same old memory and the later one to finish threw the other's away.
+        this.compacting = Promise.resolve();
 
         // Natural language memory as a summary of recent messages + previous memory
         this.memory = '';
@@ -74,6 +77,32 @@ export class History {
         }
     }
 
+    async compact() {
+        if (this.turns.length < this.max_messages) return;
+        let chunk = this.turns.splice(0, this.summary_chunk_size);
+        while (this.turns.length > 0 && this.turns[0].role === 'assistant')
+            chunk.push(this.turns.shift()); // remove until turns starts with system/user message
+
+        this.summarizing.push(chunk);
+        let stored = false;
+        try {
+            const memory = await this.summarizeMemories(chunk.map(({ role, content }) => ({ role, content })));
+            // clear() may have emptied the history while the summary was being written.
+            if (!this.summarizing.includes(chunk)) return;
+            this.memory = memory;
+            console.log("Memory updated to: ", this.memory);
+            this.appendFullHistory(chunk);
+            stored = true;
+        } catch (error) {
+            // Keep the turns for the next attempt (save() still writes summarizing if the process exits now).
+            if (this.summarizing.includes(chunk) && !stored) this.turns.unshift(...chunk);
+            throw error;
+        } finally {
+            const index = this.summarizing.indexOf(chunk);
+            if (index !== -1) this.summarizing.splice(index, 1);
+        }
+    }
+
     async add(name, content) {
         let role = 'assistant';
         if (name === 'system') {
@@ -86,21 +115,18 @@ export class History {
         this.turns.push({role, content, time: Date.now()});
 
         if (this.turns.length >= this.max_messages) {
-            let chunk = this.turns.splice(0, this.summary_chunk_size);
-            while (this.turns.length > 0 && this.turns[0].role === 'assistant')
-                chunk.push(this.turns.shift()); // remove until turns starts with system/user message
-
-            this.summarizing.push(chunk);
-            try {
-                const memory = await this.summarizeMemories(chunk.map(({ role, content }) => ({ role, content })));
-                if (!this.summarizing.includes(chunk)) return;
-                this.memory = memory;
-                console.log("Memory updated to: ", this.memory);
-                this.appendFullHistory(chunk);
-            } finally {
-                const index = this.summarizing.indexOf(chunk);
-                if (index !== -1) this.summarizing.splice(index, 1);
-            }
+            const first = !(this.compaction_pending > 0);
+            this.compaction_pending = (this.compaction_pending ?? 0) + 1;
+            // Start the first compaction synchronously, as before (a turn taken out of context right away), and
+            // queue any overlapping ones behind the chain so only one mutates memory/full_history at a time.
+            const started = first
+                ? this.compact()
+                : (this.compacting ?? Promise.resolve()).then(() => this.compact());
+            const tracked = started
+                .catch(err => console.error('Error compacting history:', err))
+                .finally(() => { this.compaction_pending = Math.max(0, (this.compaction_pending ?? 1) - 1); });
+            this.compacting = tracked;
+            await tracked;
         }
     }
 
@@ -112,6 +138,7 @@ export class History {
                 self_prompting_state: this.agent.self_prompter.state,
                 self_prompt: this.agent.self_prompter.isStopped() ? null : this.agent.self_prompter.prompt,
                 last_sender: this.agent.last_sender,
+                saved_places: this.agent.memory_bank?.getJson?.(),
                 agent_system: this.agent.agentSystem?.snapshot()
             };
             const temporary = `${this.memory_fp}.${process.pid}.tmp`;
@@ -134,6 +161,8 @@ export class History {
             if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Memory file must contain an object');
             this.memory = typeof data.memory === 'string' ? data.memory : '';
             this.turns = Array.isArray(data.turns) ? data.turns.filter(t => t && ['system','user','assistant'].includes(t.role) && typeof t.content === 'string') : [];
+            if (data.saved_places && typeof data.saved_places === 'object' && !Array.isArray(data.saved_places))
+                this.agent.memory_bank?.loadJson?.(data.saved_places);
             this.agent.agentSystem?.restore(data.agent_system, this.getHistory());
             console.log('Loaded memory:', this.memory);
             return data;

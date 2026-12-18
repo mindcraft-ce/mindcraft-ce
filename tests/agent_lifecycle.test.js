@@ -47,7 +47,7 @@ test('a native agent records its death without starting a new action loop', asyn
     const [listener] = agent.bot.listeners('messagestr');
     await listener('Andy was killed', 'system', { translate: 'death.attack.generic' });
 
-    assert.deepEqual(events, ['cancel resume', 'stop', ['last_death_position', 1, 64, -3], 'save']);
+    assert.deepEqual(events, ['cancel resume', 'stop', ['last_death_position', 1, 64, -3], 'save', 'save']);
     assert.equal(agent.agentSystem.generation, 1);
     assert.equal(history[0].role, 'system');
     assert.match(history[0].content, /Andy was killed/);

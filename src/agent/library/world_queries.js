@@ -10,18 +10,18 @@
 
 const rawQueries = Object.freeze({
     /** Positions of matching blocks, nearest first (mineflayer's findBlocks options). */
-    findBlocks: (bot, options) => bot.findBlocks(options),
+    findBlocks: (bot, options) => (typeof bot?.findBlocks === 'function' ? bot.findBlocks(options) : []),
     /** The block at a position, or null. */
-    blockAt: (bot, position) => bot.blockAt(position),
+    blockAt: (bot, position) => (typeof bot?.blockAt === 'function' ? bot.blockAt(position) : null),
     /**
      * What the bot believes fills a cell: like blockAt, but open space the bot has seen and remembers comes
      * back as air, where blockAt says nothing. Null: never seen. The raw answer is the live block.
      */
-    believedAt: (bot, position) => bot.blockAt(position),
+    believedAt: (bot, position) => (typeof bot?.blockAt === 'function' ? bot.blockAt(position) : null),
     /** Every entity the bot knows about, itself included. */
-    entities: (bot) => Object.values(bot.entities),
+    entities: (bot) => Object.values(bot?.entities ?? {}),
     /** The nearest entity (not the bot itself) that matches. */
-    nearestEntity: (bot, match) => bot.nearestEntity(match),
+    nearestEntity: (bot, match) => (typeof bot?.nearestEntity === 'function' ? bot.nearestEntity(match) : null),
     /**
      * Why blockAt has no block for a spot: 'unloaded', no chunk is there, or 'unseen', the bot hasn't seen it.
      * Raw, a missing block is always a chunk that isn't loaded.
@@ -37,5 +37,15 @@ export function worldQueries() {
 
 /** Installs a provider; missing methods fall back to the raw ones. Pass null to restore the default. */
 export function setWorldQueries(provider) {
-    current = provider ? Object.freeze({ ...rawQueries, ...provider }) : rawQueries;
+    if (!provider) {
+        current = rawQueries;
+        return;
+    }
+    const merged = { ...rawQueries, ...provider };
+    // A provider that replaces one block reader replaces the other's default too, unless it supplies both.
+    if (typeof provider.blockAt === 'function' && typeof provider.believedAt !== 'function')
+        merged.believedAt = provider.blockAt;
+    if (typeof provider.believedAt === 'function' && typeof provider.blockAt !== 'function')
+        merged.blockAt = provider.believedAt;
+    current = Object.freeze(merged);
 }
