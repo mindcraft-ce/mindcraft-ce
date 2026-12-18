@@ -1721,6 +1721,22 @@ async function takeCover(bot) {
 }
 
 
+// How far !attack looks for its target, and how far the fight then follows it: one distance for both, so a
+// target that was picked is within the fight's reach from the start. A bot with a bow looks further.
+function attackRange(bot) {
+    return hasBow(bot) ? 48 : 40;
+}
+
+/**
+ * Whether the bot may attack this entity at all. Every attack path asks before it picks or keeps a target, with
+ * the sword, the pvp plugin or the bow, so a rule about what is never attacked has this one place to go. The
+ * bot itself never is: it is in its own entity list, as a "player".
+ */
+export function mayAttack(bot, entity) {
+    if (!entity || entity === bot.entity) return false;
+    return entity.id === undefined || entity.id !== bot.entity?.id;
+}
+
 export async function attackNearest(bot, mobType, kill=true, entity=null) {
     assertActionOwner(bot);
     /**
@@ -1740,7 +1756,7 @@ export async function attackNearest(bot, mobType, kill=true, entity=null) {
     }
     pauseMode(bot, 'cowardice');
     // a baby piglin is never the one picked: it does no harm
-    const mob = entity ?? world.getNearbyEntities(bot, hasBow(bot) ? 48 : 40).find(entity => entity.name === mobType && !mc.isBabyPiglin(entity));
+    const mob = entity ?? world.getNearbyEntities(bot, attackRange(bot)).find(entity => entity.name === mobType && mayAttack(bot, entity) && !mc.isBabyPiglin(entity));
     if (mob) {
         // a neutral mob that is attacked on purpose is an enemy from here on, so the fight is seen through
         mc.noteAggro(mob, 60000);
@@ -1762,6 +1778,10 @@ export async function attackEntity(bot, entity, kill=true) {
      * await skills.attackEntity(bot, entity);
      **/
 
+    if (!mayAttack(bot, entity)) {
+        log(bot, `Refused to attack ${entity?.username || entity?.name || 'that'}.`);
+        return false;
+    }
     let pos = entity.position;
     await equipHighestAttack(bot);
 
@@ -1826,7 +1846,7 @@ export async function attackEntity(bot, entity, kill=true) {
     // (true) or a stand-in for one that just slipped out of view (false). By id: a provider may hand out a
     // stand-in.
     const inView = () => {
-        const known = world.getNearbyEntities(bot, 24).find(e => e.id === entity.id);
+        const known = world.getNearbyEntities(bot, attackRange(bot)).find(e => e.id === entity.id);
         return known === undefined ? null : known === bot.entities[entity.id];
     };
     let seen = inView() === true;
@@ -1869,7 +1889,7 @@ export async function defendSelf(bot, range=9, retreat_health=0) {
     pauseMode(bot, 'cowardice');
     let attacked = false;
     // CE leaves creepers to the self-defense reflex's retreat; far cubes are ignored unless they hurt the bot.
-    const shouldFight = entity => mc.isHostile(entity) && entity.name !== 'creeper' && !farCube(bot, entity);
+    const shouldFight = entity => mc.isHostile(entity) && entity.name !== 'creeper' && !farCube(bot, entity) && mayAttack(bot, entity);
     let enemy = world.getNearestEntityWhere(bot, shouldFight, range);
     while (enemy) {
         if (retreat_health && bot.health < retreat_health) {

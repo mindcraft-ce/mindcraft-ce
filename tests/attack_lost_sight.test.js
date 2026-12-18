@@ -39,7 +39,7 @@ test('a mob killed in plain view is a kill, and the fight is stopped', async () 
 
 test('a mob that runs out of range is not claimed as killed, and the bot stops chasing it', async () => {
     const target = zombie();
-    const bot = fightingBot(target, entity => { entity.position = new Vec3(40, 64, 0); });
+    const bot = fightingBot(target, entity => { entity.position = new Vec3(60, 64, 0); }); // past the fight's reach
     assert.equal(await attackEntity(bot, target, true), false);
     assert.doesNotMatch(bot.output, /Successfully killed/);
     assert.match(bot.output, /Lost sight of zombie; it may still be alive\./);
