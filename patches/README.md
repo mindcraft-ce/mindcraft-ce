@@ -25,16 +25,39 @@ backports the following changes from PrismarineJS master:
 
 Local changes clear a rejected goal, enable wooden doors and fence gates, finish
 door interaction state, release jump after placement, and allow escape from lava
-while restoring lava avoidance after leaving it. Vine climbing is restricted to
-the normal vines supported by the installed physics engine.
+while restoring lava avoidance after leaving it. Cave, twisting and weeping vines
+are climbed like ladders and vines, as the patched prismarine-physics climbs them.
 
 `GoalLookAtBlock` measures reach from the bot's eye rather than adding eye height
 to the target block. The old expression could reject an otherwise visible log
 three blocks overhead, even when the bot was standing directly underneath it.
 
-The old fake block-state write before placement, tightened waypoint tolerance,
-and two-block climbing shortcuts have been removed. Paths use confirmed world
-state and upstream movement constraints.
+Nothing is written into the local world ahead of the server. A placed block is
+there once the server's update shows it, and a dig ends with the server's update
+of the dug block (see Mineflayer below). The path the bot is walking is kept
+through its own digs and placements (`keepPathOnOwnChanges`), so a tunnel or a
+pillar isn't searched for again after every block, and a goal met part way
+along that path ends the walk there.
+
+Bridges and pillars are built with dirt and cobblestone (`scafoldingBlocks`).
+`scaffoldWithBuildingBlocks` adds a longer list of common building blocks, never
+sand or gravel. It is off by default, so planks, logs and glass the bot carries
+for something else are not used up.
+
+A closed trapdoor two blocks over a ladder or vine is opened with a click and
+climbed through, when the cell above it is free. Any other move through a closed
+trapdoor digs it, and one lying closed on the floor is stepped on, not opened.
+
+Composters, cauldrons and hoppers are a floor the bot sinks into a little. A step
+on to one costs `hollowCost` (10) more, and digging one costs that on top of the
+dig, so a path goes round a single one and over a row of them.
+
+A weight from `exclusionAreasBreak` under 100 is added to the cost of the move
+that breaks the block, as the step and place weights are; 100 or more still
+keeps the block from being broken.
+
+A walking bot has reached a node within 0.175 of the middle of its block, and a
+swimming or climbing one within 0.35.
 
 ## Collectblock 1.6.0
 
@@ -57,6 +80,16 @@ The 4.39.0 crafting patch confirms modern crafting clicks with authoritative
 window snapshots instead of waiting for a result-slot change that the server
 may not send. Inventory-grid crafts also confirm the final put-away click,
 just as crafting-table crafts do. Original errors retain their stack traces.
+
+Each window keeps its own state id, as the vanilla client does. With one id for
+all of them, the player inventory's updates replaced an open chest's or crafting
+table's id, and every click in it was answered with a resync that undid it.
+
+The wait for a window to open is `bot.windowOpenTimeout` (4 seconds, from 20) and
+`bot.cancelWindowOpen()` ends it at once: a server that won't open a window says
+nothing, and the action that asked for it couldn't be stopped while it waited.
+Withdrawing from a container is allowed with no empty slot while a stack of the
+same item has room.
 
 Fishing exposes a cancellation method that retracts the rod and settles the
 pending fishing promise. Call `bot.stopFishing()` before another action takes
@@ -108,6 +141,11 @@ Treat only actual air block names as invisible. A substring check for `air`
 also matched every `*_stairs` block, leaving staircases out of screenshots.
 The viewer also accepts a `numWorkers` argument, passed through to `WorldRenderer`, so the camera
 can use a single meshing worker instead of the default four.
+
+## Protodef 1.19.0
+
+A packet longer than what was read from it is not logged. The log line held the
+whole packet in hex and was written for every such packet.
 
 ## Applying them
 
