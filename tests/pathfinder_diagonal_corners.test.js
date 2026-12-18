@@ -25,13 +25,13 @@ function botInWorld(openCells, raisedCells = []) {
         block.position = pos;
         return block;
     };
-    return {
+    const bot = {
         registry,
         version: VERSION,
         game: { minY: -64 },
         entity: { effects: {} },
-        // Digging costs ask which tool is best; bare hands are fine for this.
-        pathfinder: { bestHarvestTool: () => null },
+        // Digging costs ask which tool is best; bare hands are fine for this. No move has failed before.
+        pathfinder: { bestHarvestTool: () => null, costOfFailures: () => 0 },
         inventory: { items: () => [], slots: [] },
         entities: {},
         blockAt(pos) {
@@ -42,6 +42,9 @@ function botInWorld(openCells, raisedCells = []) {
             return make('stone', p);
         },
     };
+    // Movements reads block types straight from the world for its quick checks (what hurts, what tramples).
+    bot.world = { getBlockType: pos => bot.blockAt(pos).type };
+    return bot;
 }
 
 // Every move the pathfinder would consider from (x, 64, z), as "x,y,z" of where it ends up.
