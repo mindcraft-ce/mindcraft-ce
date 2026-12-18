@@ -24,6 +24,14 @@ export class ActionManager {
         // Actions that asked to start and have not taken over yet. A mode does not cut in while one waits.
         this.waiting = 0;
     }
+    /**
+     * True while an action has asked to start and has not taken over yet, or a stop is under way. The bot is
+     * not idle then, modes hold back, and a mode that ends does not prompt the model about the action it
+     * interrupted: the model's next action is already on its way.
+     */
+    get waitingToStart() {
+        return this.waiting > 0;
+    }
     async _waitForModes(label, cancelledBeforeStart = () => false) {
         const bot = this.agent.bot;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

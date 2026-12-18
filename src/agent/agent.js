@@ -661,7 +661,7 @@ export class Agent {
 
     isIdle() {
         // an action that is waiting for another to stop is about to run: the gap between the two is not idleness
-        return !this.taskAgent?.is_running && !this.actions.executing && !this.actions.waiting;
+        return !this.taskAgent?.is_running && !this.actions.executing && !this.actions.waitingToStart;
     }
 
     /**

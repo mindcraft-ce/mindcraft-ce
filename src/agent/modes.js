@@ -504,6 +504,7 @@ export async function execute(mode, agent, func, timeout=-1) {
         interrupted_action && // it interrupted a previous action
         !agent.actions.resume_func && // there is no resume function
         !agent.self_prompter.isActive() && // self prompting is not on
+        !agent.actions.waitingToStart && // no command is waiting to take over: the model has already chosen what comes next
         (!code_return.interrupted || code_return.timedout); // this mode action was not interrupted by something else (its own timeout does not count)
 
     if (should_reprompt) {
@@ -602,7 +603,7 @@ class ModeController {
         if (isDead(_agent.bot)) return;
         // an action is about to take over. a mode that started now would stand in line behind it and interrupt it
         // the moment it began, before it has a name, so the model would not be told. it can interrupt it once it runs
-        if (_agent.actions?.waiting) return;
+        if (_agent.actions?.waitingToStart) return;
         if (_agent.isIdle()) {
             this.unPauseAll();
         }
