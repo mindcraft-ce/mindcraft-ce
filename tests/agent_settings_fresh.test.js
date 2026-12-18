@@ -11,6 +11,7 @@ import { once } from 'node:events';
 import { io as connect } from 'socket.io-client';
 import * as sessions from '../src/mindcraft/sessions.js';
 import * as mindserver from '../src/mindcraft/mindserver.js';
+import { pageText, pageFunctions } from './helpers/page_script.js';
 
 for (const method of ['log', 'warn', 'error']) console[method] = () => {};
 const savedToken = process.env.MINDCRAFT_CONTROL_TOKEN;
@@ -53,4 +54,100 @@ test('the agents\' status carries what a card is drawn with', async () => {
     assert.equal(agent.render_bot_view, true);
     assert.equal(agent.host, '127.0.0.1');
     assert.equal(agent.port, 25565);
+});
+
+// ---- the page ----
+const html = pageText('index.html');
+
+// a socket that answers get-settings with whatever the MindServer has for the agent at that moment
+function pageSocket(server_settings) {
+    const sent = [];
+    return {
+        sent,
+        emit(event, ...args) {
+            sent.push([event, ...args]);
+            const callback = args.at(-1);
+            if (event === 'get-settings') callback(server_settings[args[0]] ? { settings: structuredClone(server_settings[args[0]]) } : { error: `Agent '${args[0]}' not found.` });
+            if (event === 'get-profile-defaults') callback({ defaults: {} });
+        },
+    };
+}
+const el = () => ({ value: '', textContent: '', hidden: false, open: false, checked: false, disabled: false });
+
+function settingsDialogPage(server_settings) {
+    const els = new Proxy({}, { get: (all, id) => all[id] ??= el() });
+    const scope = {
+        socket: pageSocket(server_settings),
+        settingsSpec: { base_profile: { default: 'survival' } },
+        settingsAgent: null, originalSettings: null, profileDefaults: {}, settingsAsked: 0,
+        byId: (id) => els[id],
+        buildSettingsForm() {}, onSettingsInput() {}, settingsAgentOffline: () => false,
+        settingsDialog: { opened: 0, showModal() { this.opened++; } },
+        refusals: [],
+        showRefusal: (name, error) => scope.refusals.push([name, error]),
+    };
+    pageFunctions(html, ['askSettings', 'openAgentSettings'], scope);
+    return scope;
+}
+
+test('the settings dialog starts from the agent\'s settings as they are each time it opens', async () => {
+    const server_settings = { andy: { host: 'b.example', port: 1, profile: { name: 'andy', model: 'b-model', modes: { hunting: true } } } };
+    const page = settingsDialogPage(server_settings);
+    await page.openAgentSettings('andy');
+    assert.equal(page.originalSettings.profile.model, 'b-model');
+
+    // another session with an andy of its own was loaded, and the agent switched a mode by itself
+    server_settings.andy = { host: 'a.example', port: 2, profile: { name: 'andy', model: 'a-model', modes: { hunting: false } } };
+    await page.openAgentSettings('andy');
+    assert.equal(page.originalSettings.host, 'a.example');
+    assert.equal(page.originalSettings.profile.model, 'a-model');
+    assert.deepEqual(page.originalSettings.profile.modes, { hunting: false });
+    assert.equal(page.socket.sent.filter(([event]) => event === 'get-settings').length, 2);
+    assert.equal(page.settingsDialog.opened, 2);
+});
+
+test('settings that can\'t be read keep the dialog closed and say why on the card', async () => {
+    const page = settingsDialogPage({});
+    await page.openAgentSettings('gone');
+    assert.equal(page.settingsDialog.opened, 0);
+    assert.deepEqual(page.refusals, [['gone', "Agent 'gone' not found."]]);
+});
+
+test('the Save dialog fills in the world from the first agent\'s settings as they are now', async () => {
+    const server_settings = { andy: { host: 'a.example', port: 25570, minecraft_version: '1.21.8', auth: 'offline', profile: { name: 'andy' } } };
+    const filled = [];
+    const scope = {
+        socket: pageSocket(server_settings),
+        currentAgents: [{ name: 'andy' }],
+        sessionState: { name: null },
+        byId: () => ({ value: '', textContent: '', classList: { remove() {} }, focus() {} }),
+        fillWorld: (prefix, world) => filled.push([prefix, world]),
+        drawSaveWarn() {}, saveDialog: { open: false, showModal() {} }, sessionList: [],
+    };
+    pageFunctions(html, ['askSettings', 'openSaveDialog'], scope);
+    await scope.openSaveDialog();
+    assert.equal(filled[0][1].host, 'a.example');
+    server_settings.andy.host = 'b.example';
+    await scope.openSaveDialog();
+    assert.equal(filled[1][1].host, 'b.example');
+});
+
+test('each agents-status is drawn at once, in the order it came, with nothing asked of the MindServer', () => {
+    const drawn = [];
+    const socket = pageSocket({});
+    const scope = { socket, renderAgents: (agents) => drawn.push(agents.map(a => a.name)), drawSession() {} };
+    const { onAgentsStatus } = pageFunctions(html, ['onAgentsStatus'], scope);
+    onAgentsStatus([{ name: 'new_one' }, { name: 'old_one' }]);
+    onAgentsStatus([{ name: 'old_one' }]);
+    assert.deepEqual(drawn, [['new_one', 'old_one'], ['old_one']]);
+    assert.equal(socket.sent.length, 0);
+});
+
+test('a card\'s icons and view come from the agents\' status', () => {
+    const scope = { currentAgents: [{ name: 'andy', minecraft_version: '1.21.4', render_bot_view: true, in_game: true, viewerPort: 3000 }] };
+    const { iconUrls, viewerPortOf } = pageFunctions(html, ['iconUrls', 'viewerPortOf'], scope);
+    assert.match(iconUrls('stone', 'andy')[0], /\/1\.21\.4\//);
+    assert.equal(viewerPortOf(scope.currentAgents[0]), 3000);
+    assert.equal(viewerPortOf({ ...scope.currentAgents[0], render_bot_view: false }), null);
+    assert.doesNotMatch(html, /\bagentSettings\b(?!Form)/, 'the page keeps no copy of agents\' settings');
 });

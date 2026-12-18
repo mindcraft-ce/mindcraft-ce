@@ -29,7 +29,6 @@ test('hiding an agent\'s view disconnects its iframe from the viewer, and showin
         agentEl: (_name, part) => parts[part] ?? null,
         viewerPortOf: (a) => a?.in_game && a.render_bot_view ? a.viewerPort : null,
         viewWanted: (a) => a.in_game && a.view_on === true && a.render_bot_view,
-        agentSettings: { bot: { render_bot_view: true } },
         EYE: 'eye', EYE_OFF: 'eye-off',
         window: { location: { protocol: 'http:', hostname: 'localhost' } },
         Date,

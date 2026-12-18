@@ -337,6 +337,7 @@
 
         /* the agent's latest message, beside the History title */
         .inv-toggle .last { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .inv-toggle .last.error { color: var(--red); }
         .history { margin: 0 6px 6px; white-space: normal; padding: 6px 8px; max-height: 380px; overflow: auto; background: var(--panel); border-radius: 6px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.4; }
         .history-wrap[hidden] { display: none; }
         .history-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 8px 5px; font-size: 12px; color: var(--muted); }
@@ -890,7 +891,6 @@
         const socket = io({ path: window.location.pathname + 'socket.io' });
         const agentsEl = document.getElementById('agents');
         let settingsSpec = {};
-        const agentSettings = Object.create(null);
         const lastMessage = Object.create(null);
         const inventoryOpen = Object.create(null);
         const views = Object.create(null); // name -> { url, status, at }
@@ -912,14 +912,13 @@
         socket.on('connect', () => {
             setServerStatus('online');
             socket.emit('listen-to-agents');
-            Object.keys(agentSettings).forEach(name => delete agentSettings[name]);
         });
         socket.on('disconnect', () => setServerStatus('offline'));
         socket.on('connect_error', () => setServerStatus('offline'));
 
         // ---- item icons ----
         function iconUrls(item, agent) {
-            const version = agentSettings[agent]?.minecraft_version;
+            const version = currentAgents.find(a => a.name === agent)?.minecraft_version;
             const versions = [...new Set([version && version !== 'auto' ? String(version) : null, '1.21.8'].filter(Boolean))];
             // first the icon as the inventory draws it (a block as a little cube, a chest as a chest), rendered by
             // rendermite and served from its CDN. the plain textures after it are what shows offline, or for an item it lacks
@@ -954,7 +953,7 @@
         // CE's browser viewer is an iframe on port 3000+index when render_bot_view is on; the eye can hide/show it.
         // The agent reports viewer_available=false when the optional prismarine-viewer is missing or failed.
         function viewerPortOf(agent) {
-            return agent?.in_game && agentSettings[agent.name]?.render_bot_view === true
+            return agent?.in_game && agent.render_bot_view === true
                 && agent.viewer_available !== false && agent.viewerPort != null
                 ? agent.viewerPort : null;
         }
@@ -1307,11 +1306,12 @@
             layoutColumns();
         }
 
-        socket.on('agents-status', async (agents) => {
-            await Promise.all(agents.filter(a => !agentSettings[a.name]).map(a => fetchAgentSettings(a.name)));
+        // drawn as it comes, with nothing to wait for, so each update is drawn in the order it was sent
+        function onAgentsStatus(agents) {
             renderAgents(agents);
             drawSession();
-        });
+        }
+        socket.on('agents-status', onAgentsStatus);
 
         // ---- the session ----
         // The agents and all they have on disk, saved under a name and loaded again later. The MindServer does the
@@ -1356,10 +1356,12 @@
             if (!byId(prefix + 'Auth').value) byId(prefix + 'Auth').value = 'offline';
         }
 
-        function openSaveDialog() {
-            const first = agentSettings[currentAgents[0]?.name] ?? {};
+        async function openSaveDialog() {
+            // the world is the first agent's, as the MindServer has it now
+            const first = currentAgents[0] ? (await askSettings(currentAgents[0].name)).settings : null;
+            if (saveDialog.open) return; // clicked again while the first was asked for
             byId('saveName').value = sessionState.name ?? '';
-            fillWorld('save', first);
+            fillWorld('save', first ?? {});
             byId('saveStatus').textContent = '';
             byId('saveStatus').classList.remove('error');
             socket.emit('get-sessions', (res) => { sessionList = res?.sessions ?? []; drawSaveWarn(); });
@@ -1485,7 +1487,7 @@
         socket.on('bot-output', (name, message) => {
             lastMessage[name] = message;
             const el = agentEl(name, 'message');
-            if (el) { el.textContent = message; el.title = message; }
+            if (el) { el.textContent = message; el.title = message; el.classList.remove('error'); }
             if (historyOpen[name]) loadHistory(name);
         });
 
@@ -1764,7 +1766,7 @@
             if (eye) {
                 const available = !!port;
                 const on = !!agent?.view_on;
-                const unavailable = agent && agentSettings[name]?.render_bot_view === true && agent.viewer_available === false;
+                const unavailable = agent && agent.render_bot_view === true && agent.viewer_available === false;
                 if (eye.dataset.on !== String(on) || eye.disabled !== !available) {
                     eye.dataset.on = String(on);
                     eye.innerHTML = on ? EYE : EYE_OFF;
@@ -1826,6 +1828,14 @@
         }
 
         // ---- actions ----
+        // what the MindServer turned down for an agent, said on its card where its last message shows, until the
+        // agent says something new
+        function showRefusal(name, error) {
+            const el = agentEl(name, 'message');
+            if (!el) return;
+            el.textContent = el.title = error || 'The MindServer turned this down.';
+            el.classList.add('error');
+        }
         function restartAgent(n) { socket.emit('restart-agent', n); }
         function disconnectAgent(n) { socket.emit('stop-agent', n); }
         function startAgent(n, btn) {
@@ -1893,12 +1903,8 @@
         function setMode(n, mode, box) {
             box.disabled = true;
             socket.emit('set-mode', n, mode, box.checked, res => {
-                if (res?.modes) {
-                    // the mindserver keeps it in the profile so a restart does not undo it: keep this page's copy of the profile in step
-                    const profile = agentSettings[n] && (agentSettings[n].profile ??= {});
-                    if (profile) profile.modes = Object.fromEntries(res.modes.map(m => [m.name, m.on]));
-                    return applyModes(n, res.modes);
-                }
+                // the mindserver keeps it in the profile, so a restart does not undo it
+                if (res?.modes) return applyModes(n, res.modes);
                 // it did not take: put the box back as it was
                 if (box.isConnected) { box.disabled = false; box.checked = !box.checked; box.closest('.mode').title = res?.error || 'could not change it'; }
             });
@@ -2039,14 +2045,11 @@
         // ---- settings forms ----
         fetch('settings_spec.json').then(r => r.json()).then(spec => { settingsSpec = spec; });
 
-        function fetchAgentSettings(name) {
-            return new Promise((resolve) => {
-                if (agentSettings[name]) return resolve(agentSettings[name]);
-                socket.emit('get-settings', name, res => {
-                    if (res.settings) agentSettings[name] = res.settings;
-                    resolve(res.settings || null);
-                });
-            });
+        // an agent's settings as the MindServer has them now: {settings} or {error}. Asked for each time they are
+        // needed and not kept, since the MindServer changes them too (a mode the agent switched, a server it found)
+        // and a loaded session brings other agents under the same names
+        function askSettings(name) {
+            return new Promise(resolve => socket.emit('get-settings', name, res => resolve(res ?? { error: 'No answer.' })));
         }
 
         // builds one field per setting. values: current values, or the defaults
@@ -2200,7 +2203,7 @@
             createCopy = null;
             if (choice.startsWith(COPY)) {
                 const name = choice.slice(COPY.length);
-                const res = await new Promise(resolve => socket.emit('get-settings', name, resolve));
+                const res = await askSettings(name);
                 if (byId('create-base_profile').value !== choice) return; // another was picked while this one was asked for
                 if (!res?.settings) return setCreateStatus(res?.error || `Could not read ${name}`, true);
                 const settings = res.settings;
@@ -2284,7 +2287,7 @@
             createCopy = null;
             // a new agent joins the server the first agent here is on, unless told otherwise
             const like = currentAgents[0];
-            const like_settings = like ? await fetchAgentSettings(like.name) : null;
+            const like_settings = like ? (await askSettings(like.name)).settings : null;
             const world = like ? { host: like.host ?? like_settings?.host, port: like.port ?? like_settings?.port,
                 auth: like_settings?.auth, minecraft_version: like_settings?.minecraft_version } : {};
             const value = (key) => world[key] ?? settingsSpec[key].default;
@@ -2479,13 +2482,18 @@
             }
             buildProfileForm();
         }
+        // the dialog starts from the settings as they are when it opens, so what Apply sends back is not older than that
+        let settingsAsked = 0;
         async function openAgentSettings(name) {
+            const asked = ++settingsAsked; // a second click before the first is answered: only the last one opens
+            const { settings, error } = await askSettings(name);
+            if (asked !== settingsAsked) return;
+            if (!settings) return showRefusal(name, error || `Could not read ${name}'s settings.`);
+            const res = await new Promise(resolve => socket.emit('get-profile-defaults', settings.base_profile ?? settingsSpec.base_profile?.default, settings.profile || {}, resolve));
+            if (asked !== settingsAsked) return;
             settingsAgent = name;
             byId('settingsTitle').textContent = name;
-            const settings = await fetchAgentSettings(name);
-            originalSettings = JSON.parse(JSON.stringify(settings || {}));
-            const base_profile = originalSettings.base_profile ?? settingsSpec.base_profile?.default;
-            const res = await new Promise(resolve => socket.emit('get-profile-defaults', base_profile, originalSettings.profile || {}, resolve));
+            originalSettings = settings;
             profileDefaults = res?.defaults || {};
             buildSettingsForm();
             byId('settingsAdvanced').open = byId('settingsPromptsBox').open = false;
@@ -2503,8 +2511,6 @@
             if (!settingsAgent) return;
             const edited = { profile: readProfileForm(), load_memory: originalSettings?.load_memory ?? settingsSpec.load_memory.default, ...readForm('agent-') };
             socket.emit('set-agent-settings', settingsAgent, edited, { start });
-            agentSettings[settingsAgent] = edited;
-            applyView(settingsAgent);
             settingsDialog.close();
         }
         // the profile as it is in the dialog, changes not yet applied included, as a file that Upload profile reads
