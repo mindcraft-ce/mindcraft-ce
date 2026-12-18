@@ -364,3 +364,21 @@ test('the session status is settled before a load or an end is answered', async 
         assert.equal(last?.[1], false, JSON.stringify(seen));
     }
 });
+
+test('a load sets aside the folders of the running agents it ends that are not in the session', async () => {
+    registerWithToken(settingsFor('jill'));
+    botFiles('jill', 'jill before the load');
+    write(path.join(botDir('kim'), 'memory.json'), JSON.stringify({ memory: 'kim, not running' }));
+    const loaded = await ask('load-session', { name: 'run' });
+    assert.equal(loaded.success, true, loaded.error);
+    assert.ok(!sessions.readSession('run').agents.some(agent => agent.name === 'jill'));
+    // jill's memory can't come back to a new agent of the same name: her folder is set aside, as an end with
+    // remove does
+    assert.equal(existsSync(botDir('jill')), false);
+    const aside = readdirSync(bots).filter(name => /^jill\.removed-\d+$/.test(name));
+    assert.equal(aside.length, 1);
+    assert.match(read(path.join(bots, aside[0], 'memory.json')), /jill before the load/);
+    assert.ok(loaded.set_aside.includes(aside[0]));
+    // a folder whose agent wasn't running is not the load's to touch
+    assert.match(read(path.join(botDir('kim'), 'memory.json')), /kim, not running/);
+});

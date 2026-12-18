@@ -383,9 +383,15 @@ test('a load reads and moves only the folders of the session\'s agents', { skip:
         const loaded = await ask('load-session', { name: 'only_its_own' });
         assert.equal(loaded.success, true, loaded.error);
         assert.match(read(path.join(bots, 'mover', 'memory.json')), /mover saved/);
-        assert.equal(loaded.set_aside.length, 1);
-        assert.match(loaded.set_aside[0], /^mover\.replaced-\d+$/);
-        assert.match(read(path.join(bots, loaded.set_aside[0], 'memory.json')), /mover since/);
+        const replaced = loaded.set_aside.filter(aside => /\.replaced-\d+$/.test(aside));
+        assert.equal(replaced.length, 1);
+        assert.match(replaced[0], /^mover\.replaced-\d+$/);
+        assert.match(read(path.join(bots, replaced[0], 'memory.json')), /mover since/);
+        // the rest are the folders of running agents the load ended, which are not in the session
+        for (const aside of loaded.set_aside.filter(aside => !replaced.includes(aside))) {
+            assert.match(aside, /\.removed-\d+$/);
+            assert.ok(!aside.startsWith('bystander.'), aside);
+        }
         assert.match(read(path.join(bots, 'bystander', 'memory.json')), /not part of any session/);
     } finally {
         chmodSync(path.join(bots, 'bystander', 'private'), 0o755);

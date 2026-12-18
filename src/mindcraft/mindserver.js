@@ -139,11 +139,13 @@ function savedAutosave(name) {
 
 /**
  * Sets aside what a load replaces, so that a failed load can put it back: the working folders of the session's
- * agents, moved aside whole by a rename (see sessions.setAsideAgents), which costs the same however big they are
- * and needs no room, and a copy of the firehose, beside it. Fills in `backup` as it goes: a step that throws
- * leaves in it all that was done before.
+ * agents (`names`), and of the running agents the load ends that are not in the session (`ended`), whose memory
+ * would otherwise come back to a new agent of the same name, as after an end with remove. Each is moved aside
+ * whole by a rename (see sessions.setAsideAgents), which costs the same however big it is and needs no room.
+ * The firehose is copied, beside it. Fills in `backup` as it goes: a step that throws leaves in it all that was
+ * done before.
  */
-function backupWorkingState(backup, names) {
+function backupWorkingState(backup, names, ended = []) {
     const info = firehoseInfo();
     backup.firehose = { file: info.file, id: info.id, copy: null };
     if (info.file && existsSync(info.file)) {
@@ -152,6 +154,7 @@ function backupWorkingState(backup, names) {
         backup.firehose.copy = copy;
     }
     sessions.setAsideAgents(names, 'replaced', backup.set_aside);
+    sessions.setAsideAgents(ended.filter(name => !names.includes(name)), 'removed', backup.set_aside);
 }
 
 /** Puts back what backupWorkingState set aside, after a failed load. */
@@ -226,10 +229,11 @@ Note from the user: ${note}` : LOADED_NOTE;
     session.loading = true;
     try {
         // the agents are stopped first, so that what they write as they exit is in what is set aside
-        await Promise.all(Object.keys(agent_connections).map(agent => agent_control.destroyAgentAndWait(agent)));
-        for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
+        const ended = Object.keys(agent_connections);
+        await Promise.all(ended.map(agent => agent_control.destroyAgentAndWait(agent)));
+        for (const agent of ended) delete agent_connections[agent];
         const names = target.agents.map(agent => agent.name);
-        backupWorkingState(backup, names);
+        backupWorkingState(backup, names, ended);
         backup.restored = names;
         const restored = restore_session(loaded);
         for (const group of Object.keys(bot_messages)) delete bot_messages[group];
