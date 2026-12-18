@@ -158,6 +158,7 @@ export async function craftRecipe(bot, itemName, num=1) {
      * Attempt to craft the given item name from a recipe. May craft many items.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {string} itemName, the item name to craft.
+     * @param {number} num, the number of times to craft the recipe, not the number of items: one craft of oak_planks makes 4. Defaults to 1.
      * @returns {Promise<boolean>} true if the recipe was crafted, false otherwise.
      * @example
      * await skills.craftRecipe(bot, "stick");

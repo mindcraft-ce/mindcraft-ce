@@ -32,3 +32,8 @@ test('the tool skills are described, and fightArchers documents its stay paramet
     assert.match(doc('skills.useToolOnBlock'), /@param \{Block\} block/);
     assert.match(doc('skills.fightArchers'), /@param \{boolean\} stay/);
 });
+
+test('craftRecipe says its count is of crafts, not of the items they make', () => {
+    const doc = getSkillDocs().find(entry => entry.split('\n')[0] === 'skills.craftRecipe') ?? '';
+    assert.match(doc, /@param \{number\} num, the number of times to craft the recipe/);
+});
