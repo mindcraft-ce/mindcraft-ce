@@ -1493,6 +1493,20 @@ export function outmatched(bot, enemy) {
     return RANGED_MOBS.includes(enemy.name) || !!archerInSight(bot, 16);
 }
 
+/**
+ * The creeper the bot should get away from before anything else, or null: one within 6 blocks that is closer
+ * than 5, has begun to swell, or that the bot has nothing to fight with. A hit only lights a creeper, and the
+ * blast goes round a shield to take the ground from under the bot. combat.js backs away from it, and defendSelf
+ * stops its fight for it, so that the back-away can start.
+ */
+export function creeperToFlee(bot) {
+    const creeper = world.getNearestEntityWhere(bot, entity => entity.name === 'creeper', 6);
+    if (!creeper) return null;
+    if (bot.entity.position.distanceTo(creeper.position) < 5 || mc.isLitCreeper(creeper)) return creeper;
+    // A minimal test bot may not have every method outmatched asks for; a real bot does.
+    try { return outmatched(bot, creeper) ? creeper : null; } catch (err) { return null; }
+}
+
 // ---- too many to fight on the ground: up a pillar, and fight from the top ----
 // What walks and hits, and how much one of them counts for. Three blocks up none of them reaches the bot, and
 // the ones that crowd the foot of the pillar are within its reach. Nothing here climbs, shoots, blows up or
@@ -1912,6 +1926,11 @@ export async function defendSelf(bot, range=9, retreat_health=0, target=null) {
     };
     let enemy = nextEnemy();
     while (enemy) {
+        if (creeperToFlee(bot)) {
+            await bot.pvp.stop();
+            log(bot, `Stopped fighting the ${enemy.name}: a creeper is too close.`);
+            return false;
+        }
         if (retreat_health && bot.health < retreat_health) {
             await bot.pvp.stop();
             log(bot, `Stopped fighting the ${enemy.name} at ${Math.round(bot.health)} health, too hurt to go on.`);
