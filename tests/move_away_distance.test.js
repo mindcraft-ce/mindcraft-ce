@@ -21,7 +21,7 @@ function botWithZombie({ zombie = true } = {}) {
         pathfinder: {
             setMovements() {}, stop() {},
             setGoal: goal => { goals.push(goal); bot.interrupt_code = true; },
-            getPathTo: async (movements, goal) => { searched.push(goal); return { path: [new Vec3(40, 64, 0)] }; },
+            getPathTo: (movements, goal) => { searched.push(goal); return { path: [new Vec3(40, 64, 0)] }; },
         },
         nearestEntity: match => (zombie && match(mob) ? mob : null),
     };

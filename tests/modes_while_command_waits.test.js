@@ -48,7 +48,7 @@ test('self_preservation cuts in on a fight while a command waits for the fight, 
     assert.equal(agent.actions.currentActionLabel, 'mode:self_defense');
 
     const ran = [];
-    const command = agent.actions.runAction('action:goToPlayer', async () => { ran.push('goToPlayer'); return true; }, { timeout: 0 });
+    const command = agent.actions.runAction('action:goToPlayer', () => { ran.push('goToPlayer'); return true; }, { timeout: 0 });
     await wait(30);
     assert.equal(agent.actions.waitingOn, 'self_defense', 'the command waits for the fight');
 
@@ -73,10 +73,10 @@ test('a mode ranked at or below the one a command waits for does not cut in', as
     const { agent, bot } = setup(t);
     void startFight(agent, bot);
     await wait(10);
-    const command = agent.actions.runAction('action:goToPlayer', async () => true, { timeout: 0 });
+    const command = agent.actions.runAction('action:goToPlayer', () => true, { timeout: 0 });
     await wait(30);
     let started = false;
-    const hunt = execute({ name: 'hunting' }, agent, async () => { started = true; });
+    const hunt = execute({ name: 'hunting' }, agent, () => { started = true; });
     await wait(30);
     assert.equal(started, false);
     assert.equal(agent.actions.currentActionLabel, 'mode:self_defense');
