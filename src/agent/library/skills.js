@@ -1006,7 +1006,7 @@ function arrivesSoon(bot, e) {
 /**
  * (y2e) True when something that hits by hand will be on the bot before an arrow could be let go and the sword
  * taken, or a witch or a pillager has the bot inside its own reach: standing there with a bow is a duel they win,
- * and the bot with a sword runs at them (meleeFight) as it does at an archer when it has no shield.
+ * and the bot with a sword runs at them as it does at an archer when it has no shield.
  */
 export function walkerArrives(bot) {
     const me = bot.entity.position;
@@ -1387,11 +1387,6 @@ async function duelRounds(bot, wanted = null, stay = false) {
 // ---- melee fighting --------------------------------------------------------------------------------------------
 
 const RANGED_MOBS = ['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'];
-const RUSH_FROM = 20;           // an archer is rushed under direct control from this far, with no shield
-const RUSH_WEAVE_OUTSIDE = 5;   // further than this from it, the rush slants to one side and the other
-const RUSH_WEAVE_MS = 900;
-const SPRINT_OUTSIDE = 3.6;     // the last blocks into any melee are sprinted down to this distance
-const CHASE_FROM = 12;          // (y1b) an animal that can do no harm is run at under direct control from this far
 
 /** Milliseconds between swings that hit at full strength with what is held. */
 function swingCooldown(bot) {
@@ -1412,20 +1407,6 @@ function safeToStand(bot, pos) {
     for (const b of [feet, head]) {
         if (b.boundingBox === 'block') return false;
         if (/lava|water|fire|cactus|berry|wither_rose|powder_snow|cobweb/.test(b.name)) return false;
-    }
-    return true;
-}
-
-/** True when the bot can walk straight to the entity over level safe ground and hit it on the way. */
-function clearWalk(bot, entity) {
-    const from = bot.entity.position, to = entity.position;
-    if (Math.abs(to.y - from.y) > 1.2) return false;
-    const delta = to.minus(from);
-    const steps = Math.max(1, Math.ceil(delta.norm() / 0.5));
-    for (let i = 1; i < steps; i++) {
-        const p = from.plus(delta.scaled(i / steps));
-        p.y = from.y + 0.01;
-        if (!safeToStand(bot, p)) return false;
     }
     return true;
 }
@@ -1684,219 +1665,6 @@ async function weaponInHand(bot) {
     try { await equipHighestAttack(bot); } catch (err) {/* the hand is busy: next swing */}
 }
 
-async function meleeFight(bot, pick, retreat_health = 0) {
-    let last_eat = 0;
-    let last_swing = bot._last_swing ?? 0;
-    let following = null, shield_up = false, last_pos = bot.entity.position.clone(), stuck_since = 0;
-    const lowerShield = () => { if (shield_up) { bot.deactivateItem(); shield_up = false; } };
-    const release = () => {
-        for (const c of ['forward', 'back', 'left', 'right', 'jump', 'sprint']) bot.setControlState(c, false);
-    };
-    const finish = (outcome) => {
-        release(); lowerShield();
-        bot.shielding_creeper = false;
-        if (following) { bot.pathfinder.setGoal(null); following = null; }
-        return outcome;
-    };
-    try {
-        while (true) {
-            if (bot.interrupt_code) return finish('interrupted');
-            if (retreat_health && bot.health < retreat_health) return finish('hurt');
-            const target = pick();
-            if (!target) return finish('done');
-            const me = bot.entity.position;
-            const dist = Math.hypot(target.position.x - me.x, target.position.z - me.z);
-            const dy = target.position.y - me.y;
-            const ranged = RANGED_MOBS.includes(target.name);
-            // (y1b) an animal that never hits back: no spacing to hold, nothing to back off from
-            const harmless = mc.isHarmless(target);
-            const now = Date.now();
-            bot.shielding_creeper = false;
-
-            // eat in the gaps of a fight: hungry with the enemy still far off, or hurt with it just out of reach
-            // never in an archer's sight: a meal is 1.6 s standing still, which is two arrows
-            if (bot.food < 20 && now - last_eat > 2500 && ((bot.food <= 17 && dist > 7) || (bot.health <= 9 && dist > 4.5)) && foodItem(bot) && !archerInSight(bot, 24)) {
-                release(); lowerShield();
-                if (following) { bot.pathfinder.setGoal(null); following = null; }
-                await eatNow(bot);
-                last_eat = Date.now();
-                continue;
-            }
-
-            // a creeper is not fought with a shield in the other hand: it is faced with the shield up until it has
-            // blown itself up, which the shield takes whole. hitting it means standing in its blast with the shield down
-            // (y2e) that is for a fuse the bot can not get away from: no room behind, or lit for most of a second and
-            // the creeper still within 5 blocks (the fuse burns a second and a half).
-            // Otherwise a creeper is fought with a shield as without one, below: hit and stepped back from. Standing
-            // behind the shield until it blew up left a crater every time, and the creeper was never killed
-            const fuse_lit = target.name === 'creeper' && (target.metadata?.[16] ?? -1) > 0;
-            if (!fuse_lit) target.lit_since = null;
-            else target.lit_since ??= now;
-            const room_behind = () => {
-                const away = new Vec3(me.x - target.position.x, 0, me.z - target.position.z);
-                const length = away.norm();
-                if (length < 0.1) return false;
-                return safeToStand(bot, me.plus(away.scaled(0.7 / length))) && safeToStand(bot, me.plus(away.scaled(1.4 / length)));
-            };
-            if (target.name === 'creeper' && dist <= 5 && Math.abs(dy) <= 2 && shieldInOffhand(bot) && fuse_lit && (now - target.lit_since > 800 || !room_behind())) {
-                if (following) { bot.pathfinder.setGoal(null); following = null; }
-                release();
-                bot.shielding_creeper = true;
-                await bot.lookAt(target.position.offset(0, (target.height ?? 1.7) * 0.8, 0), true);
-                if (!shield_up) { bot.activateItem(true); shield_up = true; }
-                // it only lights its fuse within 3 blocks, so step up to one that hangs back
-                bot.setControlState('forward', dist > 3.2 && safeToStand(bot, me.plus(new Vec3(-Math.sin(bot.entity.yaw), 0, -Math.cos(bot.entity.yaw)).scaled(0.8))));
-                last_pos = me.clone();
-                await new Promise(resolve => setTimeout(resolve, 50));
-                continue;
-            }
-
-            // without a shield a creeper is hit and stepped back from. its fuse is lit within 3 blocks, burns a
-            // second and a half, and goes out past 7: so with the fuse lit the bot backs off until it is out, and
-            // between swings it stands off beyond 4 blocks, coming in only for the blow
-            if (target.name === 'creeper' && Math.abs(dy) <= 3) { // (y2e) with a shield too
-                lowerShield();
-                const lit = (target.metadata?.[16] ?? -1) > 0;
-                const waiting = last_swing > 0 && now - last_swing < swingCooldown(bot) - 200;
-                if ((lit && dist < 7.5) || (waiting && dist < 4.2)) {
-                    if (following) { bot.pathfinder.setGoal(null); following = null; }
-                    await bot.lookAt(target.position.offset(0, (target.height ?? 1.7) * 0.8, 0), true);
-                    const yaw = bot.entity.yaw;
-                    const ahead = new Vec3(-Math.sin(yaw), 0, -Math.cos(yaw));
-                    const side = new Vec3(-ahead.z, 0, ahead.x);
-                    const can = (dir) => safeToStand(bot, me.plus(dir.scaled(0.7))) && safeToStand(bot, me.plus(dir.scaled(1.4)));
-                    const back = can(ahead.scaled(-1));
-                    const right = !back && can(side), left = !back && !right && can(side.scaled(-1));
-                    bot.setControlState('forward', false); bot.setControlState('sprint', false); bot.setControlState('jump', false);
-                    bot.setControlState('back', back); bot.setControlState('right', right); bot.setControlState('left', left);
-                    // nowhere to go: the only thing left is to kill it before it goes off
-                    if (dist <= 3.1 && now - last_swing >= swingCooldown(bot) && (!lit || (!back && !right && !left))) {
-                        await weaponInHand(bot);
-                        bot.attack(target);
-                        last_swing = bot._last_swing = Date.now();
-                    }
-                    last_pos = me.clone();
-                    await new Promise(resolve => setTimeout(resolve, 50));
-                    continue;
-                }
-            }
-
-            // (from m5c) an arrow is about to be let go at the bot from near: it is faced with the shield up until it
-            // has come. the shield is not held up otherwise: behind it the bot walks at a crawl, and the pathfinder
-            // does not face the archer
-            const arrow = shieldInOffhand(bot) ? nextArrow(bot) : null;
-            // with a walker in the bot's face as well, the shield is turned between the two so that it stops both; when
-            // they are to opposite sides the walker is fought on and the arrow taken: standing still lets the rest in
-            let shield_look = arrow ? headPoint(arrow.archer) : null;
-            const walker = arrow ? world.getNearestEntityWhere(bot, e => mc.isHostile(e) && !ARCHERS.includes(e.name) && e.name !== 'creeper', 3.5) : null;
-            if (walker) {
-                const a = Math.atan2(arrow.archer.position.x - me.x, arrow.archer.position.z - me.z);
-                let turn = Math.atan2(walker.position.x - me.x, walker.position.z - me.z) - a;
-                while (turn > Math.PI) turn -= 2 * Math.PI;
-                while (turn < -Math.PI) turn += 2 * Math.PI;
-                if (Math.abs(turn) > 2.4) shield_look = null;
-                else shield_look = me.offset(Math.sin(a + turn / 2) * 3, 1.6, Math.cos(a + turn / 2) * 3);
-            }
-            if (arrow && shield_look && arrow.due <= 700) {
-                if (following) { bot.pathfinder.setGoal(null); following = null; }
-                release();
-                await bot.lookAt(shield_look, true);
-                if (!shield_up) { bot.activateItem(true); shield_up = true; }
-                last_pos = me.clone();
-                await new Promise(resolve => setTimeout(resolve, 50));
-                continue;
-            }
-
-            // with nothing to stop an arrow, speed is the only defence against an archer: it is rushed under direct
-            // control from as far as the ground between is open, not walked up to
-            const exposed = ranged && !shieldInOffhand(bot);
-            if (dist > (exposed ? RUSH_FROM : harmless ? CHASE_FROM : 5) || !clearWalk(bot, target)) {
-                // too far or no straight way: let the pathfinder bring the bot in. swing anyway when something is in reach
-                // (y1b) the keys are let go once, when the pathfinder takes over, and are its own from then on. They
-                // used to be let go on every pass of this loop, 20 times a second and between two physics ticks: the
-                // pathfinder pressed forward after a tick, this let it go before the next, and the bot moved on the
-                // few ticks the two fell out of step, at under a block a second
-                if (following !== target) {
-                    release();
-                    bot.pathfinder.setMovements(new pf.Movements(bot));
-                    bot.pathfinder.setGoal(new pf.goals.GoalFollow(target, 2), true);
-                    following = target;
-                }
-                lowerShield();
-                if (dist <= 3.2 && Math.abs(dy) <= 2.5 && now - last_swing >= swingCooldown(bot)) {
-                    await weaponInHand(bot);
-                    await bot.lookAt(target.position.offset(0, (target.height ?? 1.8) * 0.8, 0), true);
-                    bot.attack(target);
-                    last_swing = bot._last_swing = Date.now();
-                }
-            }
-            else {
-                if (following) { bot.pathfinder.setGoal(null); following = null; }
-                lowerShield();
-                await bot.lookAt(target.position.offset(0, (target.height ?? 1.8) * 0.8, 0), true);
-                // hold the enemy between 2.4 and 2.9 blocks: inside the bot's reach of 3, outside a zombie's
-                const yaw = bot.entity.yaw;
-                const ahead = new Vec3(-Math.sin(yaw), 0, -Math.cos(yaw));
-                const side = new Vec3(-ahead.z, 0, ahead.x);
-                const can = (dir, d) => safeToStand(bot, me.plus(dir.scaled(d))) ;
-                let forward = false, back = false, left = false, right = false, sprint = false;
-                if (exposed) {
-                    // an archer backs off from whoever comes close and does not hit back by hand, so there is no
-                    // spacing to hold: stay on it. far off, run in at a slant that changes side, since it shoots at
-                    // where the bot is. close, with a second archer in sight, get behind the one being fought
-                    forward = dist > 1.8 && can(ahead, 0.8);
-                    sprint = dist > 3.2;
-                    let want = 0; // 1 is to the bot's right
-                    if (dist > RUSH_WEAVE_OUTSIDE) want = Math.floor(now / RUSH_WEAVE_MS) % 2 ? 1 : -1;
-                    else {
-                        const other = archerInSight(bot, 24, target);
-                        if (other) {
-                            const away = target.position.minus(other.position); away.y = 0;
-                            if (away.norm() > 0.5) {
-                                const shadow = target.position.plus(away.normalize().scaled(2.2));
-                                const across = shadow.minus(me).dot(side);
-                                if (Math.abs(across) > 0.4) want = across > 0 ? 1 : -1;
-                            }
-                        }
-                    }
-                    if (want > 0) right = can(side, 0.8);
-                    else if (want < 0) left = can(side.scaled(-1), 0.8);
-                }
-                else if (harmless) {
-                    // (y1b) run it down and stay on it: an animal that is hit bolts, faster than a walk, and comes
-                    // to a stop a few blocks on. The sprint is let go inside reach, since a blow struck at a
-                    // sprint throws it twice as far
-                    forward = dist > 1.7 && can(ahead, 0.8);
-                    sprint = dist > 2.8;
-                }
-                else if (dist > 2.9) { forward = can(ahead, 0.8); sprint = dist > SPRINT_OUTSIDE; }
-                else if (dist < 2.4) {
-                    if (can(ahead.scaled(-1), 0.7) && can(ahead.scaled(-1), 1.4)) back = true;
-                    else if (can(side, 0.7) && can(side, 1.4)) right = true;         // side is to the bot's right
-                    else if (can(side.scaled(-1), 0.7) && can(side.scaled(-1), 1.4)) left = true;
-                }
-                bot.setControlState('forward', forward); bot.setControlState('back', back);
-                bot.setControlState('left', left); bot.setControlState('right', right);
-                bot.setControlState('sprint', sprint && forward);
-                // hop over a low step in the way
-                const moved = me.distanceTo(last_pos) > 0.05;
-                if (forward && !moved) { if (!stuck_since) stuck_since = now; } else stuck_since = 0;
-                bot.setControlState('jump', !!(forward && stuck_since && now - stuck_since > 250));
-                if (dist <= 3.1 && now - last_swing >= swingCooldown(bot)) {
-                    await weaponInHand(bot);
-                    bot.attack(target);
-                    last_swing = bot._last_swing = Date.now();
-                }
-            }
-            last_pos = me.clone();
-            await new Promise(resolve => setTimeout(resolve, 50));
-        }
-    } catch (err) {
-        console.log('meleeFight error:', err?.message ?? err);
-        return finish(bot.interrupt_code ? 'interrupted' : 'done');
-    }
-}
-
 function archersAbout(bot, range = 36) {
     const me = bot.entity.position;
     return world.getNearbyEntities(bot, Infinity)
@@ -2009,8 +1777,8 @@ export async function attackEntity(bot, entity, kill=true) {
 
     pauseMode(bot, 'self_defense');
     pauseMode(bot, 'aggression');
-    // Ranged and flying targets, and bots without the pvp plugin, use the direct combat helpers. A plain melee
-    // kill keeps the pvp plugin loop CE pinned its sight/death semantics and tests on.
+    // Ranged and flying targets are fought with the bow. A melee kill goes through the pvp plugin's loop, which
+    // every bot loads (initBot).
     const ranged_target = hasBow(bot) && !(mc.isHarmless(entity) && hasMeleeWeapon(bot))
         && (ARCHERS.includes(entity.name) || FLYERS.includes(entity.name) || aloft(bot, entity) || !hasMeleeWeapon(bot));
     if (ranged_target) {
@@ -2052,26 +1820,6 @@ export async function attackEntity(bot, entity, kill=true) {
             return false;
         }
         await equipHighestAttack(bot);
-    }
-
-    if (!bot.pvp?.attack) {
-        // No pvp plugin: fight directly with the melee helper.
-        const pick = () => {
-            const creeper = world.getNearestEntityWhere(bot, e => e.name === 'creeper' && Math.abs(e.position.y - bot.entity.position.y) < 3, 6);
-            if (creeper) return creeper;
-            const near = world.getNearestEntityWhere(bot, e => mc.isHostile(e) && Math.abs(e.position.y - bot.entity.position.y) < 2.5, 4.5);
-            if (near) return near;
-            const archer = archersInSight(bot, 10).find(e => Math.abs(e.position.y - bot.entity.position.y) < 3);
-            if (archer) return archer;
-            return entityAlive(bot, entity) && bot.entity.position.distanceTo(entity.position) < 48 ? entity : null;
-        };
-        const outcome = await meleeFight(bot, pick, 0);
-        if (outcome !== 'done' || bot.interrupt_code) return false;
-        log(bot, `Successfully killed ${entity.username || entity.name}.`);
-        if (!world.getNearestEntityWhere(bot, e => mc.isHostile(e) && !mc.isHarmless(e), 10)) {
-            await pickupNearbyItems(bot);
-        }
-        return true;
     }
 
     // Whether the bot knows of the mob (null when it doesn't), and if so whether it is the live mob in view
@@ -2125,7 +1873,7 @@ export async function defendSelf(bot, range=9, retreat_health=0) {
     let enemy = world.getNearestEntityWhere(bot, shouldFight, range);
     while (enemy) {
         if (retreat_health && bot.health < retreat_health) {
-            await bot.pvp?.stop?.();
+            await bot.pvp.stop();
             log(bot, `Stopped fighting the ${enemy.name} at ${Math.round(bot.health)} health, too hurt to go on.`);
             return false;
         }
@@ -2152,7 +1900,7 @@ export async function defendSelf(bot, range=9, retreat_health=0) {
             return false;
         }
     }
-    await bot.pvp?.stop?.();
+    await bot.pvp.stop();
     if (attacked)
         log(bot, `Successfully defended self.`);
     else
