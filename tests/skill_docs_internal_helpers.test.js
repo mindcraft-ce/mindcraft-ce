@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CC0-1.0
 // The skill docs the model reads are taken from the /** ... **/ block inside each exported function of
 // skills.js and world.js. Helpers that modes and other skills call (the bot's air, where it died, whether a
-// block holds water) are not skills to call from generated code, and are kept out of the docs. A doc block
-// closed the ordinary way, with */, used to come out as the function's own first line.
+// block holds water) are not skills to call from generated code, and are kept out of the docs. A block closed
+// the ordinary way, with */, is not a skill doc: it would be read on into the function's own source.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getSkillDocs, getSkillSignatures } from '../src/agent/library/index.js';
