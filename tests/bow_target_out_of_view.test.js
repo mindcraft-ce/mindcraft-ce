@@ -1,0 +1,69 @@
+// A bow fight against a mob the bot can't see right now. Under a provider that answers from sight, a mob that
+// just slipped out of view comes back as a stand-in (a different object with the same id), and one out of view
+// for longer isn't in the list at all. Neither is dead: the fight is not claimed as a kill.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import Vec3 from 'vec3';
+import { attackEntity } from '../src/agent/library/skills.js';
+import { setWorldQueries } from '../src/agent/library/world_queries.js';
+import settings from '../settings.js';
+
+const require = createRequire(import.meta.url);
+
+// A bot with a bow and arrows and no sword, on open ground, 8 blocks from the mob.
+function archerBot(target) {
+    const bow = { name: 'bow', type: 1, count: 1 };
+    const arrows = { name: 'arrow', type: 2, count: 32 };
+    const bot = {
+        registry: require('prismarine-registry')(settings.minecraft_version),
+        username: 'andy', output: '', interrupt_code: false,
+        entity: { id: 0, position: new Vec3(0, 64, 0), eyeHeight: 1.62 },
+        entities: { [target.id]: target },
+        heldItem: bow,
+        inventory: { items: () => [bow, arrows], slots: {} },
+        shots: 0,
+        equip: async () => {},
+        look: async () => {},
+        activateItem() {},
+        deactivateItem() { this.shots++; },
+        blockAt: position => ({ name: 'air', position, boundingBox: 'empty' }),
+        pathfinder: { setMovements() {}, stop() {}, goto: async () => {} },
+        nearestEntity: () => null,
+    };
+    return bot;
+}
+
+const zombie = () => ({ id: 5, type: 'hostile', name: 'zombie', height: 1.95, position: new Vec3(8, 64, 0) });
+const standInFor = mob => Object.freeze(Object.create(mob, { position: { value: mob.position.clone() } }));
+
+test('a mob seen as a stand-in is still alive: the bot shoots at it before it claims a kill', async t => {
+    const target = zombie();
+    const standIn = standInFor(target);
+    let dead = false;
+    setWorldQueries({ entities: bot => (dead ? [bot.entity] : [bot.entity, standIn]) });
+    t.after(() => setWorldQueries(null));
+    const bot = archerBot(target);
+    // the first arrow kills it: the server takes it away
+    const loose = bot.deactivateItem;
+    bot.deactivateItem = function () {
+        loose.call(this);
+        dead = true;
+        target.isValid = false;
+        delete bot.entities[target.id];
+    };
+    assert.equal(await attackEntity(bot, target, true), true);
+    assert.equal(bot.shots, 1, 'an arrow was loosed');
+    assert.match(bot.output, /Successfully killed zombie\./);
+});
+
+test('a mob out of view, still tracked by the server, is not claimed as killed', async t => {
+    const target = zombie();
+    setWorldQueries({ entities: bot => [bot.entity] });
+    t.after(() => setWorldQueries(null));
+    const bot = archerBot(target);
+    assert.equal(await attackEntity(bot, target, true), false);
+    assert.equal(bot.shots, 0);
+    assert.doesNotMatch(bot.output, /Successfully killed/);
+    assert.match(bot.output, /Lost sight of zombie; it may still be alive\./);
+});

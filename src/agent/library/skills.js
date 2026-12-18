@@ -726,14 +726,28 @@ export function hasMeleeWeapon(bot) {
     return (bot.inventory?.items?.() ?? []).some(i => i.name.includes('sword') || (i.name.includes('axe') && !i.name.includes('pickaxe')));
 }
 
-function entityAlive(bot, entity) {
-    if (!entity || entity.isValid === false) return false;
-    const near = world.getNearbyEntities(bot, 128);
-    if (!near.includes(entity)) return false;
+/**
+ * True for an entity that is dead, or gone from the server: what a fight with it can claim as a kill. One the bot
+ * can't see right now is not dead.
+ */
+function entityDead(bot, entity) {
+    if (!entity || entity.isValid === false) return true;
+    if (bot.entities && !bot.entities[entity.id]) return true; // the server took it away
     // (y1b) a mob is dead at the blow that takes its health to nothing, and has dropped what it drops. The server
     // takes it away a second later, when it has fallen over: a second that used to be spent swinging at it
     const health = entity.type === 'player' ? null : entity.metadata?.[9];
-    return !(typeof health === 'number' && health <= 0);
+    return typeof health === 'number' && health <= 0;
+}
+
+/**
+ * True for an entity that is alive and that the bot knows of: something to go on fighting. Looked up by id, since
+ * a provider may hand out a stand-in for a mob that just slipped out of view, which is another object for the
+ * same mob. False both for one that is dead and for one the bot has lost track of (entityDead tells them apart).
+ */
+function entityAlive(bot, entity) {
+    if (!entity || entity.isValid === false) return false;
+    if (!world.getNearbyEntities(bot, 128).some(known => known.id === entity.id)) return false;
+    return !entityDead(bot, entity);
 }
 
 /** The look direction that lands a fully drawn arrow on a point, or null when it is out of reach. */
@@ -859,8 +873,8 @@ async function shootArrow(bot, entity) {
 }
 
 /**
- * Fights an entity with the bow until it is dead, it comes into sword reach, the arrows run out or no shot can be made.
- * Returns 'dead', 'close', 'interrupted' or 'blocked'.
+ * Fights an entity with the bow until it is dead, it comes into sword reach, the arrows run out, no shot can be made
+ * or the bot loses track of it. Returns 'dead', 'close', 'interrupted', 'blocked' or 'lost'.
  */
 async function shootUntilDead(bot, entity, melee_range = 0, look_for_shot = true) {
     let blocked = 0;
@@ -883,7 +897,7 @@ async function shootUntilDead(bot, entity, melee_range = 0, look_for_shot = true
         blocked = 0;
         await shootArrow(bot, entity);
     }
-    return 'dead';
+    return entityDead(bot, entity) ? 'dead' : 'lost';
 }
 
 // ---- fighting archers ------------------------------------------------------------------------------------------
@@ -2004,7 +2018,7 @@ export async function attackEntity(bot, entity, kill=true) {
         if (ARCHERS.includes(entity.name)) {
             const duel = await duelRounds(bot, entity);
             if (duel === 'interrupted' || bot.interrupt_code) return false;
-            if (!entityAlive(bot, entity)) {
+            if (entityDead(bot, entity)) {
                 log(bot, `Successfully killed ${entity.name}.`);
                 return true;
             }
@@ -2021,6 +2035,10 @@ export async function attackEntity(bot, entity, kill=true) {
         const reachable = melee && await world.isClearPath(bot, entity);
         const outcome = await shootUntilDead(bot, entity, reachable ? 7 : 0, !melee);
         if (outcome === 'interrupted') return false;
+        if (outcome === 'lost') {
+            log(bot, `Lost sight of ${entity.username || entity.name}; it may still be alive.`);
+            return false;
+        }
         if (outcome === 'dead') {
             log(bot, `Successfully killed ${entity.name}.`);
             if (mc.isHarmless(entity) && !world.getNearestEntityWhere(bot, e => mc.isHostile(e) && !mc.isHarmless(e), 16)) {
