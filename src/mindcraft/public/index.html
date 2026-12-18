@@ -1280,6 +1280,7 @@
             const prev = Object.fromEntries(currentAgents.map(a => [a.name, a]));
             currentAgents = inOrder(agents);
             if (!agents.length) {
+                historyBoxes.disconnect();
                 agentsEl.innerHTML = `<div class="empty-state">No agents<button class="primary" onclick="openCreateDialog()">New agent</button></div>`;
                 return;
             }
@@ -1291,8 +1292,11 @@
                 if (old && !changed) { applyView(agent.name); continue; }
                 delete commandSpecs[agent.name]; // a restart can change which commands it has
                 const draft = old ? agentEl(agent.name, 'input')?.value : '';
+                const old_history = agentEl(agent.name, 'history');
+                if (old_history) historyBoxes.unobserve(old_history);
                 if (old) old.outerHTML = cardHTML(agent);
                 else agentsEl.insertAdjacentHTML('beforeend', cardHTML(agent));
+                historyBoxes.observe(agentEl(agent.name, 'history'));
                 if (draft && agentEl(agent.name, 'input')) agentEl(agent.name, 'input').value = draft;
                 if (window.lastStates?.[agent.name]) applyState(agent.name, window.lastStates[agent.name]);
                 applyView(agent.name);
@@ -1301,6 +1305,9 @@
             for (const el of [...agentsEl.querySelectorAll('[data-agent]')]) {
                 const name = el.dataset.agent;
                 if (!agents.find(a => a.name === name)) {
+                    const history = el.querySelector('[data-part="history"]');
+                    if (history) historyBoxes.unobserve(history);
+                    delete historyFromEnd[name];
                     el.remove();
                     delete inventoryOpen[name];
                     delete minimized[name];
@@ -1596,16 +1603,14 @@
                 if (!box) return;
                 const key = JSON.stringify([readableCommands, res?.error ?? [res?.system_prompt, res?.turns]]);
                 if (box.dataset.key === key) { showTyping(n); return; }
-                const first = box.dataset.key === undefined;
+                if (box.dataset.key === undefined) historyFromEnd[n] = 0; // a new box opens on the newest
                 box.dataset.key = key;
                 if (res?.error || !res?.turns) { box.innerHTML = `<span class="none">${esc(res?.error || 'no history')}</span>`; return; }
                 // stays on the newest unless scrolled up to read, and then stays where it was read from the end
-                const fromEnd = box.scrollHeight - box.scrollTop;
-                const atEnd = first || fromEnd - box.clientHeight < 30;
                 const prompt = res.system_prompt ? `<details class="turn prompt" ${promptOpen[n] ? 'open' : ''} ontoggle='promptOpen[${esc(JSON.stringify(n))}] = this.open'><summary class="who">system prompt</summary>${esc(res.system_prompt)}</details>` : '';
                 box.innerHTML = prompt + (res.turns.length ? res.turns.map(t => turnHTML(n, t)).join('')
                     : '<span class="none">nothing in context yet</span>');
-                box.scrollTop = atEnd ? box.scrollHeight : box.scrollHeight - fromEnd;
+                placeHistory(n);
                 showTyping(n);
             });
         }
@@ -1617,10 +1622,33 @@
             const bubble = box.querySelector('.typing');
             if (!thinkingNow[n]) { bubble?.remove(); return; }
             if (bubble) return;
-            const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
             box.insertAdjacentHTML('beforeend', `<div class="turn assistant typing" title="Waiting for the model"><span class="who">${esc(n)}</span><span class="dots"><i></i><i></i><i></i></span></div>`);
-            if (atEnd) box.scrollTop = box.scrollHeight;
+            if (!historyFromEnd[n]) placeHistory(n);
         }
+        // How far each agent's history is scrolled up from its newest turn, 0 at the end. It is kept here as the box
+        // is scrolled, not read from the box when needed: a box that is hidden (its section closed, its card
+        // minimized or showing only its view) loses its place and reads as scrolled to the top
+        const historyFromEnd = {};
+        function placeHistory(n) {
+            const box = agentEl(n, 'history');
+            if (!box || !box.clientHeight) return; // hidden: placed when it shows again
+            box.scrollTop = box.scrollHeight - box.clientHeight - (historyFromEnd[n] ?? 0);
+        }
+        // a scroll in a history box that is showing, by the user or by placeHistory
+        function onHistoryScroll(event) {
+            const box = event.target;
+            if (box.dataset?.part !== 'history' || !box.clientHeight) return;
+            const away = box.scrollHeight - box.scrollTop - box.clientHeight;
+            historyFromEnd[box.closest('article[data-agent]').dataset.agent] = away < 30 ? 0 : away;
+        }
+        agentsEl.addEventListener('scroll', onHistoryScroll, true); // scroll events don't bubble: caught on the way down
+        // a history box that shows again, or changes size, goes back to where it was read
+        function onHistoryResize(entries) {
+            for (const entry of entries) {
+                if (entry.target.clientHeight) placeHistory(entry.target.closest('article[data-agent]')?.dataset.agent);
+            }
+        }
+        const historyBoxes = new ResizeObserver(onHistoryResize);
         function toggleHistory(n) {
             historyOpen[n] = !historyOpen[n];
             const box = agentEl(n, 'historyWrap');
