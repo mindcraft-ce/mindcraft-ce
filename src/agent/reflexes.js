@@ -5,6 +5,7 @@
 import { Vec3 } from 'vec3';
 import { onTick } from '../utils/tick.js';
 import { worldQueries } from './library/world_queries.js';
+import { onActionCleanup } from './action_context.js';
 
 // Every entity and local block lookup goes through the fair-play provider, like the modes and skills do.
 const knownEntities = bot => worldQueries().entities(bot);
@@ -33,10 +34,38 @@ function reflexOn(bot, mode) {
     try { return bot.modes.isOn(mode); } catch (err) { return false; }
 }
 
+// Reflexes an action can pause by name, as it pauses a mode: one that stands the bot in a hollow block on purpose
+// pauses 'hollow_blocks'. The pause lasts until the action ends (or until unpauseReflex), so an action that is
+// stopped can not leave a reflex off.
+const PAUSABLE = ['hollow_blocks'];
+const pausedReflexes = new WeakMap(); // bot -> Set of paused reflex names
+function reflexNamed(name) {
+    if (!PAUSABLE.includes(name)) throw new Error(`Unknown reflex "${name}".`);
+    return name;
+}
+
+/** Pauses a reflex for the action that is running, or until unpauseReflex when no action is. */
+export function pauseReflex(bot, name) {
+    reflexNamed(name);
+    let paused = pausedReflexes.get(bot);
+    if (!paused) pausedReflexes.set(bot, paused = new Set());
+    paused.add(name);
+    onActionCleanup(bot, () => unpauseReflex(bot, name));
+}
+
+export function unpauseReflex(bot, name) {
+    pausedReflexes.get(bot)?.delete(reflexNamed(name));
+}
+
+function reflexPaused(bot, name) {
+    return pausedReflexes.get(bot)?.has(name) ?? false;
+}
+
 // (x1b) Out of a hollow block. A composter, a cauldron and a hopper are open boxes: a bot that walks or falls on
 // to one is inside it, on a floor a little above its bottom, with walls it can not walk through. The pathfinder
 // does not plan a step on to one any more, but a bot can still be knocked or dropped into one, or start in one.
-// Whenever its feet are in one it jumps and walks out over the side that is open, whatever else is steering it.
+// Whenever its feet are in one it jumps and walks out over the side that is open, whatever else is steering it,
+// unless the action that is running has paused it.
 // Nearly always this returns at its first test: one block type looked up a tick.
 const HOLLOW = ['composter', 'cauldron', 'water_cauldron', 'lava_cauldron', 'powder_snow_cauldron', 'hopper'];
 const HOLLOW_SET = new Set(HOLLOW);
@@ -44,18 +73,22 @@ function watchHollows(bot) {
     let way_out = null; // { x, z } the cell it is leaving by, while it is getting out
     const cell = new Vec3(0, 0, 0);
     const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    // Whatever stops it steering, it lets go of the keys it was holding, or the next action walks with them down.
+    const letGo = () => {
+        if (!way_out) return;
+        way_out = null;
+        bot.setControlState('jump', false);
+        bot.setControlState('forward', false);
+    };
     onTick(bot, 'hollow blocks', () => {
-        if (!reflexOn(bot, 'self_preservation')) return;
+        if (!reflexOn(bot, 'self_preservation') || reflexPaused(bot, 'hollow_blocks')) return letGo();
         const entity = bot.entity;
-        if (!entity) return;
+        if (!entity) return letGo();
         const pos = entity.position;
         cell.set(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
         const here = localBlock(bot, cell);
-        if (!here || !HOLLOW_SET.has(here.name)) {
-            if (way_out) { way_out = null; bot.setControlState('jump', false); bot.setControlState('forward', false); }
-            return;
-        }
-        if (bot.game?.gameMode === 'creative' || bot.game?.gameMode === 'spectator') return;
+        if (!here || !HOLLOW_SET.has(here.name)) return letGo();
+        if (bot.game?.gameMode === 'creative' || bot.game?.gameMode === 'spectator') return letGo();
         if (!way_out) {
             // a side with room over it for the bot, and nothing bad to come down in
             const free = (x, y, z) => { const block = localBlock(bot, new Vec3(x, y, z)); return !!block && block.boundingBox !== 'block'; };
