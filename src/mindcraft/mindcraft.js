@@ -181,9 +181,21 @@ export async function destroyAgentAndWait(agentName) {
     // same wait, and a create with the same name cannot start while it is still dying.
     try {
         await agentProcess.stopAndWait();
-    } finally {
-        if (agent_processes[agentName] === agentProcess) delete agent_processes[agentName];
+    } catch (err) {
+        const child = agentProcess.process;
+        if (!child || (child.exitCode === null && child.signalCode === null)) {
+            // A timeout is not proof that the process exited. Keep the entry until it really does, so a
+            // session restore or same-name replacement cannot start writing beside the old process.
+            if (child) {
+                child.once?.('exit', () => {
+                    if (agent_processes[agentName] === agentProcess) delete agent_processes[agentName];
+                });
+            }
+            throw err;
+        }
+        // It exited while the timeout was firing: confirmed gone, so fall through and drop the entry.
     }
+    if (agent_processes[agentName] === agentProcess) delete agent_processes[agentName];
 }
 
 export function shutdown() {

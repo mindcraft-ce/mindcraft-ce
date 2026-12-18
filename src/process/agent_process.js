@@ -159,16 +159,20 @@ export class AgentProcess {
         child.once('exit', () => clearTimeout(killTimer));
     }
 
-    /** Stops the process and waits until it is gone, for at most this long. */
+    /** Stops the process and waits until it is gone, for at most this long. Rejects if it is still alive. */
     async stopAndWait(ms = this.stop_grace_ms + 1000) {
         const child = this.process;
         if (!child || child.exitCode !== null || child.signalCode !== null) {
             this.running = false;
             return;
         }
-        await new Promise(resolve => {
-            const timer = setTimeout(resolve, ms);
-            child.once('exit', () => { clearTimeout(timer); resolve(); });
+        await new Promise((resolve, reject) => {
+            const onExit = () => { clearTimeout(timer); resolve(); };
+            const timer = setTimeout(() => {
+                child.off?.('exit', onExit);
+                reject(new Error(`Agent ${this.name} did not stop within ${ms} ms.`));
+            }, ms);
+            child.once('exit', onExit);
             this.stop();
         });
     }

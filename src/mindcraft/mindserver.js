@@ -43,7 +43,7 @@ const bot_messages = Object.create(null);
 
 // The session: the agents and all they have on disk, saved under a name (see sessions.js). `name` is the save the
 // work in progress belongs to, null until it is saved or one is loaded.
-const session = { name: null, saved: null, world: null, autosave: false, busy: false };
+const session = { name: null, saved: null, world: null, autosave: false, busy: false, loading: false };
 const WAKE_MESSAGE = 'Your session was loaded from a save. Carry on from where you left off.';
 const LOADED_NOTE = 'Your session was loaded from a save. Time has passed since your last turn, and the world may have changed.';
 let autosave_ms = 30000;
@@ -51,7 +51,16 @@ let autosave_timer = null;
 let agent_control = mindcraft; // what starts and stops agent processes. A test puts a stand-in here
 let restore_session = sessions.restoreSession; // a test can inject a restore failure here
 const pending_agent_ops = new Set(); // names with an in-flight create/destroy
-const worldOf = (settings) => ({ host: settings?.host, port: settings?.port, minecraft_version: settings?.minecraft_version, auth: settings?.auth });
+const WORLD_KEYS = ['host', 'port', 'minecraft_version', 'auth'];
+const worldOf = (settings) => cleanWorld(settings);
+function cleanWorld(world) {
+    if (!world || typeof world !== 'object' || Array.isArray(world)) return {};
+    const clean = {};
+    for (const key of WORLD_KEYS) {
+        if (world[key] !== undefined) clean[key] = world[key];
+    }
+    return clean;
+}
 const sessionStatus = () => ({ name: session.name, saved: session.saved, autosave: session.autosave, busy: session.busy });
 
 const BASE_PROFILES = ['survival', 'assistant', 'creative', 'god_mode'];
@@ -93,6 +102,7 @@ function emitToControl(event, ...args) {
 
 /** Saves all the agents as the session of this name. `world` is where they are, the first agent's server if not given. */
 function saveSessionNow(name, world = null) {
+    if (pending_agent_ops.size > 0) throw new Error('An agent operation is in progress.');
     // connected: not stopped by hand. Not whether it is in the game this moment, which a restart or the MindServer
     // closing would get wrong
     const agents = Object.keys(agent_connections).map(agent => ({
@@ -100,7 +110,7 @@ function saveSessionNow(name, world = null) {
         settings: agent_connections[agent].settings,
         connected: !agent_connections[agent].stopped,
     }));
-    world ??= agents.length ? worldOf(agents[0].settings) : session.world;
+    world = cleanWorld(world ?? (agents.length ? worldOf(agents[0].settings) : session.world));
     const firehose = firehoseInfo();
     // a session that was not the one in use autosaves from here on, unless it was saved with autosave off
     const taken_up = name !== session.name;
@@ -125,12 +135,12 @@ function backupWorkingState() {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-load-'));
     const botsBackup = path.join(dir, 'bots');
     const hasBots = existsSync(sessions.dirs.bots);
-    if (hasBots) cpSync(sessions.dirs.bots, botsBackup, { recursive: true, verbatimSymlinks: true });
+    if (hasBots) cpSync(sessions.dirs.bots, botsBackup, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
     const info = firehoseInfo();
     let firehoseBackup = null;
     if (info.file && existsSync(info.file)) {
         firehoseBackup = path.join(dir, 'firehose.jsonl');
-        cpSync(info.file, firehoseBackup);
+        cpSync(info.file, firehoseBackup, { preserveTimestamps: true });
     }
     return { dir, botsBackup, hasBots, firehose: { ...info, backup: firehoseBackup } };
 }
@@ -139,7 +149,7 @@ function restoreWorkingState(backup) {
     if (!backup) return;
     const bots = sessions.dirs.bots;
     if (existsSync(bots)) rmSync(bots, { recursive: true, force: true });
-    if (backup.hasBots) cpSync(backup.botsBackup, bots, { recursive: true, verbatimSymlinks: true });
+    if (backup.hasBots) cpSync(backup.botsBackup, bots, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
     else mkdirSync(bots, { recursive: true });
     if (backup.firehose?.file) {
         if (backup.firehose.backup && existsSync(backup.firehose.backup)) {
@@ -188,6 +198,7 @@ Note from the user: ${note}` : LOADED_NOTE;
     // Stop the old autosave timer before destroying agents: a tick while they are gone would save an empty
     // session over the old save and delete its bot folders.
     runAutosave(false);
+    session.loading = true;
     try {
         await Promise.all(Object.keys(agent_connections).map(agent => agent_control.destroyAgentAndWait(agent)));
         for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
@@ -196,8 +207,8 @@ Note from the user: ${note}` : LOADED_NOTE;
         Object.assign(bot_messages, restored.conversations);
         resumeFirehose(firehoseInfo().file, sessions.sessionFirehose(loaded), restored.session.firehose_id);
         emitToControl('firehose-reset');
-        const where = { ...restored.session.world };
-        for (const key of ['host', 'port', 'minecraft_version', 'auth']) {
+        const where = cleanWorld(restored.session.world);
+        for (const key of WORLD_KEYS) {
             if (world?.[key] !== undefined && world[key] !== null && world[key] !== '') where[key] = world[key];
         }
         Object.assign(session, { name: loaded, saved: restored.session.saved, world: where });
@@ -213,6 +224,11 @@ Note from the user: ${note}` : LOADED_NOTE;
             // was following a goal of its own takes it up again.) That it was loaded is in its recent behaviors log,
             // which it reads with its next prompt. A restart after this prompts it as any restart does
             const settings = { ...agent.settings, ...where };
+            if (!settings.profile || typeof settings.profile !== 'object' || Array.isArray(settings.profile)
+                || !sessions.validAgentName(settings.profile.name) || settings.profile.name !== agent.name) {
+                failed.push(`${agent.name}: invalid settings`);
+                continue;
+            }
             const connected = agent.connected ?? true;
             const result = await agent_control.createAgent(settings, {
                 load_memory: true,
@@ -227,6 +243,9 @@ Note from the user: ${note}` : LOADED_NOTE;
                 agent_connections[agent.name].stopped = true;
             }
         }
+        // A partial restore would leave agents missing from the live set, so the next save would delete
+        // their saved folders and the old session would already be gone. Roll the whole load back instead.
+        if (failed.length > 0) throw new Error(`Could not restore agents: ${failed.join('; ')}`);
         agentsStatusUpdate();
         emitToControl('session-status', sessionStatus());
         return { name: loaded, failed };
@@ -234,6 +253,7 @@ Note from the user: ${note}` : LOADED_NOTE;
         await restorePreviousSession(previous);
         throw error;
     } finally {
+        session.loading = false;
         rmSync(working_backup.dir, { recursive: true, force: true });
     }
 }
@@ -252,6 +272,7 @@ async function restorePreviousSession(previous) {
     restoreWorkingState(previous.working_backup);
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
     Object.assign(bot_messages, previous.bot_messages || {});
+    let restore_failed = false;
     for (const agent of previous.agents) {
         try {
             const result = await agent_control.createAgent(agent.settings, {
@@ -261,13 +282,16 @@ async function restorePreviousSession(previous) {
                 start: !agent.stopped,
             });
             if (!result?.success) {
+                restore_failed = true;
                 delete agent_connections[agent.name];
             } else if (agent.stopped && agent_connections[agent.name]) {
                 agent_connections[agent.name].stopped = true;
             }
-        } catch { /* best effort */ }
+        } catch { restore_failed = true; /* best effort */ }
     }
-    runAutosave(!!previous.autosave && !!previous.name);
+    // If the rollback could not bring every previous agent back, leave autosave off rather than let a save
+    // delete the saved folders of those that are missing.
+    runAutosave(!!previous.autosave && !!previous.name && !restore_failed);
     agentsStatusUpdate();
     emitToControl('session-status', sessionStatus());
 }
@@ -302,7 +326,7 @@ async function endSessionNow(save = true, remove = false) {
  */
 function setAutosave(on) {
     runAutosave(on);
-    if (!session.name || session.busy) return;
+    if (!session.name || session.busy || session.loading || pending_agent_ops.size > 0) return;
     try { saveSessionNow(session.name, session.world); }
     catch (err) { console.error(`Saving ${session.name} failed: ${err.message}`); }
 }
@@ -314,9 +338,9 @@ function runAutosave(on) {
     autosave_timer = null;
     if (session.autosave) {
         autosave_timer = setInterval(() => {
-            // Never autosave an empty session: a load in progress or a failed restore leaves no live agents,
-            // and saving that would delete the saved bot folders.
-            if (session.busy || !session.name || Object.keys(agent_connections).length === 0) return;
+            // Skip while a load/rollback or an agent create/destroy is in progress: saving a changing live set
+            // could drop saved agents. An intentionally empty session (last agent destroyed) still saves.
+            if (session.busy || session.loading || pending_agent_ops.size > 0 || !session.name) return;
             try { saveSessionNow(session.name, session.world); }
             catch (err) { console.error(`Autosave of ${session.name} failed: ${err.message}`); }
         }, autosave_ms);
@@ -724,6 +748,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             const { name, world, overwrite } = options ?? {};
             try {
                 if (session.busy) throw new Error('A session is being saved or loaded.');
+                if (pending_agent_ops.size > 0) throw new Error('An agent operation is in progress.');
                 if (!sessions.validName(name)) throw new Error('A name is letters, digits, _ . and -');
                 if (sessions.sessionExists(name) && name !== session.name && !overwrite) {
                     callback?.({ success: false, exists: true, error: `${name} exists.` });
@@ -773,6 +798,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         socket.on('set-autosave', (on, callback) => {
             if (!requireControl(callback)) return;
             if (rejectIfBusy(callback)) return;
+            if (pending_agent_ops.size > 0) return rejectError(callback, 'An agent operation is in progress.');
             setAutosave(!!on);
             callback?.(sessionStatus());
         });
@@ -1341,7 +1367,7 @@ export function closeMindServer() {
     }
     agent_listeners.clear();
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
-    Object.assign(session, { name: null, saved: null, world: null, autosave: false, busy: false });
+    Object.assign(session, { name: null, saved: null, world: null, autosave: false, busy: false, loading: false });
     closeFirehose();
     restore_session = sessions.restoreSession;
     const closing = io;

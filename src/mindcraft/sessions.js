@@ -255,9 +255,15 @@ export function validateSession(name) {
         throw new Error(`Session ${name} is not valid.`);
     if (!Array.isArray(session.agents))
         throw new Error(`Session ${name} has no agent list.`);
-    if (session.world !== null && session.world !== undefined
-        && (typeof session.world !== 'object' || Array.isArray(session.world)))
-        throw new Error(`Session ${name} has an invalid world.`);
+    if (session.world !== null && session.world !== undefined) {
+        if (typeof session.world !== 'object' || Array.isArray(session.world))
+            throw new Error(`Session ${name} has an invalid world.`);
+        for (const key of ['host', 'port', 'minecraft_version', 'auth']) {
+            const value = session.world[key];
+            if (value !== undefined && value !== null && !['string', 'number'].includes(typeof value))
+                throw new Error(`Session ${name} has an invalid world ${key}.`);
+        }
+    }
     const dir = sessionDir(name);
     const savedBots = path.join(dir, 'bots');
     const savedBotsStat = assertNotSymlink(savedBots, `session bots folder ${name}`);
