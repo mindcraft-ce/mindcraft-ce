@@ -1369,20 +1369,24 @@
         }
         function drawSaveWarn() {
             const name = byId('saveName').value.trim();
-            const over = sessionList.some(s => sameName(s.name, name)) && !sameName(name, sessionState.name);
+            // as the MindServer has it: a session is saved over by its exact name, and a name that differs from
+            // another session's only in case is refused, since on some systems the two are one folder
+            const twin = sessionList.find(s => s.name !== name && sameName(s.name, name))?.name;
+            const over = !twin && sessionList.some(s => s.name === name) && name !== sessionState.name;
             const worlds = new Set(currentAgents.map(a => `${a.host}:${a.port}`));
             byId('saveWarn').textContent = [
+                twin ? `${twin} exists. Names must differ by more than case.` : '',
                 over ? `Overwrites ${name}.` : '',
                 worlds.size > 1 ? `Servers differ. Using ${currentAgents[0].name}'s.` : '',
             ].filter(Boolean).join(' ');
             byId('saveGo').textContent = over ? 'Overwrite' : 'Save';
-            byId('saveGo').disabled = !name;
+            byId('saveGo').disabled = !name || !!twin;
         }
         byId('saveName').addEventListener('input', drawSaveWarn);
         byId('saveName').addEventListener('keydown', (event) => { if (event.key === 'Enter') saveSession(); });
         function saveSession() {
             const name = byId('saveName').value.trim();
-            if (!name) return;
+            if (!name || byId('saveGo').disabled) return; // Enter in the name box as well as the button
             const status = byId('saveStatus');
             status.classList.remove('error');
             status.textContent = 'Saving…';

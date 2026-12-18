@@ -1,5 +1,5 @@
-// A session's name is its folder's, and folders on Windows and macOS don't tell case apart. So a name is taken
-// whatever its case, and saving over a session takes its exact name.
+// A session's name is its folder's, and folders on Windows and macOS don't tell case apart. So the MindServer
+// and the Save dialog agree: a name is taken whatever its case, and saving over a session takes its exact name.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { io as connect } from 'socket.io-client';
 import * as sessions from '../src/mindcraft/sessions.js';
 import * as mindserver from '../src/mindcraft/mindserver.js';
+import { pageText, pageFunctions } from './helpers/page_script.js';
 
 for (const method of ['log', 'warn', 'error']) console[method] = () => {};
 const savedToken = process.env.MINDCRAFT_CONTROL_TOKEN;
@@ -59,4 +60,35 @@ test('a copy is named past the names taken in any case', () => {
     sessions.saveSession({ name: 'trip', agents: [], world: WORLD });
     sessions.saveSession({ name: 'Trip_2', agents: [], world: WORLD });
     assert.equal(sessions.nextCopyName('trip'), 'trip_3');
+});
+
+test('the Save dialog offers to overwrite only a session of that exact name, and refuses one that differs in case', () => {
+    const html = pageText('index.html');
+    const el = () => ({ value: '', textContent: '', disabled: false });
+    const els = { saveName: el(), saveWarn: el(), saveGo: el() };
+    const scope = {
+        sessionList: [{ name: 'Run' }, { name: 'other' }],
+        sessionState: { name: 'other' },
+        currentAgents: [{ name: 'bot', host: 'h', port: 1 }],
+        byId: (id) => els[id],
+        sameName: (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase(),
+    };
+    const { drawSaveWarn } = pageFunctions(html, ['drawSaveWarn'], scope);
+    const draw = (name) => { els.saveName.value = name; drawSaveWarn(); return { warn: els.saveWarn.textContent, go: els.saveGo.textContent, disabled: els.saveGo.disabled }; };
+
+    const exact = draw('Run');
+    assert.equal(exact.go, 'Overwrite');
+    assert.equal(exact.disabled, false);
+
+    const twin = draw('run');
+    assert.equal(twin.go, 'Save');
+    assert.equal(twin.disabled, true);
+    assert.match(twin.warn, /Run/);
+
+    const own = draw('other');
+    assert.deepEqual(own, { warn: '', go: 'Save', disabled: false });
+    const ownTwin = draw('Other');
+    assert.equal(ownTwin.disabled, true);
+
+    assert.deepEqual(draw('fresh'), { warn: '', go: 'Save', disabled: false });
 });
