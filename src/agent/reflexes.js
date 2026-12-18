@@ -65,9 +65,10 @@ function reflexPaused(bot, name) {
 
 // (x1b) Out of a hollow block. A composter, a cauldron and a hopper are open boxes: a bot that walks or falls on
 // to one is inside it, on a floor a little above its bottom, with walls it can not walk through. The pathfinder
-// does not plan a step on to one any more, but a bot can still be knocked or dropped into one, or start in one.
-// Whenever its feet are in one it jumps and walks out over the side that is open, whatever else is steering it,
-// unless the action that is running has paused it.
+// plans paths over them, and climbs out of one as the next step of its path, so while it is walking a path the
+// reflex leaves the bot to it. Otherwise (the bot knocked or dropped into one, started in one, or left standing in
+// one) it jumps and walks out over the side that is open, whatever else is steering it, unless the action that is
+// running has paused it.
 // Nearly always this returns at its first test: one block type looked up a tick.
 const HOLLOW = ['composter', 'cauldron', 'water_cauldron', 'lava_cauldron', 'powder_snow_cauldron', 'hopper'];
 const HOLLOW_SET = new Set(HOLLOW);
@@ -91,6 +92,8 @@ function watchHollows(bot) {
         const here = localBlock(bot, cell);
         if (!here || !HOLLOW_SET.has(here.name)) return letGo();
         if (bot.game?.gameMode === 'creative' || bot.game?.gameMode === 'spectator') return letGo();
+        // The pathfinder ran first this tick and has set the keys for its own step: they stay as it left them.
+        if (bot.pathfinder?.isMoving()) { way_out = null; return; }
         if (!way_out) {
             // a side with room over it for the bot, and nothing bad to come down in
             const free = (x, y, z) => { const block = localBlock(bot, new Vec3(x, y, z)); return !!block && block.boundingBox !== 'block'; };

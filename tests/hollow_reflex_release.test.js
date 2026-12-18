@@ -74,3 +74,29 @@ test('an action can pause the reflex by name, and it is back when the action end
 
     assert.throws(() => pauseReflex(bot, 'no_such_reflex'), /Unknown reflex/);
 });
+
+// The pathfinder plans paths over hollow blocks, and climbs out of one itself as the next step of its path. While it
+// is walking a path the reflex leaves the keys and the look to it, and takes over again only when nothing walks the bot.
+test('the reflex leaves a bot the pathfinder is walking through a hollow block to the pathfinder', () => {
+    const { bot } = botInComposter();
+    let moving = true;
+    const looks = [];
+    bot.look = (yaw, pitch) => { looks.push(yaw); return Promise.resolve(); };
+    bot.pathfinder = { isMoving: () => moving };
+    // the pathfinder has set its keys for this tick (it runs first): walk on, no jump
+    bot.setControlState('forward', true); bot.setControlState('jump', false);
+    bot.emit('physicsTick');
+    assert.deepEqual(held(bot), { jump: false, forward: true }, 'the pathfinder keeps its keys');
+    assert.deepEqual(looks, [], 'and its look');
+
+    moving = false;
+    bot.setControlState('forward', false);
+    bot.emit('physicsTick');
+    assert.deepEqual(held(bot), { jump: true, forward: true }, 'left standing in it, the bot climbs out');
+
+    // a path starts while it is climbing out: the pathfinder's keys for the tick are left as they are
+    moving = true;
+    bot.setControlState('jump', false);
+    bot.emit('physicsTick');
+    assert.deepEqual(held(bot), { jump: false, forward: true });
+});
