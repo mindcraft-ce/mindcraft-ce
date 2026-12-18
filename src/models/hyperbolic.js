@@ -1,4 +1,5 @@
 import { getKey } from '../utils/keys.js';
+import { BRAIN_DISCONNECTED, THOUGHT_TOO_HARD } from './failure_replies.js';
 
 export class Hyperbolic {
     static prefix = 'hyperbolic';
@@ -76,7 +77,7 @@ export class Hyperbolic {
                     return await this.sendRequest(turns.slice(1), systemMessage, stopSeq);
                 } else {
                     console.error(err);
-                    completionContent = 'My brain disconnected, try again.';
+                    completionContent = BRAIN_DISCONNECTED;
                 }
             }
 
@@ -103,7 +104,7 @@ export class Hyperbolic {
 
         if (finalRes == null) {
             console.warn("Could not get a valid <think> block or normal response after max attempts.");
-            finalRes = 'I thought too hard, sorry, try again.';
+            finalRes = THOUGHT_TOO_HARD;
         }
         return finalRes;
     }

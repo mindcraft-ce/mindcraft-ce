@@ -1,5 +1,6 @@
 import OpenAIApi from 'openai';
 import { getKey } from '../utils/keys.js';
+import { BRAIN_DISCONNECTED, VISION_UNSUPPORTED } from './failure_replies.js';
 
 // xAI doesn't supply a SDK for their models, but fully supports OpenAI and Anthropic SDKs
 export class Grok {
@@ -45,10 +46,10 @@ export class Grok {
                 return await this.sendRequest(turns.slice(1), systemMessage);
             } else if (err.message.includes('The model expects a single `text` element per message.')) {
                 console.log(err);
-                res = 'Vision is only supported by certain models.';
+                res = VISION_UNSUPPORTED;
             } else {
                 console.log(err);
-                res = 'My brain disconnected, try again.';
+                res = BRAIN_DISCONNECTED;
             }
         }
         // sometimes outputs special token <|separator|>, just replace it

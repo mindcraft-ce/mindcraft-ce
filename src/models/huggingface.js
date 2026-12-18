@@ -1,6 +1,7 @@
 import { toSinglePrompt } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
 import { HfInference } from "@huggingface/inference";
+import { BRAIN_DISCONNECTED, THOUGHT_TOO_HARD } from './failure_replies.js';
 
 export class HuggingFace {
   static prefix = 'huggingface';
@@ -46,7 +47,7 @@ export class HuggingFace {
         }
       } catch (err) {
         console.log(err);
-        res = 'My brain disconnected, try again.';
+        res = BRAIN_DISCONNECTED;
         // Break out immediately; we only retry when handling partial <think> tags.
         break;
       }
@@ -73,7 +74,7 @@ export class HuggingFace {
     // If no valid response was obtained after max attempts, assign a fallback.
     if (finalRes == null) {
       console.warn("Could not get a valid <think> block or normal response after max attempts.");
-      finalRes = 'I thought too hard, sorry, try again.';
+      finalRes = THOUGHT_TOO_HARD;
     }
     console.log('Received.');
     console.log(finalRes);

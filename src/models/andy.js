@@ -1,6 +1,7 @@
 import settings from '../agent/settings.js';
 import { hasKey, getKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
+import { BRAIN_DISCONNECTED, NO_RESPONSE_DATA, THOUGHT_TOO_HARD } from './failure_replies.js';
 
 export const ANDY_API_URL = 'https://andy.mindcraft-ce.com';
 export const ANDY_KEYS_URL = `${ANDY_API_URL}/keys`;
@@ -149,7 +150,7 @@ export class Andy {
                 if (data?.choices?.[0]?.message?.content) {
                     res = data.choices[0].message.content;
                 } else {
-                    res = 'No response data.';
+                    res = NO_RESPONSE_DATA;
                 }
             } catch (err) {
                 signal?.throwIfAborted();
@@ -170,7 +171,7 @@ export class Andy {
                     await waitForRetry(delayMs, signal);
                     continue;
                 }
-                res = 'My brain disconnected, try again.';
+                res = BRAIN_DISCONNECTED;
             }
 
             const parsed = stripThinkBlocks(res);
@@ -184,7 +185,7 @@ export class Andy {
 
         if (finalRes == null) {
             console.warn('Could not get a valid response after max attempts.');
-            finalRes = 'I thought too hard, sorry, try again.';
+            finalRes = THOUGHT_TOO_HARD;
         }
         return finalRes;
     }

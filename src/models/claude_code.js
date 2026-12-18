@@ -3,6 +3,7 @@ import { chmodSync, closeSync, mkdtempSync, openSync, writeFileSync, rmSync } fr
 import os from 'os';
 import path from 'path';
 import { strictFormat } from '../utils/text.js';
+import { BRAIN_DISCONNECTED } from './failure_replies.js';
 
 // Runs requests through the Claude Code CLI in print mode, so they are billed to the Claude plan the
 // CLI is signed in to instead of to an API key. Needs Claude Code installed and signed in once with
@@ -101,7 +102,7 @@ export class ClaudeCode {
             } else if (/not logged in|\/login|authentication/i.test(err.message)) {
                 console.log('Claude Code is not signed in. Run `claude auth login` in a terminal once.');
             }
-            return 'My brain disconnected, try again.';
+            return BRAIN_DISCONNECTED;
         }
     }
 

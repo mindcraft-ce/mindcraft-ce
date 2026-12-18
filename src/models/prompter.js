@@ -17,6 +17,7 @@ import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
 import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_layout.js';
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
+import { isFailureReply } from './failure_replies.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -616,6 +617,9 @@ export class Prompter {
         prompt = await this.replaceStrings(prompt, null, null, to_summarize);
         let resp = await this.usage.run('summary', () => this.chat_model.sendRequest([], prompt));
         await this._saveLog(prompt, to_summarize, resp, 'memSaving');
+        // A provider answers a failed request with a failure reply, which is no summary: the caller keeps the
+        // turns and tries again later.
+        if (isFailureReply(resp)) throw new Error(`Memory summary request failed: ${resp}`);
         if (resp?.includes('</think>')) {
             const [_, afterThink] = resp.split('</think>');
             resp = afterThink;

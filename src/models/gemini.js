@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { strictFormat } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
+import { UNEXPECTED_ERROR, VISION_UNSUPPORTED } from './failure_replies.js';
 
 
 export class Gemini {
@@ -101,9 +102,9 @@ export class Gemini {
             console.log(err);
             const message = err instanceof Error ? err.message : String(err ?? '');
             if (message.includes("Image input modality is not enabled for models/")) {
-                res = "Vision is only supported by certain models.";
+                res = VISION_UNSUPPORTED;
             } else {
-                res = "An unexpected error occurred, please try again.";
+                res = UNEXPECTED_ERROR;
             }
         }
         return res;

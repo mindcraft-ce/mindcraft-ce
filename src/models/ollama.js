@@ -1,13 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { strictFormat } from '../utils/text.js';
+import { BRAIN_DISCONNECTED, THOUGHT_TOO_HARD } from './failure_replies.js';
 
 // An answer that comes back empty is asked for once more, as a model that put its whole answer in its
 // reasoning rarely does it twice. The reasoning itself is never sent on as the answer: it can name commands
 // the model weighed and turned down, and the agent would run them.
 const EMPTY_ANSWER_RETRIES = 1;
-
-// What the bot says when a request gives no usable answer, as the other model clients do.
-const NO_ANSWER = 'I thought too hard, sorry, try again.';
 
 export class Ollama {
     static prefix = 'ollama';
@@ -61,7 +59,7 @@ export class Ollama {
                     await delay(delayMs, undefined, { signal });
                     continue;
                 }
-                res = 'My brain disconnected, try again.';
+                res = BRAIN_DISCONNECTED;
             }
 
             const firstOpen = res.indexOf('<think>');
@@ -72,7 +70,7 @@ export class Ollama {
             if (res.lastIndexOf('<think>') > res.lastIndexOf('</think>')) {
                 console.warn("Partial <think> block detected. Re-generating...");
                 if (attempt < maxAttempts) continue;
-                res = NO_ANSWER;
+                res = THOUGHT_TOO_HARD;
             } else if (res.includes('<think>')) {
                 res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
             }
@@ -83,7 +81,7 @@ export class Ollama {
                     continue;
                 }
                 console.warn('Still no answer outside the reasoning. Giving up rather than answer from it.');
-                res = NO_ANSWER;
+                res = THOUGHT_TOO_HARD;
             }
             finalRes = res;
             break;
@@ -91,7 +89,7 @@ export class Ollama {
 
         if (finalRes == null) {
             console.warn("Could not get a valid response after max attempts.");
-            finalRes = NO_ANSWER;
+            finalRes = THOUGHT_TOO_HARD;
         }
         return finalRes;
     }
