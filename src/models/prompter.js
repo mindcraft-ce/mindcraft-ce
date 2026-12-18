@@ -117,6 +117,9 @@ export class Prompter {
     constructor(agent, profile) {
         this.agent = agent;
         this.profile = profile;
+        // The NPC system that acted on this block was removed; say so rather than quietly drop its goals.
+        if (profile.npc !== undefined)
+            console.warn(`Profile ${profile.name}: the "npc" block is no longer supported and is ignored.`);
         const defaults_dir = path.join(__dirname, '../../profiles/defaults');
         this.use_tools = profile.use_function_calling ?? settings.use_function_calling ?? true;
         this.use_brain = profile.use_brain_agent ?? settings.use_brain_agent ?? false;
