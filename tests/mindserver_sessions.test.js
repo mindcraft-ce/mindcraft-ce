@@ -2,7 +2,7 @@
 // The working folders live in a temporary directory so no bot data is written into the repository.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, utimesSync, rmSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, utimesSync, rmSync, mkdtempSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -270,7 +270,12 @@ test('ending a session removes agents and resets the firehose when asked, and au
     assert.equal(status.name, null);
     assert.ok(resets > 0);
     assert.equal((await ask('get-firehose', {})).total, 0);
-    assert.match(read(path.join(botDir('one'), 'memory.json')), /never saved/);
+    // the removed agents' folders are set aside, so a new agent of the same name starts with nothing of theirs
+    assert.equal(existsSync(botDir('one')), false);
+    const aside = readdirSync(bots).filter(name => /^one\.removed-\d+$/.test(name));
+    assert.equal(aside.length, 1);
+    assert.match(read(path.join(bots, aside[0], 'memory.json')), /never saved/);
+    assert.ok(ended.set_aside.includes(aside[0]));
     assert.equal((await ask('end-session', {})).success, false);
 
     // loading keeps the saved autosave choice and stopped state

@@ -308,18 +308,26 @@ async function restorePreviousSession(previous) {
 
 /**
  * Ends the session: what is running is no longer tied to a save, and autosave goes off. With `save` it is saved a
- * last time first. With `remove` every agent is then stopped and taken off the page, and the firehose and the
- * conversations start again, so that what comes next begins with nothing. Without it the agents carry on as they
- * are, in the working folder, as an unsaved session.
+ * last time first. With `remove` every agent is then stopped and taken off the page, their working folders are
+ * set aside (bots/<agent>.removed-<time>), and the firehose and the conversations start again, so that what comes
+ * next begins with nothing. Without it the agents carry on as they are, in the working folder, as an unsaved
+ * session. Returns {ended, saved, removed, set_aside}: set_aside names the folders that were set aside.
  */
 async function endSessionNow(save = true, remove = false) {
     const ended = session.name;
     if (!ended) throw new Error('There is no session to end.');
     if (save) saveSessionNow(ended, session.world);
     runAutosave(false); // stopped, not switched off: the session keeps the choice it was saved with
+    const set_aside = [];
     if (remove) {
-        await Promise.all(Object.keys(agent_connections).map(agent => agent_control.destroyAgentAndWait(agent)));
-        for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
+        const removed = Object.keys(agent_connections);
+        await Promise.all(removed.map(agent => agent_control.destroyAgentAndWait(agent)));
+        for (const agent of removed) delete agent_connections[agent];
+        for (const agent of removed) {
+            // one folder that can't be moved does not keep the session from ending
+            try { set_aside.push(...sessions.setAsideAgents([agent], 'removed').map(entry => path.basename(entry.aside))); }
+            catch (err) { console.error(`Could not set aside the folder of ${agent}: ${err.message}`); }
+        }
         for (const group of Object.keys(bot_messages)) delete bot_messages[group];
         startFirehose(firehoseInfo().file);
         emitToControl('firehose-reset');
@@ -327,7 +335,7 @@ async function endSessionNow(save = true, remove = false) {
     }
     Object.assign(session, { name: null, saved: null, world: null });
     emitToControl('session-status', sessionStatus());
-    return { ended, saved: !!save, removed: !!remove };
+    return { ended, saved: !!save, removed: !!remove, set_aside };
 }
 
 /**
