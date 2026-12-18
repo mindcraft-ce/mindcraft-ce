@@ -166,7 +166,7 @@ const modes_list = [
                 // (from m5c) not out of a fight with archers behind a shield, mid-creeper-block, or already walled in
                 say(agent, 'I\'m dying!');
                 void execute(this, agent, async () => {
-                    await skills.moveAway(bot, 20);
+                    await skills.moveAway(bot, 20, true);
                 });
             }
             else if (skills.shouldEatToHeal(bot) && Date.now() - (this.ate_at ?? 0) > 6000 && !world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 3.5)

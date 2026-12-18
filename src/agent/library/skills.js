@@ -4776,20 +4776,23 @@ export async function escapeLava(bot, max_ms = 5000) {
 }
 
 
-export async function moveAway(bot, distance) {
+export async function moveAway(bot, distance, flee=false) {
     assertActionOwner(bot);
     /**
      * Move away from current position in any direction.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {number} distance, the distance to move away.
+     * @param {boolean} flee, whether to get the distance away from enemies instead, when any are nearer than that.
+     * Defaults to false.
      * @returns {Promise<boolean>} true if the bot moved away, false otherwise.
      * @example
      * await skills.moveAway(bot, 8);
      **/
     const pos = bot.entity.position;
-    // getting far away with enemies about is fleeing, and that is done with an eye on where they all are
-    if (distance >= 10 && modeExists(bot, 'self_preservation') && world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 12)) {
-        return await avoidEnemies(bot, 16, 12);
+    // Fleeing is done by avoidEnemies, with an eye on where the enemies all are, and given up after twelve seconds
+    // when there is nowhere to run.
+    if (flee && world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), distance)) {
+        return await avoidEnemies(bot, distance, 12);
     }
     let goal = new pf.goals.GoalNear(pos.x, pos.y, pos.z, distance);
     let inverted_goal = new pf.goals.GoalInvert(goal);
