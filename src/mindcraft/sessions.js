@@ -345,14 +345,26 @@ export function listSessions() {
     return sessions.sort((a, b) => b.saved - a.saved);
 }
 
-/** The name a copy of a session gets: the name with a count after it, the first that is free. run, run_2, run_3. */
+/**
+ * The session whose name is this one in another case (Run for run), or null. Folders on Windows and macOS don't
+ * tell case apart, so there the two would be one folder: a name is taken whatever its case, everywhere.
+ */
+export function caseTwin(name) {
+    let names;
+    try { names = readdirSync(dirs.sessions); } catch { return null; }
+    if (names.includes(name)) return null;
+    const lower = String(name).toLowerCase();
+    return names.find(other => other.toLowerCase() === lower) ?? null;
+}
+
+/** The name a copy of a session gets: the name with a count after it, the first that is free in any case. run, run_2, run_3. */
 export function nextCopyName(name) {
     const stem = name.replace(/_\d+$/, '');
     for (let count = 2; ; count++) {
         const suffix = `_${count}`;
         const copy = `${stem.slice(0, Math.max(0, MAX_SESSION_NAME_LENGTH - suffix.length))}${suffix}`;
         if (!validName(copy)) continue;
-        if (!lstatOrNull(path.join(dirs.sessions, copy))) return copy;
+        if (!lstatOrNull(path.join(dirs.sessions, copy)) && !caseTwin(copy)) return copy;
     }
 }
 

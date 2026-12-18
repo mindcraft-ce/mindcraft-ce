@@ -753,6 +753,8 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 if (session.busy) throw new Error('A session is being saved or loaded.');
                 if (pending_agent_ops.size > 0) throw new Error('An agent operation is in progress.');
                 if (!sessions.validName(name)) throw new Error('A name is letters, digits, _ . and -');
+                const twin = sessions.caseTwin(name);
+                if (twin) throw new Error(`${twin} exists. Session names must differ by more than case.`);
                 if (sessions.sessionExists(name) && name !== session.name && !overwrite) {
                     callback?.({ success: false, exists: true, error: `${name} exists.` });
                     return;
