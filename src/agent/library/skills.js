@@ -736,7 +736,7 @@ function entityDead(bot, entity) {
     if (bot.entities && !bot.entities[entity.id]) return true; // the server took it away
     // (y1b) a mob is dead at the blow that takes its health to nothing, and has dropped what it drops. The server
     // takes it away a second later, when it has fallen over: a second that used to be spent swinging at it
-    const health = entity.type === 'player' ? null : entity.metadata?.[9];
+    const health = entity.type === 'player' ? null : mc.metadataField(entity, 'health');
     return typeof health === 'number' && health <= 0;
 }
 
@@ -1192,7 +1192,7 @@ async function archerDuel(bot, wanted = null, range = 40, retreat_health = 0, al
                 let s = seen.get(e.id);
                 const seen_before = !!s;
                 if (!s) seen.set(e.id, s = { drawing: false, draw_start: 0, shot_at: 0, from: e.position.clone(), from_t: now, vel: new Vec3(0, 0, 0) });
-                const drawing = !!((e.metadata?.[8] ?? 0) & 1);
+                const drawing = !!((mc.metadataField(e, 'living_entity_flags') ?? 0) & 1);
                 const first = !seen_before;
                 // one already drawing when first seen may be about to let go
                 if (drawing && !s.drawing) { s.draw_start = first ? now - 700 : now; draws_seen++; }
@@ -1670,7 +1670,7 @@ function nextArrow(bot, range = 16) {
         let s = seen.get(e.id);
         const fresh = !s || now - s.at > 300; // not watched lately: a draw seen now may be nearly done
         if (!s) seen.set(e.id, s = { drawing: false, draw_start: 0, shot_at: 0, at: now });
-        const drawing = !!((e.metadata?.[8] ?? 0) & 1);
+        const drawing = !!((mc.metadataField(e, 'living_entity_flags') ?? 0) & 1);
         if (drawing && (!s.drawing || fresh)) s.draw_start = fresh ? now - 700 : now;
         if (!drawing && s.drawing && !fresh) s.shot_at = now;
         s.drawing = drawing; s.at = now;

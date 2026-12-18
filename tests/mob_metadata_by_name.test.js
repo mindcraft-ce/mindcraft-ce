@@ -73,3 +73,14 @@ test('a lit creeper is known by its "swell_dir" field, wherever it sits', async 
     assert.equal(plan?.owner, 'self_preservation');
     assert.match(plan.message, /creeper/i);
 });
+
+test('a baby villager, and an aiming blaze or skeleton, are known by field name too', async () => {
+    botOn(moved);
+    const { villagerOf, metadataField } = await import('../src/utils/mcdata.js');
+    assert.equal(villagerOf(mob('villager', { baby: true })).baby, true);
+    assert.equal(villagerOf(mob('villager', { baby: false })).baby, false);
+    // the reflexes read a blaze's "flags" and an archer's "living_entity_flags" (its hand is in use)
+    assert.equal(metadataField(mob('blaze', { flags: 1 }), 'flags'), 1);
+    assert.equal(metadataField(mob('skeleton', { living_entity_flags: 1 }), 'living_entity_flags'), 1);
+    assert.equal(metadataField(mob('skeleton', { health: 0 }), 'health'), 0);
+});

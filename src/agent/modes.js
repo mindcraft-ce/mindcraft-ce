@@ -453,7 +453,7 @@ const modes_list = [
                 this.next_change = Date.now() + Math.random() * 1000 + 4000;
             }
             if (entity_in_view && this.staring) {
-                let isbaby = entity.type !== 'player' && entity.metadata?.[16];
+                let isbaby = entity.type !== 'player' && !!mc.metadataField(entity, 'baby');
                 let height = isbaby ? entity.height/2 : entity.height;
                 try { agent.bot.lookAt(entity.position.offset(0, height, 0))?.catch?.(() => {}); } catch (err) { /* gone */ }
             }

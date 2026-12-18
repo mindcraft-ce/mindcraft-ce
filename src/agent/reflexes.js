@@ -5,6 +5,7 @@
 import { Vec3 } from 'vec3';
 import { onTick } from '../utils/tick.js';
 import { worldQueries } from './library/world_queries.js';
+import { metadataField } from './library/mobs.js';
 import { onActionCleanup } from './action_context.js';
 import { holdHand, itemInUse, noteItemUse, noteItemRelease } from './hand.js';
 
@@ -334,8 +335,8 @@ function watchProjectiles(bot) {
         for (const entity of known) {
             if (entity === bot.entity || entity.isValid === false) continue;
             let aiming;
-            if (entity.name === 'blaze') aiming = !!((entity.metadata?.[16] ?? 0) & 1); // alight: about to shoot
-            else if (AIMERS.has(entity.name)) aiming = !!((entity.metadata?.[8] ?? 0) & 1); // its hand is in use
+            if (entity.name === 'blaze') aiming = !!((metadataField(entity, 'flags') ?? 0) & 1); // alight: about to shoot
+            else if (AIMERS.has(entity.name)) aiming = !!((metadataField(entity, 'living_entity_flags') ?? 0) & 1); // its hand is in use
             else continue;
             if (!aiming) continue;
             const distance = entity.position.distanceTo(bot.entity.position);

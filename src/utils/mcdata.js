@@ -12,7 +12,8 @@ import { watchAggro } from '../agent/library/mobs.js';
 import { startTickPhase } from './tick.js';
 // Which mobs are enemies depends on what they have done to the bot, which is kept in mobs.js. The names stay here
 // for the many callers of mc.isHostile.
-export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, isLitCreeper, noteAggro } from '../agent/library/mobs.js';
+export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, isLitCreeper, noteAggro, metadataField } from '../agent/library/mobs.js';
+import { metadataField } from '../agent/library/mobs.js';
 const armorManager = plugin;
 let mc_version = settings.minecraft_version;
 let mcdata = null;
@@ -271,8 +272,9 @@ const VILLAGER_PROFESSIONS = ['Unemployed', 'Armorer', 'Butcher', 'Cartographer'
 export function villagerOf(entity) {
     if (entity?.name !== 'villager') return null;
     const metadata = entity.metadata ?? {};
-    // Entry 16 says whether it is a baby; the protocol sends it as a boolean, and some versions as a number.
-    const baby = metadata[16] === true || metadata[16] === 1;
+    // The protocol sends whether it is a baby as a boolean, and some versions as a number.
+    const baby_field = metadataField(entity, 'baby');
+    const baby = baby_field === true || baby_field === 1;
     // The job and level are kept together, in entry 18 of the metadata up to Minecraft 1.21 and in 19
     // from 26.1, which added an entry before it. So look for the entry shaped like villager data. It is never
     // a bare number: from 26.1 entry 18 is a count that runs down while a villager shakes its head, so it is
