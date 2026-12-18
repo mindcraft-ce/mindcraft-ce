@@ -87,25 +87,39 @@ export function pathfinderBot({ blocks, position, items = [] }) {
 
     // A request the test answers: finish() as the server doing it, fail() as the server refusing it. A dig's
     // finish() can name what is left in the block's place: water, where ice is broken.
+    // A dig stopped while the server's update that ends it is being handed round (by a listener that hears of
+    // the update first) is aborted all the same, as with mineflayer: entry.aborted.
     const request = (kind, block, face, done) => new Promise((resolve, reject) => {
-        const entry = { kind, block, face, settled: false };
-        entry.finish = result => { if (entry.settled) return; entry.settled = true; done(result); resolve(); };
+        const entry = { kind, block, face, settled: false, aborted: false };
+        entry.finish = result => {
+            if (entry.settled) return;
+            entry.settled = true;
+            done(result);
+            if (entry.aborted) reject(new Error('Digging aborted'));
+            else resolve();
+        };
         entry.fail = (error = new Error(`${kind} refused`)) => { if (entry.settled) return; entry.settled = true; reject(error); };
         bot.requests.push(entry);
     });
+    // As mineflayer's: the dig ends in its own listener for the block's update, which hears of it after the
+    // generic blockUpdate listeners (prismarine-world emits that one first).
     bot.dig = block => {
         bot.targetDigBlock = block;
         return request('dig', block, null, (result = 'air') => {
-            bot.targetDigBlock = null;
             bot.setBlock(block.position, result);
+            if (bot.targetDigBlock !== block) return; // stopped on the way
+            bot.targetDigBlock = null;
             bot.emit('diggingCompleted', bot.blockAt(block.position));
         });
     };
     bot.stopDigging = () => {
-        const dig = bot.requests.find(entry => entry.kind === 'dig' && !entry.settled);
-        if (!dig) return;
+        const block = bot.targetDigBlock;
+        if (!block) return;
+        const dig = bot.requests.find(entry => entry.kind === 'dig' && entry.block === block && !entry.aborted);
         bot.targetDigBlock = null;
-        bot.emit('diggingAborted', dig.block);
+        bot.emit('diggingAborted', block);
+        if (!dig) return;
+        dig.aborted = true;
         dig.fail(new Error('Digging aborted'));
     };
     bot.placeBlock = (reference, face) => request('place', reference, face, () => {

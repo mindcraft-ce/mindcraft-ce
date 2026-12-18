@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
-index b38bd30..f474f2d 100644
+index b38bd30..2e3e070 100644
 --- a/node_modules/mineflayer-pathfinder/index.js
 +++ b/node_modules/mineflayer-pathfinder/index.js
 @@ -14,6 +14,7 @@ const interactableBlocks = require('./lib/interactable.json')
@@ -250,7 +250,7 @@ index b38bd30..f474f2d 100644
      }
      if (movements.allowEntityDetection) {
        if (resetEntityIntersects) {
-@@ -116,21 +304,34 @@ function inject (bot) {
+@@ -116,21 +304,39 @@ function inject (bot) {
  
    function detectDiggingStopped () {
      digging = false
@@ -270,7 +270,12 @@ index b38bd30..f474f2d 100644
 -      bot.on('diggingAborted', detectDiggingStopped)
 -      bot.on('diggingCompleted', detectDiggingStopped)
 -      bot.stopDigging()
-+      if (bot.targetDigBlock) {
++      // The update that ends a dig is heard here before mineflayer's own listener for it hears it: a dig whose
++      // block is gone is over, and is left to end, not called off.
++      const target = bot.targetDigBlock
++      const now = target && bot.blockAt(target.position, false)
++      const over = !!now && (now.type === 0 || (now.type !== target.type && now.boundingBox === 'empty'))
++      if (target && !over) {
 +        bot.on('diggingAborted', detectDiggingStopped)
 +        bot.on('diggingCompleted', detectDiggingStopped)
 +        bot.stopDigging()
@@ -290,7 +295,7 @@ index b38bd30..f474f2d 100644
      lockEquipItem.release()
      lockPlaceBlock.release()
      lockUseBlock.release()
-@@ -140,8 +341,21 @@ function inject (bot) {
+@@ -140,8 +346,21 @@ function inject (bot) {
    }
  
    bot.pathfinder.setGoal = (goal, dynamic = false) => {
@@ -312,7 +317,7 @@ index b38bd30..f474f2d 100644
      bot.emit('goal_updated', goal, dynamic)
      resetPath('goal_updated')
    }
-@@ -152,6 +366,10 @@ function inject (bot) {
+@@ -152,6 +371,10 @@ function inject (bot) {
    }
  
    bot.pathfinder.isMoving = () => path.length > 0
@@ -323,7 +328,7 @@ index b38bd30..f474f2d 100644
    bot.pathfinder.isMining = () => digging
    bot.pathfinder.isBuilding = () => placing
  
-@@ -160,17 +378,96 @@ function inject (bot) {
+@@ -160,17 +383,96 @@ function inject (bot) {
    }
  
    bot.pathfinder.stop = () => {
@@ -422,7 +427,7 @@ index b38bd30..f474f2d 100644
          curPoint.x = Math.floor(curPoint.x) + 0.5
          curPoint.y = Math.floor(curPoint.y)
          curPoint.z = Math.floor(curPoint.z) + 0.5
-@@ -204,8 +501,31 @@ function inject (bot) {
+@@ -204,8 +506,31 @@ function inject (bot) {
      return newPath
    }
  
@@ -454,7 +459,7 @@ index b38bd30..f474f2d 100644
      let minI = 0
      let minDistance = 1000
      for (let i = 0; i < path.length; i++) {
-@@ -226,11 +546,21 @@ function inject (bot) {
+@@ -226,11 +551,21 @@ function inject (bot) {
      const reached = Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < 1
      if (minI + 1 < path.length && n1.toBreak.length === 0 && n1.toPlace.length === 0) {
        const n2 = path[minI + 1]
@@ -479,7 +484,7 @@ index b38bd30..f474f2d 100644
      path.splice(0, minI)
    }
  
-@@ -338,6 +668,13 @@ function inject (bot) {
+@@ -338,6 +673,13 @@ function inject (bot) {
      const blockX = Math.floor(bot.entity.position.x) + 0.5
      const blockZ = Math.floor(bot.entity.position.z) + 0.5
  
@@ -493,7 +498,7 @@ index b38bd30..f474f2d 100644
      // Make sure our bounding box don't collide with neighboring blocks
      // otherwise recenter the position
      if (Math.abs(bot.entity.position.x - blockX) > 0.2) { bot.entity.position.x = blockX }
-@@ -364,10 +701,18 @@ function inject (bot) {
+@@ -364,10 +706,18 @@ function inject (bot) {
      const targetPitch = -1.421
      const viewVector = getViewVector(targetPitch, targetYaw)
      // While the bot is not in the right position rotate the view and press back while crouching
@@ -515,7 +520,7 @@ index b38bd30..f474f2d 100644
        return false
      }
      bot.setControlState('back', false)
-@@ -397,6 +742,11 @@ function inject (bot) {
+@@ -397,6 +747,11 @@ function inject (bot) {
  
    bot.on('blockUpdate', (oldBlock, newBlock) => {
      if (!oldBlock || !newBlock) return
@@ -527,7 +532,7 @@ index b38bd30..f474f2d 100644
      if (isPositionNearPath(oldBlock.position, path) && oldBlock.type !== newBlock.type) {
        resetPath('block_updated', false)
      }
-@@ -416,7 +766,90 @@ function inject (bot) {
+@@ -416,7 +771,90 @@ function inject (bot) {
      }
    })
  
@@ -618,7 +623,7 @@ index b38bd30..f474f2d 100644
      // Test freemotion
      if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
        const target = stateGoal.entity
-@@ -439,20 +872,57 @@ function inject (bot) {
+@@ -439,20 +877,57 @@ function inject (bot) {
        }
      }
  
@@ -677,7 +682,7 @@ index b38bd30..f474f2d 100644
      if (path.length === 0) {
        lastNodeTime = performance.now()
        if (stateGoal && stateMovements) {
-@@ -463,39 +933,101 @@ function inject (bot) {
+@@ -463,39 +938,102 @@ function inject (bot) {
              fullStop()
            }
          } else if (!pathUpdated) {
@@ -772,13 +777,14 @@ index b38bd30..f474f2d 100644
 -            })
 -            .then(function () {
 +            .then(() => {
-+              if (generation !== pathGeneration) return
-               lastNodeTime = performance.now()
-               digging = false
++              // the sand it brought down falls on whatever path the bot is on by now
 +              if (bringsDown) {
 +                fallingDig = new Vec3(b.x, b.y, b.z)
 +                fallingDigTime = performance.now()
 +              }
++              if (generation !== pathGeneration) return
+               lastNodeTime = performance.now()
+               digging = false
 +            }, _ignoreError => {
 +              if (generation !== pathGeneration) return
 +              digging = false
@@ -786,7 +792,7 @@ index b38bd30..f474f2d 100644
              })
          }
  
-@@ -512,21 +1044,43 @@ function inject (bot) {
+@@ -512,21 +1050,43 @@ function inject (bot) {
      // Handle block placement
      // TODO: sneak when placing or make sure the block is not interactive
      if (placing || nextPoint.toPlace.length > 0) {
@@ -832,7 +838,7 @@ index b38bd30..f474f2d 100644
          })
          return
        }
-@@ -536,39 +1090,76 @@ function inject (bot) {
+@@ -536,39 +1096,76 @@ function inject (bot) {
          return
        }
        if (bot.pathfinder.LOSWhenPlacingBlocks && placingBlock.y === bot.entity.position.floored().y - 1 && placingBlock.dy === 0) {
@@ -916,7 +922,7 @@ index b38bd30..f474f2d 100644
        }
        return
      }
-@@ -576,13 +1167,64 @@ function inject (bot) {
+@@ -576,13 +1173,64 @@ function inject (bot) {
      let dx = nextPoint.x - p.x
      const dy = nextPoint.y - p.y
      let dz = nextPoint.z - p.z
@@ -982,7 +988,7 @@ index b38bd30..f474f2d 100644
        path.shift()
        if (path.length === 0) { // done
          // If the block the bot is standing on is not a full block only checking for the floored position can fail as
-@@ -594,43 +1236,156 @@ function inject (bot) {
+@@ -594,43 +1242,156 @@ function inject (bot) {
          fullStop()
          return
        }
