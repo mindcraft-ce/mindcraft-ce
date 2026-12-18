@@ -1,0 +1,66 @@
+// An agent created to start is put on the page only once its server is resolved: the page never sees, and so
+// never keeps and sends back, a host, port or version still to be worked out ('auto', or port -1).
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import mc from 'minecraft-protocol';
+import { io } from 'socket.io-client';
+import { getIO, getServer as getMindServer } from '../src/mindcraft/mindserver.js';
+import { createAgent, destroyAgent, init } from '../src/mindcraft/mindcraft.js';
+import { AgentProcess } from '../src/process/agent_process.js';
+
+test('the settings an agent is listed with are the resolved ones', { timeout: 20000 }, async t => {
+    for (const method of ['log', 'warn']) t.mock.method(console, method, () => {});
+    // a server whose answer to the ping is held until the test lets it go
+    const answer = Promise.withResolvers();
+    const pinged = Promise.withResolvers();
+    const server = mc.createServer({
+        host: '127.0.0.1', port: 0, version: '1.21.11', 'online-mode': false,
+        beforePing: (response, client, callback) => {
+            pinged.resolve();
+            answer.promise.then(() => callback(null, response));
+        },
+    });
+    await once(server, 'listening');
+    t.after(() => {
+        for (const client of Object.values(server.clients)) {
+            client.socket.destroy();
+            clearTimeout(client.closeTimer);
+        }
+        server.close();
+    });
+    const port = server.socketServer.address().port;
+
+    delete process.env.MINDCRAFT_CONTROL_TOKEN;
+    delete process.env.MINDCRAFT_BIND_HOST;
+    await init(false, 0, false);
+    t.after(() => new Promise(resolve => getIO().close(resolve)));
+    t.mock.method(AgentProcess.prototype, 'start', () => {});
+    const page = io('http://127.0.0.1:' + getMindServer().address().port, { transports: ['websocket'], reconnection: false });
+    t.after(() => page.close());
+    await once(page, 'connect');
+    const listed = [];
+    page.on('agents-status', agents => listed.push(...agents.filter(agent => agent.name === 'Resolver')));
+
+    const name = 'Resolver';
+    const creating = createAgent({ host: '127.0.0.1', port, minecraft_version: 'auto', profile: { name } });
+    t.after(() => destroyAgent(name));
+    // on a very busy machine the ping can time out before it reaches the server; there is nothing to check then
+    if (await Promise.race([pinged.promise.then(() => true), creating.then(() => false)]) === false) {
+        t.skip('the server was not reached within the ping timeout');
+        return;
+    }
+    // what the page would read while the server is being asked. The answer is held for half a second at most,
+    // well inside the ping's own one-second timeout, so a slow machine does not make the server look absent
+    const held = setTimeout(answer.resolve, 500);
+    const during = await page.timeout(3000).emitWithAck('get-settings', name);
+    clearTimeout(held);
+    answer.resolve();
+    assert.equal((await creating).success, true);
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    assert.notEqual(during.settings?.minecraft_version, 'auto', 'the agent was listed before its version was resolved');
+    const after = await page.timeout(3000).emitWithAck('get-settings', name);
+    assert.equal(after.settings.minecraft_version, '1.21.11');
+    assert.ok(listed.length > 0 && listed.every(agent => agent.port === port));
+});

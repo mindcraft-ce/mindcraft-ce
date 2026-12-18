@@ -91,12 +91,12 @@ export async function createAgent(settings, options = {}) {
     const agentIndex = agent_count++;
     const viewer_port = 3000 + agentIndex;
     const process_token = randomBytes(32).toString('hex');
-    registerAgent(settings, viewer_port, process_token);
     let load_memory = options.load_memory ?? (settings.load_memory || false);
     let init_message = options.init_message !== undefined ? options.init_message : (settings.init_message || null);
     const initial_options = { load_memory, init_message, note: options.note ?? null };
 
     if (options.start === false) {
+        registerAgent(settings, viewer_port, process_token);
         const agentProcess = new AgentProcess(agent_name, mindserver_port, process_token);
         agentProcess.count_id = agentIndex;
         agentProcess.setInitialOptions(initial_options);
@@ -121,6 +121,9 @@ export async function createAgent(settings, options = {}) {
             }
             console.warn(`Attempting to connect anyway...`);
         }
+        // put on the page only now: the page reads an agent's settings as soon as it is listed, keeps them, and
+        // sends them back when they are edited, so it must never see a server still to be worked out
+        registerAgent(settings, viewer_port, process_token);
         const agentProcess = new AgentProcess(agent_name, mindserver_port, process_token);
         agentProcess.count_id = agentIndex;
         agentProcess.setInitialOptions(initial_options);
