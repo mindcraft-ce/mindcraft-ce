@@ -68,7 +68,7 @@ async function syncInventory(bot) {
 async function autoLight(bot) {
     if (!bot.entity || bot.entity.isInWater || bot.entity.onGround === false) return false;
     const pos = world.getPosition(bot);
-    if (queryBlock(bot, pos)?.name !== 'air') return false;
+    if (!mc.isAir(queryBlock(bot, pos)?.name)) return false;
     const below = queryBlock(bot, pos.offset(0, -1, 0));
     const s = below?.shapes;
     if (!below || below.boundingBox !== 'block' || !s || s.length !== 1 ||

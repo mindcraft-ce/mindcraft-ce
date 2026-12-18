@@ -630,7 +630,8 @@ export function shouldPlaceTorch(bot) {
     if (!nearest_torch) {
         const block = worldQueries().blockAt(bot, pos);
         let has_torch = bot.inventory.findInventoryItem('torch');
-        return has_torch && block?.name === 'air';
+        // in a cave the bot stands in cave_air
+        return has_torch && mc.isAir(block?.name);
     }
     return false;
 }
