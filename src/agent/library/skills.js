@@ -2228,7 +2228,6 @@ export async function breakBlockAt(bot, x, y, z) {
                 return false;
             }
         }
-        await bot.collectBlock?.landFirst?.(block);
         await timedDig(bot, block, true);
         log(bot, `Broke ${block.name} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
     }

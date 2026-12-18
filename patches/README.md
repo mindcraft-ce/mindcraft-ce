@@ -64,7 +64,8 @@ swimming or climbing one within 0.35.
 The patch adds `bot.collectBlock.landFirst(block)`, which gets the bot on to the
 ground, or afloat with its head out of the water, before a dig. How long a dig
 takes is fixed when it starts: five times as long off the ground, and five times
-again with the head under water. `breakBlockAt` calls it before digging.
+again with the head under water. Collecting and `breakBlockAt` call it before
+they dig (`timedDig` in `src/agent/library/mining.js`).
 
 Nothing else in the plugin is changed. Collecting goes through
 `src/agent/library/mining.js`, not the plugin's `collect()`, and the agent calls

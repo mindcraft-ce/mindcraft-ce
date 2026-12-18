@@ -47,11 +47,13 @@ export function isPlantBase(block, below) {
 }
 
 /**
- * bot.dig, with bot._digEndTime set while it runs: the time the dig will be done, by the dig time when it starts.
- * self_preservation lets a dig that is nearly done finish before it takes the bot up for air; broken off, a dig
- * starts again from nothing.
+ * bot.dig, after landing where the bot can (bot.collectBlock.landFirst: a dig's time is fixed when it starts,
+ * and is five times as long off the ground), with bot._digEndTime set while it runs: the time the dig will be
+ * done, by the dig time when it starts. self_preservation lets a dig that is nearly done finish before it takes
+ * the bot up for air; broken off, a dig starts again from nothing.
  */
 export async function timedDig(bot, block, ...options) {
+    await bot.collectBlock?.landFirst?.(block);
     const end = Date.now() + bot.digTime(block);
     bot._digEndTime = end;
     try {
