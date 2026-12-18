@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
-index b38bd30..e169400 100644
+index b38bd30..d585609 100644
 --- a/node_modules/mineflayer-pathfinder/index.js
 +++ b/node_modules/mineflayer-pathfinder/index.js
 @@ -14,6 +14,7 @@ const interactableBlocks = require('./lib/interactable.json')
@@ -527,7 +527,7 @@ index b38bd30..e169400 100644
      if (isPositionNearPath(oldBlock.position, path) && oldBlock.type !== newBlock.type) {
        resetPath('block_updated', false)
      }
-@@ -416,7 +766,88 @@ function inject (bot) {
+@@ -416,7 +766,90 @@ function inject (bot) {
      }
    })
  
@@ -602,8 +602,10 @@ index b38bd30..e169400 100644
 +  function monitorMovementInner () {
 +    // A stop waits for the bot to reach its next node, so it doesn't stop halfway over an edge.
 +    // A bot that can't get there, pinned by a mob or stuck on a block, would never stop at all.
++    // After a second it stops where it is. The path goes the way any dropped path does: its dig is stopped and
++    // its placement and walk back to the middle let go (resetPath, which ends in stop() while one is asked for).
 +    if (stopPathing && performance.now() - stopRequestedAt > 1000) {
-+      stop()
++      resetPath('stop')
 +      return
 +    }
 +    // (y1a) A reflex has the bot for a moment (a fireball to hit back): leave the keys and the look alone until it
@@ -616,7 +618,7 @@ index b38bd30..e169400 100644
      // Test freemotion
      if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
        const target = stateGoal.entity
-@@ -439,20 +870,53 @@ function inject (bot) {
+@@ -439,20 +872,53 @@ function inject (bot) {
        }
      }
  
@@ -671,7 +673,7 @@ index b38bd30..e169400 100644
      if (path.length === 0) {
        lastNodeTime = performance.now()
        if (stateGoal && stateMovements) {
-@@ -463,39 +927,101 @@ function inject (bot) {
+@@ -463,39 +929,101 @@ function inject (bot) {
              fullStop()
            }
          } else if (!pathUpdated) {
@@ -780,7 +782,7 @@ index b38bd30..e169400 100644
              })
          }
  
-@@ -512,63 +1038,127 @@ function inject (bot) {
+@@ -512,63 +1040,127 @@ function inject (bot) {
      // Handle block placement
      // TODO: sneak when placing or make sure the block is not interactive
      if (placing || nextPoint.toPlace.length > 0) {
@@ -918,7 +920,7 @@ index b38bd30..e169400 100644
        }
        return
      }
-@@ -576,13 +1166,64 @@ function inject (bot) {
+@@ -576,13 +1168,64 @@ function inject (bot) {
      let dx = nextPoint.x - p.x
      const dy = nextPoint.y - p.y
      let dz = nextPoint.z - p.z
@@ -984,7 +986,7 @@ index b38bd30..e169400 100644
        path.shift()
        if (path.length === 0) { // done
          // If the block the bot is standing on is not a full block only checking for the floored position can fail as
-@@ -594,43 +1235,156 @@ function inject (bot) {
+@@ -594,43 +1237,156 @@ function inject (bot) {
          fullStop()
          return
        }

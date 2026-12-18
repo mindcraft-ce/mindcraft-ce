@@ -37,3 +37,43 @@ test('stop() with a goal and no path yet stops at once', async t => {
     assert.equal(bot.pathfinder.goal, null);
     assert.ok(bot.entity.position.distanceTo(new Vec3(3.5, 70, 0.5)) < 0.5, `walked to the next goal: ${bot.entity.position}`);
 });
+
+// A stop waits for the next node, and is forced after a second when the bot can't get there. What the forced
+// stop ends is everything the path had under way, as any dropped path does: the dig, the placement, the walk
+// back to the middle of the block. Left set, isBuilding() stays true with the pathfinder idle, and the agent
+// won't put a weapon in the bot's hand in place of the block.
+async function stopAfter(bot, started) {
+    for (let tick = 0; tick < 200 && !started(); tick++) await bot.tick();
+    assert.ok(started(), 'the work began');
+    let stopped = false;
+    bot.on('path_stop', () => { stopped = true; });
+    bot.pathfinder.stop();
+    for (let tick = 0; tick < 30 && !stopped; tick++) await bot.tick();
+    assert.ok(stopped, 'the stop was forced within a second and a half');
+    await bot.tick(2);
+}
+
+test('a stop forced mid-dig stops the dig', async t => {
+    const wall = (x, y) => y <= 69 ? 'stone' : x === 2 && y <= 71 ? 'obsidian' : 'air';
+    const bot = pathfinderBot({ blocks: wall, position: new Vec3(0.5, 70, 0.5) });
+    t.after(() => bot.end());
+    bot.pathfinder.setGoal(new pf.goals.GoalBlock(4, 70, 0));
+    await stopAfter(bot, () => bot.pending('dig'));
+    assert.equal(bot.pending('dig'), undefined, 'the dig was called off');
+    assert.equal(bot.pathfinder.isMining(), false);
+    assert.equal(bot.pathfinder.goal, null);
+});
+
+test('a stop forced mid-placement leaves the bot not building', async t => {
+    const bot = pathfinderBot({ blocks: flat, position: new Vec3(0.5, 70, 0.5), items: [{ name: 'dirt', count: 16 }] });
+    t.after(() => bot.end());
+    bot.pathfinder.setGoal(new pf.goals.GoalBlock(0, 72, 0));
+    await stopAfter(bot, () => bot.pathfinder.isBuilding());
+    assert.equal(bot.pathfinder.isBuilding(), false);
+    assert.equal(bot.pathfinder.goal, null);
+    // a late answer to the placement changes nothing
+    bot.pending('place')?.finish();
+    await bot.tick(2);
+    assert.equal(bot.pathfinder.isBuilding(), false);
+    assert.equal(bot.pathfinder.isMoving(), false);
+});
