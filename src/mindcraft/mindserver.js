@@ -47,6 +47,10 @@ const session = { name: null, saved: null, world: null, autosave: false, busy: f
 const WAKE_MESSAGE = 'Your session was loaded from a save. Carry on from where you left off.';
 const LOADED_NOTE = 'Your session was loaded from a save. Time has passed since your last turn, and the world may have changed.';
 let autosave_ms = 30000;
+// How long a command run from the page may take before the page is told the agent did not answer. Actions stop
+// themselves after code_timeout_mins (10 by default), so this is longer than any action that ends on its own.
+const RUN_COMMAND_MS = 15 * 60000;
+let run_command_ms = RUN_COMMAND_MS;
 let autosave_timer = null;
 // What creates, starts, stops and destroys agent processes: mindcraft.js, or a stand-in a test passes to
 // createMindServer. Every handler goes through it: createAgent, destroyAgentAndWait, startAgent, stopAgent,
@@ -490,6 +494,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
     agent_control = options.agent_control ?? mindcraft;
     restore_session = options.restoreSession ?? sessions.restoreSession;
     autosave_ms = options.autosave_ms ?? 30000;
+    run_command_ms = options.run_command_ms ?? RUN_COMMAND_MS;
     // a MindServer on another port than the usual one keeps a firehose file of its own
     startFirehose(path.join(sessions.dirs.bots, port === 8080 ? 'firehose.jsonl' : `firehose_${port}.jsonl`));
 
@@ -1119,7 +1124,21 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (!command || typeof command !== 'object') return callback?.({ error: 'The command has no "name".' });
             const { from, ...rest } = command;
             const source = typeof from === 'string' && from.trim() ? from : 'ADMIN';
-            agent.socket.emit('run-command', source, rest, (res) => callback?.(res));
+            // the answer comes once, whichever is first: the agent's, its disconnecting (a restart or a crash,
+            // after which it never will), or the time allowed running out
+            const agent_socket = agent.socket;
+            let answered = false;
+            const answer = (res) => {
+                if (answered) return;
+                answered = true;
+                agent_socket.off('disconnect', onDisconnect);
+                callback?.(res);
+            };
+            const onDisconnect = () => answer({ error: `${agentName} disconnected before it answered.` });
+            agent_socket.once('disconnect', onDisconnect);
+            agent_socket.timeout(run_command_ms).emit('run-command', source, rest, (err, res) => {
+                answer(err ? { error: `${agentName} did not answer within ${Math.round(run_command_ms / 1000)} s.` } : res);
+            });
         });
 
         // switches one of an agent's modes. it is kept in the agent's profile here too, so a restart does not undo it
