@@ -3507,6 +3507,39 @@ function walkStopsAt(bot, block) {
     return !block.canHarvest(tool ? tool.type : null);
 }
 
+// The ways a route may move, tried in this order by goToGoal. A walk moves the way of the first search that found a
+// route.
+const ROUTE_WAYS = {
+    // a way that breaks nothing at all: through the doors, up the ladders. a dig costs the other searches
+    // little, so they would go through the wall of a house rather than walk round to its door
+    intact: () => ({ canDig: false, placeCost: 2 }),
+    // where that way comes down on farmland, which breaks it and its crop, a way that leaves no trace
+    traceless: () => ({ canDig: false, neverTrample: true, scafoldingBlocks: [], allow1by1towers: false }),
+    // digging, but not glass, and only where a way round would be much longer
+    nonDestructive: () => ({ placeCost: 2, digCost: 10, cantBreak: ['glass', 'glass_pane'] }),
+    // any way at all
+    destructive: () => ({}),
+};
+
+// Movements for a route search, or for a walk, moving one of the ROUTE_WAYS. Every search and every walk gets
+// Movements of its own built here: all of them price the same blocks out, and a setting made for one search can't
+// carry over to another, or to the walk.
+// None plans to dig through what goToPosition would stop digging (walkStopsAt): a block the bot has no tool to
+// harvest, which it would only stop in front of. Snow is dug by hand. This is a price on the dig, through the
+// pathfinder's break exclusions, which add up: at 100 the search leaves the block out, and another exclusion can
+// lower it again for a walk that takes the slow dig on purpose. noteNoTool, when given, is told each block left out.
+function routeMovements(bot, way, overrides = {}, noteNoTool = null) {
+    const { cantBreak = [], ...options } = { ...ROUTE_WAYS[way](), ...overrides };
+    const movements = Object.assign(new pf.Movements(bot), options);
+    for (const name of cantBreak) movements.blocksCantBreak.add(mc.getBlockId(name));
+    movements.exclusionAreasBreak?.push((block) => {
+        if (!walkStopsAt(bot, block)) return 0;
+        noteNoTool?.(block);
+        return 100;
+    });
+    return movements;
+}
+
 export async function goToGoal(bot, goal) {
     assertActionOwner(bot);
     /**
@@ -3527,37 +3560,9 @@ export async function goToGoal(bot, goal) {
 
     // the blocks a search wanted to dig and could not, for want of a tool, and how often: said when no path is found
     const no_tool = new Map();
-
-    // don't plan to dig through what goToPosition would stop digging (walkStopsAt): a block the bot has no tool to
-    // harvest, which it would only stop in front of. Snow is dug by hand. This is a price on the dig, through the
-    // pathfinder's break exclusions, which add up: at 100 the search leaves the block out, and another exclusion
-    // can lower it again for a walk that takes the slow dig on purpose
-    const stopAt = (block) => {
-        if (!walkStopsAt(bot, block)) return 0;
-        no_tool.set(block.name, (no_tool.get(block.name) ?? 0) + 1);
-        return 100;
-    };
-
-    // The ways a route may move, tried in this order. The walk moves the way of the first search that found a route.
-    const ways = {
-        // a way that breaks nothing at all: through the doors, up the ladders. a dig costs the other searches
-        // little, so they would go through the wall of a house rather than walk round to its door
-        intact: () => ({ canDig: false, placeCost: 2 }),
-        // where that way comes down on farmland, which breaks it and its crop, a way that leaves no trace
-        traceless: () => ({ canDig: false, neverTrample: true, scafoldingBlocks: [], allow1by1towers: false }),
-        // digging, but not glass, and only where a way round would be much longer
-        nonDestructive: () => ({ placeCost: 2, digCost: 10, cantBreak: ['glass', 'glass_pane'] }),
-        destructive: () => ({}),
-    };
-    // Every search, and the walk, gets Movements of its own built here: all of them price the same blocks out, and
-    // a setting made for one search can't carry over to another, or to the walk.
-    const movementsFor = (way, overrides = {}) => {
-        const { cantBreak = [], ...options } = { ...ways[way](), ...overrides };
-        const movements = Object.assign(new pf.Movements(bot), options);
-        for (const name of cantBreak) movements.blocksCantBreak.add(mc.getBlockId(name));
-        movements.exclusionAreasBreak?.push(stopAt);
-        return movements;
-    };
+    // each search, and the walk, moves one of the ROUTE_WAYS
+    const movementsFor = (way, overrides) => routeMovements(bot, way, overrides,
+        block => no_tool.set(block.name, (no_tool.get(block.name) ?? 0) + 1));
 
     let walk_way = 'destructive';
     const pathfind_timeout = 1000;
@@ -4032,7 +4037,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
             // far below and not far off: ask the search once, briefly. with no path, or a path that dives
             // further under water than one breath can cover, dig down in dry rock instead of diving into a flooded cave
             if (above() > 16 && horizontal() <= 48 && bot.game?.gameMode !== 'creative') {
-                const quick = await searchPath(bot, new pf.Movements(bot), new pf.goals.GoalNear(x, y, z, min_distance), 1500);
+                const quick = await searchPath(bot, routeMovements(bot, 'destructive'), new pf.goals.GoalNear(x, y, z, min_distance), 1500);
                 const tooWet = quick?.status === 'success' && pathSubmergedRun(quick.path) > 12;
                 if ((quick?.status !== 'success' || tooWet) && !bot.interrupt_code) {
                     log(bot, tooWet ? `The way down dives too far under water, digging down in dry rock instead.` : `No path all the way down, digging down toward it in steps.`);

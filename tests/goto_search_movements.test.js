@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixtureWorld } from './helpers/fixture_world.js';
 import { diggingBot, loadGameData } from './helpers/digging_bot.js';
-import { goToGoal } from '../src/agent/library/skills.js';
+import Vec3 from 'vec3';
+import { goToGoal, goToPosition } from '../src/agent/library/skills.js';
 
 // A bot on open ground whose searches answer with `answers`, one per search, in order. It records the
 // Movements it was told to walk with, and whether it set off.
@@ -77,4 +78,18 @@ test('a search\'s settings stay with that search', async () => {
     assert.ok(walk.scafoldingBlocks.length > 0, 'the walk may build');
     // every one of them prices what the bot can't harvest the same way
     for (const m of [...movements, walk]) assert.equal(m.exclusionAreasBreak.length, 1);
+});
+
+test('the quick look for a way down to a deep goal leaves out what the walk would', async () => {
+    // goToPosition first asks briefly whether any way reaches a goal far below, and digs down when none does.
+    // That search must not plan through stone the bot has no pickaxe for, which the walk itself never digs.
+    loadGameData();
+    const world = fixtureWorld({ min: [-4, -6, -4], max: [8, 30, 4] });
+    world.fill('stone', [-4, -6, -4], [8, 20, 4]);
+    const bot = diggingBot(world, { position: [0.5, 21, 0.5] });
+    await goToPosition(bot, 2, 0, 0, 1);
+    const probe = bot.pathfinder.searches[0].movements;
+    const stone = bot.blockAt(new Vec3(1, 20, 0));
+    assert.equal(probe.exclusionBreak(stone), 100, 'stone by hand is priced out');
+    assert.equal(probe.safeToBreak(stone), false);
 });
