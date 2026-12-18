@@ -493,10 +493,13 @@ export async function execute(mode, agent, func, timeout=-1) {
     if (agent.self_prompter.isActive())
         agent.self_prompter.stopLoop();
     let interrupted_action = agent.actions.currentActionLabel;
+    // a mode ranked above the one a waiting command waits on goes ahead of that command (see ModeController.update)
+    const waiting_on = agent.actions.waitingOn;
+    const cutIn = !!waiting_on && rankOf(mode.name) < rankOf(waiting_on);
     mode.active = true;
     let code_return = await agent.actions.runAction(`mode:${mode.name}`, async () => {
         await func();
-    }, { timeout });
+    }, { timeout, cutIn });
     mode.active = false;
     console.log(`Mode ${mode.name} finished executing, code_return: ${code_return.message}`);
 
@@ -521,6 +524,11 @@ let _agent = null;
 const modes_map = Object.create(null);
 for (let mode of modes_list) {
     modes_map[mode.name] = mode;
+}
+// Where a mode stands in modes_list: lower is first, and goes before the others. Unknown names rank last.
+function rankOf(mode_name) {
+    const rank = modes_list.findIndex(mode => mode.name === mode_name);
+    return rank < 0 ? modes_list.length : rank;
 }
 function modeOf(mode_name) {
     if (typeof mode_name !== 'string' || !Object.hasOwn(modes_map, mode_name))
@@ -602,13 +610,18 @@ class ModeController {
     async update() {
         if (isDead(_agent.bot)) return;
         // an action is about to take over. a mode that started now would stand in line behind it and interrupt it
-        // the moment it began, before it has a name, so the model would not be told. it can interrupt it once it runs
-        if (_agent.actions?.waitingToStart) return;
+        // the moment it began, before it has a name, so the model would not be told. it can interrupt it once it runs.
+        // A command that waits for a mode's action to finish holds back only that mode and the ones ranked below it:
+        // the ones above (drowning, lava, low health) still run, as they do during that mode's action, and go
+        // ahead of the command
+        const waiting_on = _agent.actions?.waitingOn ?? null;
+        if (_agent.actions?.waitingToStart && waiting_on === null) return;
         if (_agent.isIdle()) {
             this.unPauseAll();
         }
         this.round = (this.round ?? 0) + 1;
         for (let mode of modes_list) {
+            if (waiting_on !== null && rankOf(mode.name) >= rankOf(waiting_on)) break;
             let interruptible = mode.interrupts.some(i => i === 'all') || mode.interrupts.some(i => i === _agent.actions.currentActionLabel);
             if (mode.on && !mode.paused && !mode.active && (_agent.isIdle() || interruptible)) {
                 // a mode that throws is passed over this time: the ones after it still run

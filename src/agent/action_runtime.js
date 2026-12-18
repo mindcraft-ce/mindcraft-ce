@@ -23,6 +23,11 @@ export class ActionManager {
         this.handlesStuck = null;
         // Actions that asked to start and have not taken over yet. A mode does not cut in while one waits.
         this.waiting = 0;
+        // The mode whose action a command waits on to finish before it takes over, while it waits (see
+        // _waitForModes); null otherwise. The modes ranked above it still run and may cut in ahead of the command.
+        this.waitingOn = null;
+        // Mode starts under way that cut in ahead of a waiting command.
+        this.cuttingIn = 0;
     }
     /**
      * True while an action has asked to start and has not taken over yet, or a stop is under way. The bot is
@@ -33,29 +38,44 @@ export class ActionManager {
         return this.waiting > 0;
     }
     async _waitForModes(label, cancelledBeforeStart = () => false) {
+        if (label.startsWith('mode:')) return;
         const bot = this.agent.bot;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-        // a command does not cut in on the bot saving its own life. self_preservation only runs to get to
-        // air, out of lava or fire, or away at low health, and a command that ended it was taking the place of
-        // the swim to air every few seconds: the bot drowned with both of them unfinished. The command
-        // waits for it, for twelve seconds at most
-        if (this.executing && this.currentActionLabel === 'mode:self_preservation' && !bot?.in_combat && !label.startsWith('mode:')) {
-            const waited_from = Date.now();
-            while (this.executing && this.currentActionLabel === 'mode:self_preservation' && !bot?.in_combat
-                && !cancelledBeforeStart() && Date.now() - waited_from < 12000)
-                await sleep(100);
-        }
+        const is_combat = label === 'action:attack' || label === 'action:attackPlayer';
         // do not drop the shield mid-creeper-fuse or cut off an active self-defense action mid-fight/retreat
         // (z1) a fight is a fight whichever of the three modes it runs as (combat.js)
         const fighting = () => this.executing && !!bot?.in_combat && ['mode:aggression', 'mode:self_defense', 'mode:self_preservation'].includes(this.currentActionLabel);
-        if (fighting() && !label.startsWith('mode:')) {
-            const is_combat = label === 'action:attack' || label === 'action:attackPlayer';
-            const waited_from = Date.now();
-            const max_wait = is_combat ? 2500 : 8000;
-            while (fighting() && !bot?.interrupt_code && !cancelledBeforeStart() && Date.now() - waited_from < max_wait) {
-                if (is_combat && !bot?.shielding_creeper) break;
+        // a mode ranked above the one waited on that cut in ahead of the command, starting or running
+        const cutIn = () => this.cuttingIn > 0 || (this.executing && !!this.owner?.cutIn);
+        // What the command waits on now, as {mode, limit}, or null when it can go ahead.
+        const awaited = () => {
+            // a command does not cut in on the bot saving its own life. self_preservation only runs to get to
+            // air, out of lava or fire, or away at low health, and a command that ended it was taking the place of
+            // the swim to air every few seconds: the bot drowned with both of them unfinished. The command
+            // waits for it, for twelve seconds at most
+            if (this.executing && this.currentActionLabel === 'mode:self_preservation' && !bot?.in_combat)
+                return {mode: 'self_preservation', limit: 12000};
+            // an attack command takes over a fight at once, unless the bot is holding up its shield to a creeper
+            if (fighting() && !bot?.interrupt_code && (!is_combat || bot?.shielding_creeper))
+                return {mode: this.currentActionLabel.slice('mode:'.length), limit: is_combat ? 2500 : 8000};
+            // a mode that cut in ahead of the command is waited for within the same wait
+            if (this.waitingOn && cutIn()) return {mode: this.waitingOn, limit: null};
+            return null;
+        };
+        // The limit counts from when the command began to wait on that mode. Only modes ranked above it can start
+        // during the wait, so the mode waited on only ever moves up the list, and the wait as a whole is bounded.
+        let deadline = 0;
+        try {
+            for (let on = awaited(); on && !cancelledBeforeStart(); on = awaited()) {
+                if (on.mode !== this.waitingOn) {
+                    this.waitingOn = on.mode;
+                    deadline = Date.now() + on.limit;
+                }
+                if (Date.now() >= deadline) break;
                 await sleep(100);
             }
+        } finally {
+            this.waitingOn = null;
         }
     }
     reportProgress(message) {
@@ -66,7 +86,15 @@ export class ActionManager {
         if (!this.resume_func || this.executing || this.agent.self_prompter?.isActive()) return Promise.resolve({success: false});
         return this.runAction(this.resume_name, this.resume_func, {timeout: this.resume_timeout, resume: true});
     }
-    async runAction(label, fn, {timeout = 10, resume = false} = {}) {
+    /**
+     * Runs an action once the one before it has been stopped.
+     * @param {string} label - 'action:<command>' for a command, 'mode:<name>' for a mode.
+     * @param {() => Promise<any>} fn - the action.
+     * @param {{timeout?: number, resume?: boolean, cutIn?: boolean}} options - timeout in minutes (0 or less for none);
+     *   resume to run it again when the bot is idle; cutIn for a mode ranked above the one a waiting command waits
+     *   on, which starts ahead of that command instead of after it.
+     */
+    async runAction(label, fn, {timeout = 10, resume = false, cutIn = false} = {}) {
         if (resume) {
             this.resume_func = fn;
             this.resume_name = label;
@@ -77,10 +105,14 @@ export class ActionManager {
         const stopsWhenAsked = this.stopCount;
         const cancelledBeforeStart = () => this.stopCount !== stopsWhenAsked ||
             (resume && this.resumeVersion !== resumeVersion);
-        let release;
-        const previous = this.startQueue;
-        this.startQueue = new Promise(resolve => { release = resolve; });
+        // A command that waits on a mode holds the start queue only to let that mode finish. A mode ranked above it
+        // goes ahead of the command, as it would cut in on the mode itself, and the command goes on waiting.
+        const cuts_in = cutIn && this.waitingOn !== null && label.startsWith('mode:');
+        let release = () => {};
+        const previous = cuts_in ? Promise.resolve() : this.startQueue;
+        if (!cuts_in) this.startQueue = new Promise(resolve => { release = resolve; });
         this.waiting++;
+        if (cuts_in) this.cuttingIn++;
         let owner;
         try {
             await previous;
@@ -97,14 +129,17 @@ export class ActionManager {
                 // The deadline is kept on the owner as well as in a timer: code that never waits keeps the timer from
                 // firing, but it still reads `bot.interrupt_code`, which turns true once the deadline has passed.
                 owner = {id: ++this.sequence, bot: this.agent.bot, controller, signal: controller.signal, cleanups:new Set(),
-                    deadline: timeout > 0 ? Date.now() + timeout * 60000 : Infinity};
+                    deadline: timeout > 0 ? Date.now() + timeout * 60000 : Infinity, cutIn: cuts_in};
                 this.owner = owner;
                 this.executing = true;
                 this.currentActionLabel = label;
                 this.currentActionFn = fn;
                 this.progress.reset();
             } finally { release(); }
-        } finally { this.waiting--; }
+        } finally {
+            this.waiting--;
+            if (cuts_in) this.cuttingIn--;
+        }
         const timeUp = () => {
             if (this.owner === owner && !owner.signal.aborted) {
                 owner.timedout = true;
