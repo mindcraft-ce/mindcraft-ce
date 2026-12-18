@@ -88,10 +88,10 @@ test('a follow begun on where the player was last seen goes after the live playe
     t.mock.timers.tick(500);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(goals.at(-1).entity, live, 'the follow goes after the live player');
+    unpaused.length = 0;
     bot.interrupt_code = true;
     t.mock.timers.tick(500);
     assert.equal(await following, false, 'an interrupted follow reports that it did not finish');
     assert.equal(goals.at(-1), null, 'the follow goal is cleared');
-    for (const mode of ['item_collecting', 'hunting', 'torch_placing', 'unstuck', 'elbow_room'])
-        assert.ok(unpaused.includes(mode), `${mode} is unpaused`);
+    assert.deepEqual(unpaused, [], 'an interrupted follow leaves the modes to whatever stopped it');
 });

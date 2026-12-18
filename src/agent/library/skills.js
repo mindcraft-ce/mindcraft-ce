@@ -4536,70 +4536,9 @@ export async function followPlayer(bot, username, distance=4, seconds=-1) {
         return false;
     }
 
-    const move = new pf.Movements(bot);
-    move.digCost = 10;
-    bot.pathfinder.setMovements(move);
-    let doorCheckInterval = null;
-    const followModes = ['item_collecting', 'hunting', 'torch_placing', 'unstuck', 'elbow_room'];
-    try {
-        doorCheckInterval = startDoorInterval(bot);
-        bot.pathfinder.setGoal(new pf.goals.GoalFollow(player, distance), true);
-        log(bot, `You are now actively following player ${username}.`);
-
-        const followStart = Date.now();
-        while (!bot.interrupt_code && (seconds === -1 || Date.now() - followStart < seconds * 1000)) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-            // The player as the bot knows them now. Under fair play, out of view they are a stand-in left where
-            // they were last seen; back in view, the live player, whom the follow then goes after.
-            const now = world.getPlayerEntity(bot, username);
-            if (now && now !== player) {
-                player = now;
-                bot.pathfinder.setGoal(new pf.goals.GoalFollow(player, distance), true);
-            }
-            // in cheat mode, if the distance is too far, teleport to the player
-            const distance_from_player = bot.entity.position.distanceTo(player.position);
-
-            const teleport_distance = 100;
-            const ignore_modes_distance = 30;
-            const nearby_distance = distance + 2;
-
-            if (distance_from_player > teleport_distance && modeIsOn(bot, 'cheat')) {
-                // teleport with cheat mode
-                await goToPlayer(bot, username);
-            }
-            else if (distance_from_player > ignore_modes_distance) {
-                // these modes slow down the bot, and we want to catch up
-                pauseMode(bot, 'item_collecting');
-                pauseMode(bot, 'hunting');
-                pauseMode(bot, 'torch_placing');
-            }
-            else if (distance_from_player <= ignore_modes_distance) {
-                unpauseMode(bot, 'item_collecting');
-                unpauseMode(bot, 'hunting');
-                unpauseMode(bot, 'torch_placing');
-            }
-
-            if (distance_from_player <= nearby_distance) {
-                clearInterval(doorCheckInterval);
-                doorCheckInterval = null;
-                pauseMode(bot, 'unstuck');
-                pauseMode(bot, 'elbow_room');
-            }
-            else {
-                if (!doorCheckInterval) {
-                    doorCheckInterval = startDoorInterval(bot);
-                }
-                unpauseMode(bot, 'unstuck');
-                unpauseMode(bot, 'elbow_room');
-            }
-        }
-    } finally {
-        // Following leaves nothing behind: the goal, paused modes and the door timer all belong to it.
-        clearInterval(doorCheckInterval);
-        bot.pathfinder?.setGoal?.(null);
-        for (const mode of followModes) unpauseMode(bot, mode);
-    }
-    return !bot.interrupt_code;
+    // One follow loop for players and mobs alike: it keeps up with them as they go in and out of view, and picks
+    // up what lies near the bot while it is up with them.
+    return await followEntity(bot, () => world.getPlayerEntity(bot, username), distance, seconds, `player ${username}`);
 }
 
 
@@ -4630,7 +4569,7 @@ export async function followEntity(bot, target, distance=4, seconds=-1, label=nu
      * @param {number} distance, the distance to keep from it. Defaults to 4.
      * @param {number} seconds, how long to follow for. Defaults to -1, which is until interrupted.
      * @param {string} label, what to call it in the log. Defaults to the entity's name.
-     * @returns {Promise<boolean>} true if it was followed to the end, false if it was not there or was lost.
+     * @returns {Promise<boolean>} true if it was followed to the end, false if it was stopped, not there or lost.
      * @example
      * await skills.followEntity(bot, world.getNearestEntityWhere(bot, entity => entity.name === 'cow', 32), 3, 60);
      **/
@@ -4661,81 +4600,93 @@ export async function followEntity(bot, target, distance=4, seconds=-1, label=nu
     // item_collecting only runs for an idle bot, so a following one picks up here, if that mode is switched on:
     // by the mode's own rule (itemToCollect), and only while it is up with the one it follows
     const collecting = {};
-    while (!bot.interrupt_code && (seconds === -1 || Date.now() - start < seconds * 1000)) {
-        await new Promise(resolve => setTimeout(resolve, 500));
-        // interrupted while waiting: no new goal is set, or the bot would go on following under whatever interrupted it
-        if (bot.interrupt_code) break;
-        // (y2d) The one followed is an entity, and that entity is gone for good when it goes out of sight: when
-        // it dies, is teleported, or gets far ahead. Back in sight it is a new one. The goal held the old one,
-        // so the bot stood where it last saw it for as long as the command ran, and said it was following.
-        const seen = find();
-        if (seen && seen !== entity) {
-            entity = seen;
-            bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
-        }
-        if (seen) lost_at = 0;
-        else {
-            if (!lost_at) {
-                // on to where it was last seen: from there it is often in sight again
-                lost_at = Date.now();
-                const last = entity.position;
-                bot.pathfinder.setGoal(new pf.goals.GoalNear(last.x, last.y, last.z, 1));
-            }
-            else if (Date.now() - lost_at > 20000) {
-                log(bot, `Lost sight of ${name} 20 seconds ago near ${entity.position.floored()} and stopped following: it is too far away to see, or gone.`);
-                found = false;
-                break;
-            }
-            continue;
-        }
-        const distance_from_entity = bot.entity.position.distanceTo(entity.position);
-        // (y2d) GoalFollow asks for a new path only once the one followed is more than `distance` from where the
-        // last path led. So a bot whose path ended, or failed, short of one who then stood still stayed where it
-        // was: up to twice the distance away, or on the wrong side of a door. Standing a second too far away, it asks again
-        if (distance_from_entity > distance + 1 && !(bot.pathfinder.isMoving?.() ?? false)) {
-            if (++standing_far >= 2) {
-                standing_far = 0;
+    try {
+        while (!bot.interrupt_code && (seconds === -1 || Date.now() - start < seconds * 1000)) {
+            await new Promise(resolve => setTimeout(resolve, 500));
+            // interrupted while waiting: no new goal is set, or the bot would go on following under whatever interrupted it
+            if (bot.interrupt_code) break;
+            // (y2d) The one followed is an entity, and that entity is gone for good when it goes out of sight: when
+            // it dies, is teleported, or gets far ahead. Back in sight it is a new one. The goal held the old one,
+            // so the bot stood where it last saw it for as long as the command ran, and said it was following.
+            const seen = find();
+            if (seen && seen !== entity) {
+                entity = seen;
                 bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
             }
-        }
-        else standing_far = 0;
-
-        const teleport_distance = 100;
-        const nearby_distance = distance + 2;
-
-        // what lies near is picked up, as the idle bot does it, when the one followed is close: not on the way to it
-        if (!modeIsOn(bot, 'item_collecting') || distance_from_entity > nearby_distance) collecting.noticed_at = -1;
-        else if (await itemToCollect(bot, collecting, 2)) {
-            await pickupNearbyItems(bot);
-            if (bot.interrupt_code) break;
-            bot.pathfinder.setMovements(move);
-            bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
-        }
-
-        if (is_player && distance_from_entity > teleport_distance && modeIsOn(bot, 'cheat')) {
-            // teleport with cheat mode
-            await goToPlayer(bot, entity.username);
-        }
-
-        if (distance_from_entity <= nearby_distance) {
-            clearInterval(doorCheckInterval);
-            doorCheckInterval = null;
-            pauseMode(bot, 'unstuck');
-            pauseMode(bot, 'elbow_room');
-        }
-        else {
-            if (!doorCheckInterval) {
-                doorCheckInterval = startDoorInterval(bot);
+            if (seen) lost_at = 0;
+            else {
+                if (!lost_at) {
+                    // on to where it was last seen: from there it is often in sight again
+                    lost_at = Date.now();
+                    const last = entity.position;
+                    bot.pathfinder.setGoal(new pf.goals.GoalNear(last.x, last.y, last.z, 1));
+                }
+                else if (Date.now() - lost_at > 20000) {
+                    log(bot, `Lost sight of ${name} 20 seconds ago near ${entity.position.floored()} and stopped following: it is too far away to see, or gone.`);
+                    found = false;
+                    break;
+                }
+                continue;
             }
+            const distance_from_entity = bot.entity.position.distanceTo(entity.position);
+            // (y2d) GoalFollow asks for a new path only once the one followed is more than `distance` from where the
+            // last path led. So a bot whose path ended, or failed, short of one who then stood still stayed where it
+            // was: up to twice the distance away, or on the wrong side of a door. Standing a second too far away, it asks again
+            if (distance_from_entity > distance + 1 && !(bot.pathfinder.isMoving?.() ?? false)) {
+                if (++standing_far >= 2) {
+                    standing_far = 0;
+                    bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
+                }
+            }
+            else standing_far = 0;
+
+            const teleport_distance = 100;
+            const nearby_distance = distance + 2;
+
+            // what lies near is picked up, as the idle bot does it, when the one followed is close: not on the way to it
+            if (!modeIsOn(bot, 'item_collecting') || distance_from_entity > nearby_distance) collecting.noticed_at = -1;
+            else if (await itemToCollect(bot, collecting, 2)) {
+                await pickupNearbyItems(bot);
+                if (bot.interrupt_code) break;
+                bot.pathfinder.setMovements(move);
+                bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
+            }
+
+            if (is_player && distance_from_entity > teleport_distance && modeIsOn(bot, 'cheat')) {
+                // teleport with cheat mode
+                await goToPlayer(bot, entity.username);
+            }
+            // stopped during one of the waits: the modes now belong to whatever stopped it
+            if (bot.interrupt_code) break;
+
+            if (distance_from_entity <= nearby_distance) {
+                clearInterval(doorCheckInterval);
+                doorCheckInterval = null;
+                pauseMode(bot, 'unstuck');
+                pauseMode(bot, 'elbow_room');
+            }
+            else {
+                if (!doorCheckInterval) {
+                    doorCheckInterval = startDoorInterval(bot);
+                }
+                unpauseMode(bot, 'unstuck');
+                unpauseMode(bot, 'elbow_room');
+            }
+        }
+    } finally {
+        clearInterval(doorCheckInterval);
+        // the goal follows for as long as it is set: taken away here, whatever ended the following
+        bot.pathfinder.setGoal(null);
+        // A follow that ran its course gives back the modes it paused. A stopped one leaves them: the action
+        // manager unpauses them when it stops the action, and by the time this runs the next action may have
+        // paused them for itself.
+        if (!bot.interrupt_code) {
             unpauseMode(bot, 'unstuck');
             unpauseMode(bot, 'elbow_room');
         }
     }
-    clearInterval(doorCheckInterval);
-    // the goal follows for as long as it is set: taken away here, whatever ended the following
-    bot.pathfinder.setGoal(null);
     if (found && !bot.interrupt_code) log(bot, `Followed ${name} for ${Math.round((Date.now() - start) / 1000)} seconds.`);
-    return found;
+    return found && !bot.interrupt_code;
 }
 
 

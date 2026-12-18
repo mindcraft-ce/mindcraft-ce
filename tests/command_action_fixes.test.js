@@ -291,6 +291,6 @@ test('!followPlayer accepts seconds and cleans up its goal and paused modes', as
     assert.match(result, /actively following player Steve/);
     assert.equal(goals[0].entity, steve);
     assert.equal(goals.at(-1), null);
-    for (const mode of ['item_collecting', 'hunting', 'torch_placing', 'unstuck', 'elbow_room'])
+    for (const mode of ['unstuck', 'elbow_room'])
         assert.ok(unpaused.includes(mode), mode);
 });
