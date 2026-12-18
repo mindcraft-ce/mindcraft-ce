@@ -3419,7 +3419,10 @@ async function getFree(bot) {
         const point = bot.entity.position.offset(0, height, 0);
         const block = queryBlock(bot, point);
         if (!block || !block.diggable) return null;
+        // cobweb and powder snow have no shape to be inside, yet a bot in either is held where it is
         if (block.name === 'cobweb') return block;
+        // a bot sunk in powder snow can't walk out of it, and freezes while it stays
+        if (block.name === 'powder_snow') return block;
         const local = point.minus(block.position);
         const inside = (block.shapes || []).some(([x1, y1, z1, x2, y2, z2]) =>
             local.x >= x1 && local.x <= x2 && local.y >= y1 && local.y <= y2 && local.z >= z1 && local.z <= z2);
