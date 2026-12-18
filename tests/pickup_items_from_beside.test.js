@@ -29,6 +29,7 @@ function withinPickup(feet, item) {
 function fakeBot({ itemAt, needsDiggingToReach, walkableToItem, botAt = { x: 0.5, y: 64, z: 0.5 }, waterAt = [] }) {
     const item = { id: 7, name: 'item', position: new Vec3(itemAt.x, itemAt.y, itemAt.z) };
     const walks = [];
+    const isWater = pos => waterAt.some(([x, y, z]) => x === pos.x && y === pos.y && z === pos.z);
     const bot = {
         registry,
         version: '1.21.11',
@@ -39,8 +40,13 @@ function fakeBot({ itemAt, needsDiggingToReach, walkableToItem, botAt = { x: 0.5
         entities: { [item.id]: item },
         // The cells in `waterAt` hold water; the pickup asks only whether a cell is water.
         blockAt(pos) {
-            if (!waterAt.some(([x, y, z]) => x === pos.x && y === pos.y && z === pos.z)) return null;
+            if (!isWater(pos)) return null;
             return { type: registry.blocksByName.water.id, name: 'water', boundingBox: 'empty', shapes: [], position: pos };
+        },
+        // The pathfinder reads the block types under water straight from the world, to keep the bot off water
+        // lying on lava.
+        world: {
+            getBlockType: pos => (isWater(pos) ? registry.blocksByName.water.id : registry.blocksByName.air.id),
         },
         controls: [],
         looks: [],
