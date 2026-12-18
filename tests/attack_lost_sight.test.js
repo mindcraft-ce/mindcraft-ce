@@ -8,6 +8,7 @@ import Vec3 from 'vec3';
 import { attackEntity } from '../src/agent/library/skills.js';
 import { setWorldQueries } from '../src/agent/library/world_queries.js';
 import settings from '../settings.js';
+import { dies } from './helpers/deaths.js';
 
 const require = createRequire(import.meta.url);
 
@@ -27,11 +28,13 @@ function fightingBot(target, onAttack) {
     return bot;
 }
 
-const zombie = () => ({ id: 5, type: 'hostile', name: 'zombie', position: new Vec3(3, 64, 0) });
+// Each test's zombie is a new mob, with an id of its own, as the server gives one: a death is remembered by id.
+let next_id = 5;
+const zombie = () => ({ id: next_id++, type: 'hostile', name: 'zombie', position: new Vec3(3, 64, 0) });
 
 test('a mob killed in plain view is a kill, and the fight is stopped', async () => {
     const target = zombie();
-    const bot = fightingBot(target, entity => { delete bot.entities[entity.id]; });
+    const bot = fightingBot(target, entity => { dies(entity); delete bot.entities[entity.id]; });
     assert.equal(await attackEntity(bot, target, true), true);
     assert.match(bot.output, /Successfully killed zombie\./);
     assert.equal(bot.pvp.attacking, false);
@@ -73,4 +76,12 @@ test('a mob that dies while out of view, seen only as a stand-in, is not claimed
     assert.equal(await fight, false);
     assert.match(bot.output, /Lost sight of zombie; it may still be alive\./);
     assert.equal(bot.pvp.attacking, false);
+});
+
+test('a mob in plain view that the server takes away without its dying is not claimed as killed', async () => {
+    const target = zombie();
+    const bot = fightingBot(target, entity => { delete bot.entities[entity.id]; }); // it despawns
+    assert.equal(await attackEntity(bot, target, true), false);
+    assert.doesNotMatch(bot.output, /Successfully killed/);
+    assert.match(bot.output, /Lost sight of zombie; it may still be alive\./);
 });

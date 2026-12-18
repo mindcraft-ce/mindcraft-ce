@@ -729,16 +729,12 @@ export function hasMeleeWeapon(bot) {
 }
 
 /**
- * True for an entity that is dead, or gone from the server: what a fight with it can claim as a kill. One the bot
- * can't see right now is not dead.
+ * True for an entity that is dead: what a fight with it can claim as a kill (see mc.hasDied). One the bot can't
+ * see right now is not dead, and nor is one the server took away without its dying (despawned, or gone out of
+ * the bot's tracking range): the fight has lost it.
  */
 function entityDead(bot, entity) {
-    if (!entity || entity.isValid === false) return true;
-    if (bot.entities && !bot.entities[entity.id]) return true; // the server took it away
-    // (y1b) a mob is dead at the blow that takes its health to nothing, and has dropped what it drops. The server
-    // takes it away a second later, when it has fallen over: a second that used to be spent swinging at it
-    const health = entity.type === 'player' ? null : mc.metadataField(entity, 'health');
-    return typeof health === 'number' && health <= 0;
+    return mc.hasDied(entity);
 }
 
 /**
@@ -1889,9 +1885,9 @@ export async function attackEntity(bot, entity, kill=true) {
     // The fight ends here either way, so the bot doesn't go on chasing a mob it can't see.
     await bot.pvp.stop();
     const name = entity.username || entity.name; // a player by name, not as "player"
-    // Killed: the server stopped tracking it while the bot was watching. Still tracked, or gone while out
-    // of view (or out of range), it may well be alive.
-    if (!seen || bot.entities[entity.id]) {
+    // Killed: it died while the bot was watching (see entityDead). Gone while out of view, or taken away by the
+    // server without dying (despawned, out of tracking range), it may well be alive.
+    if (!seen || !entityDead(bot, entity)) {
         log(bot, `Lost sight of ${name}; it may still be alive.`);
         return false;
     }

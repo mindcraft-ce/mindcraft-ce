@@ -62,16 +62,6 @@ const ALLOWED = [
     },
     {
         file: 'src/agent/library/skills.js',
-        line: 'if (!seen || bot.entities[entity.id]) {',
-        why: 'The same fight: whether the mob the bot was watching is gone, which is how its death shows. Only "is it gone", for a mob already found fairly.',
-    },
-    {
-        file: 'src/agent/library/skills.js',
-        line: 'if (bot.entities && !bot.entities[entity.id]) return true; // the server took it away',
-        why: 'Tells a dead target from one the bow fight has only lost sight of, for a mob found through world.*, so a kill is claimed only when it is gone. Only "is it gone"; it learns nothing about where anything is.',
-    },
-    {
-        file: 'src/agent/library/skills.js',
         line: "for (const entity of Object.values(bot.entities ?? {})) {",
         why: 'Notes the ids of the item stacks already lying about before a stack is tossed to a player, so that only the new one is counted as the gift. It learns nothing about where anything is.',
     },

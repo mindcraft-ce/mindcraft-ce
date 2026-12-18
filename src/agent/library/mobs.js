@@ -97,6 +97,35 @@ export function watchAggro(bot) {
     bot.once?.('end', () => clearInterval(gold));
 }
 
+// The mobs and players seen to die, by id, with when: the server tells of a death (mineflayer's entityDead) a
+// moment before it takes the body away. A record is kept a minute, long enough for a fight to read it after the
+// body is gone.
+const died_at = new Map();
+const DEATH_KEPT_MS = 60000;
+
+/** Keeps track of which entities have died, for hasDied. Called once, right after initBot. */
+export function watchDeaths(bot) {
+    bot.on?.('entityDead', (entity) => {
+        if (entity?.id === undefined) return;
+        const now = Date.now();
+        for (const [id, at] of died_at) if (now - at >= DEATH_KEPT_MS) died_at.delete(id);
+        died_at.set(entity.id, now);
+    });
+}
+
+/**
+ * True for an entity that has died: the server told of its death, or its health is at nothing (a mob is dead at
+ * the blow that takes it there, and the server takes it away a second later, when it has fallen over). Not for
+ * one the server just took away: a mob that despawns or goes out of the bot's tracking range is gone, not dead.
+ */
+export function hasDied(entity) {
+    if (entity?.id === undefined) return false;
+    const at = died_at.get(entity.id);
+    if (at !== undefined && Date.now() - at < DEATH_KEPT_MS) return true;
+    const health = entity.type === 'player' ? null : metadataField(entity, 'health');
+    return typeof health === 'number' && health <= 0;
+}
+
 /**
  * True for a mob that can do the bot no harm whatever is done to it: the animals that run when hit, and the
  * like. Not the neutral ones (a wolf, a bee, a llama).

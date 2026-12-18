@@ -8,11 +8,11 @@ import { plugin as pvp } from 'mineflayer-pvp';
 import { plugin as collectblock } from 'mineflayer-collectblock';
 import { loader as autoEat } from 'mineflayer-auto-eat';
 import plugin from 'mineflayer-armor-manager';
-import { watchAggro } from '../agent/library/mobs.js';
+import { watchAggro, watchDeaths } from '../agent/library/mobs.js';
 import { startTickPhase } from './tick.js';
 // Which mobs are enemies depends on what they have done to the bot, which is kept in mobs.js. The names stay here
 // for the many callers of mc.isHostile.
-export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, isLitCreeper, noteAggro, metadataField } from '../agent/library/mobs.js';
+export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, isLitCreeper, noteAggro, metadataField, hasDied } from '../agent/library/mobs.js';
 import { metadataField } from '../agent/library/mobs.js';
 const armorManager = plugin;
 let mc_version = settings.minecraft_version;
@@ -173,6 +173,7 @@ export function initBot(username) {
 
     const bot = createBot(options);
     watchAggro(bot);
+    watchDeaths(bot);
     // what acts before the pathfinder and the other plugins in a tick: see tick.js
     startTickPhase(bot, 'early');
     bot._client.on('login', packet => {

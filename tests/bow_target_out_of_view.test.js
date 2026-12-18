@@ -36,7 +36,12 @@ function archerBot(target) {
     return bot;
 }
 
-const zombie = () => ({ id: 5, type: 'hostile', name: 'zombie', height: 1.95, position: new Vec3(8, 64, 0) });
+// Each test's zombie is a new mob, with an id of its own, as the server gives one: a death is remembered by id.
+let next_id = 5;
+const zombie = () => ({ id: next_id++, type: 'hostile', name: 'zombie', height: 1.95, position: new Vec3(8, 64, 0), metadata: [] });
+// A death as the server tells it: the mob's health goes to nothing, then the mob is taken away.
+const HEALTH = require('minecraft-data')(settings.minecraft_version).entitiesByName.zombie.metadataKeys.indexOf('health');
+const dies = mob => { mob.metadata[HEALTH] = 0; };
 const standInFor = mob => Object.freeze(Object.create(mob, { position: { value: mob.position.clone() } }));
 
 test('a mob seen as a stand-in is still alive: the bot shoots at it before it claims a kill', async t => {
@@ -50,6 +55,7 @@ test('a mob seen as a stand-in is still alive: the bot shoots at it before it cl
     const loose = bot.deactivateItem;
     bot.deactivateItem = function () {
         loose.call(this);
+        dies(target);
         dead = true;
         target.isValid = false;
         delete bot.entities[target.id];
@@ -85,4 +91,25 @@ test('a stop in the middle of a draw lets the bow go', async t => {
     await withAction(owner, () => attackEntity(bot, target, true)).catch(() => {});
     assert.deepEqual(uses, ['draw', 'release']);
     assert.equal(handBusy(bot), null, 'the hand is free again');
+});
+
+// The server takes a mob away when it dies, and also when it despawns or goes out of the bot's tracking range.
+// Only a death (the death event, or its health at nothing) is a kill.
+test('a mob the server takes away without its dying is lost, not killed', async t => {
+    const target = zombie();
+    let gone = false;
+    setWorldQueries({ entities: bot => (gone ? [bot.entity] : [bot.entity, target]) });
+    t.after(() => setWorldQueries(null));
+    const bot = archerBot(target);
+    // the first arrow misses, and the zombie walks out of tracking range
+    const loose = bot.deactivateItem;
+    bot.deactivateItem = function () {
+        loose.call(this);
+        gone = true;
+        target.isValid = false;
+        delete bot.entities[target.id];
+    };
+    assert.equal(await attackEntity(bot, target, true), false);
+    assert.doesNotMatch(bot.output, /Successfully killed/);
+    assert.match(bot.output, /Lost sight of zombie; it may still be alive\./);
 });

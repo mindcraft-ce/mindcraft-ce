@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import Vec3 from 'vec3';
 import { attackNearest, attackEntity } from '../src/agent/library/skills.js';
 import settings from '../settings.js';
+import { dies } from './helpers/deaths.js';
 
 const require = createRequire(import.meta.url);
 
@@ -33,7 +34,7 @@ function swordBot(mobs, onAttack = () => {}) {
 
 test('a mob found 30 blocks off is fought, not dropped as out of sight', async () => {
     const cow = { id: 5, type: 'animal', name: 'cow', position: new Vec3(30, 64, 0) };
-    const bot = swordBot([cow], entity => { delete bot.entities[entity.id]; });
+    const bot = swordBot([cow], entity => { dies(entity); delete bot.entities[entity.id]; });
     assert.equal(await attackNearest(bot, 'cow', true), true);
     assert.deepEqual(bot.attacked, [cow]);
     assert.match(bot.output, /Successfully killed cow\./);
@@ -48,7 +49,7 @@ test('"attack player" with no other player about does not pick the bot itself', 
 
 test('"attack player" picks another player, not the bot standing nearer', async () => {
     const steve = { id: 9, type: 'player', name: 'player', username: 'Steve', position: new Vec3(3, 64, 0) };
-    const bot = swordBot([steve], entity => { delete bot.entities[entity.id]; });
+    const bot = swordBot([steve], entity => { dies(entity); delete bot.entities[entity.id]; });
     assert.equal(await attackNearest(bot, 'player', true), true);
     assert.deepEqual(bot.attacked, [steve]);
 });
