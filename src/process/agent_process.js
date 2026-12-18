@@ -53,6 +53,7 @@ export class AgentProcess {
         this.restart_message = undefined;
         this.initial_options = null;
         this.has_started = false;
+        this.pending_start = null;
     }
 
     /** What a restart prompts the agent with: what was set for the next one (restart_message), once, or that it was restarted. */
@@ -150,6 +151,7 @@ export class AgentProcess {
 
     stop() {
         this.restartRequested = false;
+        this.pending_start = null; // a start still waiting on its server is called off (see mindcraft.startAgent)
         this._stopCurrent();
     }
 

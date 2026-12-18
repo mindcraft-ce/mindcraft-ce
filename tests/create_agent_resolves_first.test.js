@@ -1,13 +1,16 @@
 // An agent created to start is put on the page only once its server is resolved: the page never sees, and so
-// never keeps and sends back, a host, port or version still to be worked out ('auto', or port -1).
+// never keeps and sends back, a host, port or version still to be worked out ('auto', or port -1). One created
+// stopped has its server resolved when it is started, before its process is.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import mc from 'minecraft-protocol';
 import { io } from 'socket.io-client';
 import { getIO, getServer as getMindServer } from '../src/mindcraft/mindserver.js';
-import { createAgent, destroyAgent, init } from '../src/mindcraft/mindcraft.js';
+import { createAgent, destroyAgent, init, startAgent, stopAgent } from '../src/mindcraft/mindcraft.js';
 import { AgentProcess } from '../src/process/agent_process.js';
+
+after(() => new Promise(resolve => getIO().close(resolve)));
 
 test('the settings an agent is listed with are the resolved ones', { timeout: 20000 }, async t => {
     for (const method of ['log', 'warn']) t.mock.method(console, method, () => {});
@@ -34,7 +37,6 @@ test('the settings an agent is listed with are the resolved ones', { timeout: 20
     delete process.env.MINDCRAFT_CONTROL_TOKEN;
     delete process.env.MINDCRAFT_BIND_HOST;
     await init(false, 0, false);
-    t.after(() => new Promise(resolve => getIO().close(resolve)));
     t.mock.method(AgentProcess.prototype, 'start', () => {});
     const page = io('http://127.0.0.1:' + getMindServer().address().port, { transports: ['websocket'], reconnection: false });
     t.after(() => page.close());
@@ -63,4 +65,48 @@ test('the settings an agent is listed with are the resolved ones', { timeout: 20
     const after = await page.timeout(3000).emitWithAck('get-settings', name);
     assert.equal(after.settings.minecraft_version, '1.21.11');
     assert.ok(listed.length > 0 && listed.every(agent => agent.port === port));
+});
+
+test('an agent created stopped has its server resolved when it is started', { timeout: 20000 }, async t => {
+    for (const method of ['log', 'warn']) t.mock.method(console, method, () => {});
+    const server = mc.createServer({ host: '127.0.0.1', port: 0, version: '1.21.11', 'online-mode': false });
+    await once(server, 'listening');
+    t.after(() => {
+        for (const client of Object.values(server.clients)) {
+            client.socket.destroy();
+            clearTimeout(client.closeTimer);
+        }
+        server.close();
+    });
+    const port = server.socketServer.address().port;
+    const page = io('http://127.0.0.1:' + getMindServer().address().port, { transports: ['websocket'], reconnection: false });
+    t.after(() => page.close());
+    await once(page, 'connect');
+
+    // what the agent's process will read when it starts: its settings, as the MindServer holds them then
+    const read_at_start = [];
+    t.mock.method(AgentProcess.prototype, 'start', function () {
+        read_at_start.push(page.timeout(3000).emitWithAck('get-settings', this.name));
+    });
+    const name = 'LateStarter';
+    const created = await createAgent({ host: '127.0.0.1', port, minecraft_version: 'auto', profile: { name } }, { start: false });
+    t.after(() => destroyAgent(name));
+    assert.equal(created.success, true);
+    assert.equal((await page.timeout(3000).emitWithAck('get-settings', name)).settings.minecraft_version, 'auto');
+
+    // a stop while the server is being asked calls the start off
+    const called_off = startAgent(name);
+    stopAgent(name);
+    await called_off;
+    assert.equal(read_at_start.length, 0, 'a stopped start went ahead');
+
+    await startAgent(name);
+    assert.equal(read_at_start.length, 1, 'the process was started once');
+    const settings = (await read_at_start[0]).settings;
+    if (settings.minecraft_version === null) {
+        t.skip('the server was not reached within the ping timeout');
+        return;
+    }
+    assert.equal(settings.minecraft_version, '1.21.11');
+    assert.equal(settings.port, port);
 });

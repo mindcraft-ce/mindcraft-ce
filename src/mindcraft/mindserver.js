@@ -446,6 +446,12 @@ export function sanitizeDisplayText(value) {
     return String(value ?? '').replaceAll('<', '＜');
 }
 
+/** The settings the MindServer holds for an agent (the object itself), or null for one it doesn't have. */
+export function getAgentSettings(agentName) {
+    if (typeof agentName !== 'string' || !Object.hasOwn(agent_connections, agentName)) return null;
+    return agent_connections[agentName].settings ?? null;
+}
+
 export function registerAgent(settings, viewer_port, process_token) {
     const name = settings?.profile?.name;
     if (!sessions.validAgentName(name)) throw new Error(`Invalid agent name: ${String(name ?? '')}`);
