@@ -2,6 +2,7 @@ import { writeFile, mkdirSync } from 'fs';
 import { readFile } from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { types } from 'util';
 import { makeCompartment, lockdown } from './library/lockdown.js';
 import { makeSandbox } from './library/sandbox.js';
 import {ESLint, Linter} from "eslint";
@@ -75,6 +76,68 @@ export function addInterruptChecks(src) {
     return result + src.slice(last);
 }
 
+// The built-in error prototypes and their names. Lockdown turns their `name` and `message` into accessors, so
+// describeThrown takes the name from here rather than calling them.
+const ERROR_NAMES = new Map([Error, TypeError, RangeError, ReferenceError, SyntaxError, EvalError, URIError, AggregateError]
+    .map(type => [type.prototype, type.name]));
+
+/**
+ * Turns anything generated code threw into text for the log and the model. It never calls into the thrown value:
+ * no toString, no getters, no proxy traps, since those would be generated code running in the host's catch. It
+ * reads only string data properties `name` and `message`, and the names of the built-in errors.
+ * @param {any} thrown - what was thrown; null and undefined too.
+ * @returns {string}
+ */
+export function describeThrown(thrown) {
+    if (thrown === null || (typeof thrown !== 'object' && typeof thrown !== 'function'))
+        return String(thrown);
+    // a string data property found on the object or its prototypes, without running a getter or a trap
+    const read = key => {
+        for (let object = thrown; object !== null; object = Object.getPrototypeOf(object)) {
+            if (types.isProxy(object)) return undefined;
+            if (ERROR_NAMES.has(object)) return key === 'name' ? ERROR_NAMES.get(object) : undefined;
+            const property = Object.getOwnPropertyDescriptor(object, key);
+            if (property) return typeof property.value === 'string' ? property.value : undefined;
+        }
+        return undefined;
+    };
+    try {
+        const name = read('name');
+        const message = read('message');
+        if (message) return name ? `${name}: ${message}` : message;
+        if (name) return name;
+    } catch {
+        // an exotic object that can't be read this way is described by its type alone
+    }
+    return `a thrown ${typeof thrown}`;
+}
+
+/**
+ * Compiles and runs generated code in CE's sandbox (library/sandbox.js), inside an SES compartment.
+ * A code runner has one method, compile(src), which returns { main, unwrap? }: main() runs the code and returns
+ * its promise, and unwrap(e), when the runner has one, turns what the code threw back into the value it threw
+ * (an error thrown by a skill comes out of the sandbox wrapped).
+ * The sandbox is made once per bot, so objects the code leaves on the bot are its own again next time. It is
+ * kept only once it has been made: a setup that fails throws its own error and is tried again on the next call.
+ */
+export function makeSandboxRunner(agent) {
+    let sandbox = null;
+    let sandbox_bot = null;
+    return {
+        compile(src) {
+            if (!sandbox || sandbox_bot !== agent.bot) {
+                const bot = agent.bot;
+                sandbox = null; // a failed setup for a new bot must not leave the old bot's sandbox in use
+                sandbox = makeSandbox(bot);
+                sandbox_bot = bot;
+            }
+            const { bot, endowments, unwrap } = sandbox;
+            const mainFn = makeCompartment(endowments).evaluate(addInterruptChecks(src));
+            return { main: () => mainFn(bot), unwrap };
+        }
+    };
+}
+
 export class Coder {
     constructor(agent) {
         this.agent = agent;
@@ -83,8 +146,8 @@ export class Coder {
         this.code_template = '';
         this.code_lint_template = '';
         this.ready = null;
-        this.sandbox_bot = null;
-        this.sandbox = null;
+        // compiles and runs the generated code; see makeSandboxRunner for its contract
+        this.runner = makeSandboxRunner(agent);
         this.abandoned_answer = null; // a request for code that was interrupted and has not come back yet
         mkdirSync('.' + this.fp, { recursive: true });
         this.prewarm_promise = this._prewarmEslint();
@@ -196,9 +259,10 @@ export class Coder {
             try {
                 executionModule = this._compileCode(result.src);
             } catch (e) {
-                console.warn('Generated code could not be compiled: ' + e.toString());
+                const error = describeThrown(e);
+                console.warn('Generated code could not be compiled: ' + error);
                 messages.push({ role: 'assistant', content: res });
-                messages.push({ role: 'system', content: `Error: your code could not be compiled: ${e.toString()}\nPlease try again.` });
+                messages.push({ role: 'system', content: `Error: your code could not be compiled: ${error}\nPlease try again.` });
                 continue;
             }
 
@@ -215,8 +279,12 @@ export class Coder {
             } catch (e) {
                 if (this.agent.bot.interrupt_code)
                     return null;
-                const unwrapped = executionModule.unwrap(e); // an error thrown by a skill comes out of the sandbox wrapped
-                console.warn('Generated code threw error: ' + unwrapped.toString());
+                // An error from a skill comes out of the sandbox wrapped, and unwrap gives the host's own back. The
+                // code's own values come back from unwrap behind a proxy, which describeThrown won't read into, so
+                // those are described as thrown.
+                const unwrapped = executionModule.unwrap ? executionModule.unwrap(e) : e;
+                const error = describeThrown(types.isProxy(unwrapped) ? e : unwrapped);
+                console.warn('Generated code threw error: ' + error);
                 console.warn('trying again...');
 
                 const code_output = this.agent.actions.getBotOutputSummary();
@@ -224,7 +292,7 @@ export class Coder {
                 messages.push({ role: 'assistant', content: res });
                 messages.push({
                     role: 'system',
-                    content: `Code Output:\n${code_output}\nCODE EXECUTION THREW ERROR: ${unwrapped.toString()}\n Please try again:`
+                    content: `Code Output:\n${code_output}\nCODE EXECUTION THREW ERROR: ${error}\n Please try again:`
                 });
             }
         }
@@ -308,15 +376,7 @@ export class Coder {
     _compileCode(src) {
         // The environment the agent's code is exposed to is decided in library/sandbox.js. It has only those
         // things, in addition to basic javascript objects like Array, Object, etc.
-        // One sandbox for the life of the bot, so objects the code leaves on the bot are its own again next time.
-        if (this.sandbox_bot !== this.agent.bot) {
-            this.sandbox_bot = this.agent.bot;
-            this.sandbox = makeSandbox(this.agent.bot);
-        }
-        const sandbox = this.sandbox;
-        const compartment = makeCompartment(sandbox.endowments);
-        const mainFn = compartment.evaluate(addInterruptChecks(src));
-        return { main: () => mainFn(sandbox.bot), unwrap: sandbox.unwrap };
+        return this.runner.compile(src);
     }
 
     _sanitizeCode(code) {
