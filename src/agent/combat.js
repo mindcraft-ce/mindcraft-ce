@@ -232,13 +232,16 @@ export const combat = {
                 if (!escaped && !outmatched && !unreachable_archer) combat.cornered_until = Date.now() + 30000;
             } };
         }
-        // The fight: the enemy chosen here first, wherever it is (defendSelf takes it as its target), then what else
-        // is within reach. Only by a way that is a walk (path_clear): what has no such way to it is got away from, or
-        // left. A bot with self_preservation off fights on however hurt. A fight the bot is in already with this
-        // enemy (attackEntity's, through the pvp plugin) is not taken over.
+        // The fight: the enemy chosen here first (defendSelf takes it as its target), then what else is within
+        // reach. The fight's range is `seek`, or as far as the enemy chosen when that is further (an archer within
+        // 16), and no further: one that runs off past it is let go, and looked at again here. Only by a way that is
+        // a walk (path_clear): what has no such way to it is got away from, or left. A bot with self_preservation
+        // off fights on however hurt. A fight the bot is in already with this enemy (attackEntity's, through the
+        // pvp plugin) is not taken over.
         const cornered = Date.now() <= combat.cornered_until;
+        const reach = Math.max(seek, Math.ceil(bot.entity.position.distanceTo(enemy.position)) + 1);
         const fight = owner => ({ owner, message: `Fighting ${enemy.name}!`, run: async () => {
-            await skills.defendSelf(agent.bot, seek, cornered || !flees ? 0 : skills.RETREAT_HEALTH, enemy);
+            await skills.defendSelf(agent.bot, reach, cornered || !flees ? 0 : skills.RETREAT_HEALTH, enemy);
             combat.action = null; // whatever runs next is new, even the same action given again
         } });
         const fighting_it = !!bot.pvp?.target && bot.pvp.target.id === enemy.id;

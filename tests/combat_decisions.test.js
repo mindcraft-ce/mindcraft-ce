@@ -153,3 +153,19 @@ test('self_defense does not take over a fight the bot is already in with that en
     const plan = await combat.decide(agent);
     assert.equal(plan, null);
 });
+
+test('a self_defense fight lets a zombie go that runs off, instead of chasing it out of reach', async () => {
+    const zombie = mob(1, 'zombie', 5);
+    const mobs = [zombie];
+    const { agent, bot } = scene({ mobs, on: ['self_preservation', 'self_defense'] });
+    const fought = fights(bot, mobs);
+    bot.pvp.attack = entity => {
+        fought.push(entity.name);
+        if (fought.length === 1) entity.position = new Vec3(20, 64, 0); // hit once, it runs off
+        else { mobs.splice(mobs.indexOf(entity), 1); delete bot.entities[entity.id]; } // chased, it is caught
+    };
+    const plan = await combat.decide(agent);
+    assert.equal(plan?.owner, 'self_defense');
+    await plan.run();
+    assert.deepEqual(fought, ['zombie']);
+});

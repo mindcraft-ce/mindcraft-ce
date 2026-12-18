@@ -125,3 +125,17 @@ test('the self-defense reflex backs away from a creeper that comes close during 
     assert.equal(goals.at(-1)?.constructor.name, 'GoalInvert');
     assert.match(bot.modes.behavior_log, /Backing away from a creeper/);
 });
+
+// The enemy defendSelf is given is fought first, but only while it is within the range the fight was given:
+// self_defense answers what is near, and does not chase a mob that runs off out of a house or a base.
+test('defendSelf lets a given enemy go once it runs off past the range', async () => {
+    const zombie = { ...mob('zombie', 5), id: 0, isValid: true };
+    const { bot, attacked } = botWith([zombie]);
+    bot.pvp.attack = target => {
+        attacked.push(target.name);
+        if (attacked.length === 1) target.position = new Vec3(20, 64, 0); // hit once, it runs off 20 blocks
+        else delete bot.entities[target.id]; // a chase that goes after it gets it in the end
+    };
+    assert.equal(await skills.defendSelf(bot, 8, 0, zombie), true);
+    assert.deepEqual(attacked, ['zombie'], 'it was not chased to 20 blocks');
+});

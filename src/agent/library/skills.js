@@ -1906,7 +1906,7 @@ export async function defendSelf(bot, range=9, retreat_health=0, target=null) {
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {number} range, the range to look for mobs. Defaults to 8.
      * @param {number} retreat_health, stop fighting if health, out of 20, drops below this. Defaults to 0, which fights to the end.
-     * @param {Entity} target, an enemy to fight first, even beyond the range. Defaults to null: the nearest within range.
+     * @param {Entity} target, an enemy to fight first, while it is within the range. Defaults to null: the nearest within range.
      * @returns {Promise<boolean>} true if the bot found any enemies and has killed them, false if no entities were found.
      * @example
      * await skills.defendSelf(bot);
@@ -1917,10 +1917,11 @@ export async function defendSelf(bot, range=9, retreat_health=0, target=null) {
     let attacked = false;
     // CE leaves creepers to the self-defense reflex's retreat; far cubes are ignored unless they hurt the bot.
     const shouldFight = entity => mc.isHostile(entity) && entity.name !== 'creeper' && !farCube(bot, entity) && mayAttack(bot, entity);
-    // the target it was given, for as long as it is alive, known and within a fight's reach; then the nearest in range
+    // the target it was given, for as long as it is alive, known and within the range; then the nearest in range.
+    // One that runs off past the range is let go, as any other enemy is: the fight is not a chase.
     const nextEnemy = () => {
         if (target && entityAlive(bot, target) && shouldFight(target)
-            && bot.entity.position.distanceTo(target.position) <= Math.max(range, attackRange(bot))) return target;
+            && bot.entity.position.distanceTo(target.position) <= range) return target;
         target = null;
         return world.getNearestEntityWhere(bot, shouldFight, range);
     };
