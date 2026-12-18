@@ -78,7 +78,8 @@ export const sessionBots = (name) => {
 /**
  * Makes to the same as from, touching only what differs: a file is copied when its size or the time it was last
  * written is not the same, and what from no longer has is removed. A save every half minute costs what changed.
- * Returns how many files were copied.
+ * The agents may be writing in from all the while: their temporary files are left out, and a file that is gone
+ * by the time it is copied is taken as not there. Returns how many files were copied.
  */
 export function syncDir(from, to) {
     const fromStat = assertNotSymlink(from, from);
@@ -87,10 +88,11 @@ export function syncDir(from, to) {
     if (toStat && !toStat.isDirectory()) throw new Error(`Not a directory: ${to}`);
     mkdirSync(to, { recursive: true });
     let copied = 0;
-    const names = new Set(readdirSync(from));
+    const names = new Set(readdirSync(from).filter(name => !TEMPORARY.test(name)));
     for (const name of names) {
         const source = path.join(from, name), target = path.join(to, name);
         const stat = assertNotSymlink(source, source);
+        if (!stat) { names.delete(name); continue; } // gone since it was listed
         if (stat.isDirectory()) {
             const targetStat = assertNotSymlink(target, target);
             if (targetStat && !targetStat.isDirectory()) rmSync(target, { force: true });
@@ -101,10 +103,16 @@ export function syncDir(from, to) {
         let have = assertNotSymlink(target, target);
         if (have?.isDirectory()) { rmSync(target, { recursive: true, force: true }); have = null; }
         if (have && have.size === stat.size && Math.abs(have.mtimeMs - stat.mtimeMs) < 2) continue;
-        // a log that only grows is brought up to date by adding what is new, where the copy is its beginning
-        if (APPEND_ONLY.has(name) && have && continues(source, target, have.size, stat.size)) copyGrown(source, target, true);
-        else copyFileSync(source, target);
-        utimesSync(target, stat.atime, stat.mtime); // a copy is written now, and would look changed next time
+        try {
+            // a log that only grows is brought up to date by adding what is new, where the copy is its beginning
+            if (APPEND_ONLY.test(name) && have && continues(source, target, have.size, stat.size)) copyGrown(source, target, true);
+            else copyFileSync(source, target);
+            utimesSync(target, stat.atime, stat.mtime); // a copy is written now, and would look changed next time
+        } catch (error) {
+            if (error?.code !== 'ENOENT') throw error;
+            names.delete(name); // gone since it was listed: not part of this save
+            continue;
+        }
         copied++;
     }
     for (const name of readdirSync(to)) {
@@ -125,8 +133,13 @@ function validateTree(root) {
     if (stat.isFile()) accessSync(root, fsConstants.R_OK);
 }
 
-/** Files in an agent's folder that are only ever added to. */
-const APPEND_ONLY = new Set(['output.log']);
+/** Files in an agent's folder that are only ever added to: logs, and logs of one JSON object a line. */
+const APPEND_ONLY = /\.(?:log|jsonl)$/;
+/**
+ * Files written to be renamed over another a moment later (memory.json.<pid>.tmp, <file>.tmp-<pid>-<random>): never
+ * part of a save, and gone by the time anything would read them.
+ */
+const TEMPORARY = /\.tmp(?:$|[.-])/;
 
 /**
  * Whether a shorter copy is the beginning of a file: told by the last few thousand bytes of the copy, which have
