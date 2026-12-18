@@ -7,6 +7,7 @@ import { Vec3 } from 'vec3';
 import minecraftData from 'minecraft-data';
 import { initModes } from '../src/agent/modes.js';
 import { combat } from '../src/agent/combat.js';
+import { attackEntity } from '../src/agent/library/skills.js';
 
 const SWORD = { name: 'iron_sword', type: 1, count: 1 };
 const SHIELD = { name: 'shield', type: 2, count: 1 };
@@ -47,6 +48,7 @@ function scene({ mobs = [], on = [], items = [SWORD], offHand = null, idle = tru
     };
     initModes(agent);
     for (const name of Object.keys(bot.modes.getJson())) bot.modes.setOn(name, on.includes(name));
+    bot.modes.unPauseAll(); // the modes are shared by the whole process: a fight in another test may have paused them
     return { agent, bot };
 }
 
@@ -102,4 +104,21 @@ test('with aggression on, an archer 12 blocks off with an easy way to it is the 
     await plan.run();
     assert.deepEqual(fought, ['skeleton']);
     assert.match(bot.output, /Successfully defended self/);
+});
+
+test('a chosen fight leaves self_defense on: a hurt bot in an attack still gets away from a zombie', async () => {
+    const cow = { id: 2, name: 'cow', type: 'animal', height: 1.4, position: new Vec3(2, 64, 2), metadata: [] };
+    const mobs = [cow, mob(1, 'zombie', -2)];
+    const { agent, bot } = scene({ mobs, on: ['self_preservation', 'self_defense', 'aggression'], idle: false, action: 'action:attack' });
+    // the attack: attackEntity pauses what it pauses, and the cow lives on while the fight goes on
+    bot.pvp = { attack() {}, stop: () => Promise.resolve() };
+    bot.interrupt_code = true; // it is stopped after its first round
+    await attackEntity(bot, cow, true);
+    assert.equal(bot.modes.isPaused('self_defense'), false, 'self_defense is not paused');
+    bot.interrupt_code = false;
+    bot.health = 6;
+    bot.lastDamageTime = Date.now();
+    const plan = await combat.decide(agent);
+    assert.equal(plan?.owner, 'self_preservation');
+    assert.match(plan.message, /Too hurt to fight/);
 });

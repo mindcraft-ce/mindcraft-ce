@@ -1806,7 +1806,8 @@ export async function attackEntity(bot, entity, kill=true) {
         return true;
     }
 
-    pauseMode(bot, 'self_defense');
+    // aggression would go after other enemies and take the bot off this one. self_defense stays on: it answers
+    // what else comes at the bot during the fight, and gets it away when it is too hurt to go on
     pauseMode(bot, 'aggression');
     // Ranged and flying targets are fought with the bow. A melee kill goes through the pvp plugin's loop, which
     // every bot loads (initBot).

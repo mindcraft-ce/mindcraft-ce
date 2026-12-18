@@ -13,8 +13,9 @@ import { say, execute } from './modes.js'; // (modes.js imports this file too: n
 // It is worked out once for each round of the modes, by whichever of them asks first, and the one it falls to
 // claims it (`actOnCombat`, below). With a mode off, its part is not done: the bot with aggression off stays
 // where it is and hits what comes to it, the bot with self_preservation off fights on however hurt. With
-// self_defense off, aggression does the shooting too. A fight that has paused the modes (the skills pause
-// self_defense and aggression together) is left alone by all three.
+// self_defense off, aggression does the shooting too. A fight that has paused self_defense (defendSelf, the bow
+// fights) is left alone by all three. One that has paused only aggression (attackEntity: a fight the bot was told
+// to have) keeps its defenders: what else comes at the bot is still answered, and a bot too hurt still gets away.
 export const combat = {
     modes: null, // the ModeController the state below belongs to (one bot per process, but tests have several)
     cornered_until: 0,
@@ -63,8 +64,8 @@ export const combat = {
     async work(agent) {
         const modes = agent.bot.modes;
         const paused = name => typeof modes.isPaused === 'function' ? modes.isPaused(name) : false;
-        if (paused('self_defense') || paused('aggression')) return null;
-        const defends = modes.isOn('self_defense'), goes = modes.isOn('aggression'), flees = modes.isOn('self_preservation');
+        if (paused('self_defense')) return null;
+        const defends = modes.isOn('self_defense'), goes = modes.isOn('aggression') && !paused('aggression'), flees = modes.isOn('self_preservation');
         if (!defends && !goes && !flees) return null;
         const shooter = defends ? 'self_defense' : 'aggression';
         const can_attack = defends || goes;
