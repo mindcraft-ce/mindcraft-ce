@@ -63,7 +63,8 @@ export class History {
 
     appendFullHistory(to_store) {
         if (this.full_history_fp === undefined) {
-            const string_timestamp = new Date().toLocaleString().replace(/[/:]/g, '-').replace(/ /g, '').replace(/,/g, '_');
+            // Locale-independent name: 2026-12-17T19-56-20-123Z.json (see bot_history.js startedAt).
+            const string_timestamp = new Date().toISOString().replace(/[:.]/g, '-');
             this.full_history_fp = `./bots/${this.name}/histories/${string_timestamp}.json`;
             writeFileSync(this.full_history_fp, '[]', 'utf8');
         }

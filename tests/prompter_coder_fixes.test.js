@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Prompter } from '../src/models/prompter.js';
 import { setSettings } from '../src/agent/settings.js';
 import { Coder } from '../src/agent/coder.js';
+import { Agent } from '../src/agent/agent.js';
 
 const root = process.cwd();
 
@@ -39,6 +40,10 @@ test('$CODE_DOCS finds the newAction prompt through legacy syntax, nested parent
             'dig (down) 3'],
         [{ role: 'user', content: 'do it:\n```command\n{"name": "newAction", "params": {"prompt": "farm (wheat)"}}\n```' },
             'farm (wheat)'],
+        // Execution uses the first command in a message, so documentation must use the first too.
+        [{ role: 'user', content: '!newAction("dig first") !newAction("build second")' }, 'dig first'],
+        [{ role: 'user', content: '```command\n{"name": "newAction", "params": {"prompt": "first json"}}\n```\n' +
+            '```command\n{"name": "newAction", "params": {"prompt": "second json"}}\n```' }, 'first json'],
     ];
     for (const [message, expected] of cases) {
         const result = await prompter.replaceStrings('$CODE_DOCS', [message], null);
@@ -54,6 +59,43 @@ test('$CODE_DOCS finds the newAction prompt through legacy syntax, nested parent
     ];
     await prompter.replaceStrings('$CODE_DOCS', mixed, null);
     assert.equal(seen.at(-1), 'older (task)');
+});
+
+test('runUserCommand stores a bare UI newAction prompt in command form so $CODE_DOCS finds it', async t => {
+    tempCwd(t, 'ce-code-docs-ui-');
+    setSettings({ base_profile: 'assistant', num_examples: 0 });
+    const agent = new Agent();
+    const history = [];
+    Object.assign(agent, {
+        name: 'TestBot',
+        bot: { modes: { behavior_log: '' } },
+        history: { add: async (source, message) => { history.push([source, message]); } },
+        routeResponse() {},
+    });
+    const result = await agent.runUserCommand('ADMIN', '!newAction', async () => 'done', 'build a wall\nwith "oak"');
+    assert.equal(result, 'done');
+    const prompter = createPrompter();
+    const seen = [];
+    prompter.skill_libary.getRelevantSkillDocs = async (text) => { seen.push(text); return 'DOCS'; };
+    await prompter.replaceStrings('$CODE_DOCS', [{ role: 'user', content: history[0][1] }], null);
+    assert.equal(seen.at(-1), 'build a wall\nwith "oak"');
+});
+
+test('Brain, Task and RP requests do not overwrite the conversation system prompt', async t => {
+    tempCwd(t, 'ce-last-system-role-');
+    const prompter = createPrompter();
+    prompter.withFresh = async messages => messages;
+    prompter.last_system_prompt = 'conversation prompt';
+    const model = {
+        model_name: 'm', constructor: { prefix: 'test' },
+        sendToolRequest: async () => ['ok', []],
+    };
+    for (const role of ['brain', 'task', 'rp']) {
+        await prompter.requestTools([], `${role} prompt`, [], null, model, role);
+        assert.equal(prompter.last_system_prompt, 'conversation prompt', role);
+    }
+    await prompter.requestTools([], 'new conversation prompt', [], null, model, 'conversation');
+    assert.equal(prompter.last_system_prompt, 'new conversation prompt');
 });
 
 test('promptConvo records the actual system prompt sent', async t => {

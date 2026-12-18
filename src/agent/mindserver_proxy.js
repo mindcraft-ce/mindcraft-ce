@@ -170,7 +170,10 @@ class MindServerProxy {
                 if (!spec.some(item => item.name === name))
                     return callback?.({ error: `${name} is not an available command.` });
                 const run = async () => this._commandResult(await this.tools.executeTool(this.agent, name, params));
-                const message = name === 'newAction' && typeof params.prompt === 'string' ? params.prompt : null;
+                // Keep the history entry command-shaped so $CODE_DOCS extracts this task's prompt instead of
+                // searching past it to an older command.
+                const message = name === 'newAction' && typeof params.prompt === 'string'
+                    ? `!newAction(${JSON.stringify(params.prompt)})` : null;
                 const result = typeof this.agent.runUserCommand === 'function'
                     ? await this.agent.runUserCommand(from || 'ADMIN', '!' + name, run, message)
                     : await run();

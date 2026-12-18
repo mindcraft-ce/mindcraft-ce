@@ -35,9 +35,8 @@ function messageText(content) {
 }
 
 // Parse the first string argument of a legacy !newAction(...) call, including prompts with parentheses or
-// escaped quotes, and text before/after the command.
+// escaped quotes, and text before/after the command. Returns the first call's prompt, matching executeCommand.
 function parseLegacyNewAction(text) {
-    let result = null;
     const finder = /(^|[^\w])!newAction\b/g;
     let found;
     while ((found = finder.exec(text)) !== null) {
@@ -66,7 +65,11 @@ function parseLegacyNewAction(text) {
             let value = '', esc = false, end = -1;
             for (let i = 1; i < inside.length; i++) {
                 const ch = inside[i];
-                if (esc) { value += ch; esc = false; continue; }
+                if (esc) {
+                    value += ({ n: '\n', r: '\r', t: '\t' }[ch] ?? ch);
+                    esc = false;
+                    continue;
+                }
                 if (ch === '\\') { esc = true; continue; }
                 if (ch === quoteChar) { end = i; break; }
                 value += ch;
@@ -76,10 +79,9 @@ function parseLegacyNewAction(text) {
         } else {
             prompt = inside.trim();
         }
-        result = prompt;
-        finder.lastIndex = close + 1;
+        return prompt;
     }
-    return result;
+    return null;
 }
 
 // Also accept a JSON command block, like the one newer Mindcraft prompts use:
@@ -87,7 +89,6 @@ function parseLegacyNewAction(text) {
 // {"name": "newAction", "params": {"prompt": "..."}}
 // ```
 function parseCommandBlockNewAction(text) {
-    let result = null;
     for (const match of text.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)) {
         const label = match[1].trim().toLowerCase();
         if (!['', 'json', 'command'].includes(label)) continue;
@@ -99,9 +100,9 @@ function parseCommandBlockNewAction(text) {
         const params = json.params ?? json.parameters ?? json.args ?? json.arguments;
         const prompt = params && !Array.isArray(params) ? params.prompt
             : Array.isArray(params) && typeof params[0] === 'string' ? params[0] : undefined;
-        if (typeof prompt === 'string') result = prompt;
+        if (typeof prompt === 'string') return prompt;
     }
-    return result;
+    return null;
 }
 
 function newActionPromptFromMessage(message) {
@@ -465,7 +466,9 @@ export class Prompter {
         let abort;
         let text, calls;
         const vision = visionSettings(this.profile, settings);
-        this.last_system_prompt = prompt; // kept for the MindServer page, which shows it as it was sent
+        // Kept for the MindServer page, which shows the last conversation request's prompt. Brain/Task/RP
+        // requests must not overwrite it.
+        if (role === 'conversation') this.last_system_prompt = prompt;
         try {
             [text, calls] = await this.usage.run(role, () => Promise.race([
                 sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections}),

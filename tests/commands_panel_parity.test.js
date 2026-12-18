@@ -78,6 +78,28 @@ test('switching off native vision changes lookAt*/observe* in the panel exactly 
     });
 });
 
+test('run-command passes a command-shaped newAction prompt to the agent', async () => {
+    setSettings({ allow_insecure_coding: true, allow_vision: true, native_vision: true, building_tools: true, blocked_actions: [] });
+    const calls = [];
+    const agent = {
+        prompter: { profile: { native_vision: true, building_tools: true } }, blocked_actions: [], worldMemory: {},
+        runUserCommand: async (from, name, run, message) => {
+            calls.push({ from, name, message });
+            return { ok: true };
+        },
+    };
+    await withProxy(agent, async (socket) => {
+        const run = socket.listeners('run-command')[0];
+        const prompt = 'build a "fence"\nwith oak';
+        const result = await new Promise(resolve => run('ADMIN', { name: 'newAction', params: { prompt } }, resolve));
+        assert.deepEqual(result, { result: { ok: true }, error: null });
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].from, 'ADMIN');
+    assert.equal(calls[0].name, '!newAction');
+    assert.equal(calls[0].message, `!newAction(${JSON.stringify('build a "fence"\nwith oak')})`);
+});
+
 test('get-commands and run-command validate against the same available list', async () => {
     setSettings({ allow_insecure_coding: false, allow_vision: true, native_vision: true, building_tools: true, blocked_actions: [] });
     const agent = { prompter: { profile: { native_vision: true, building_tools: true } }, blocked_actions: [], worldMemory: {} };

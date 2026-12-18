@@ -33,13 +33,40 @@ function turnsOf(file) {
     return turns;
 }
 
-/** When a history file was started, from its name: 12-1-2026_6-11-50PM.json. Null when the name is not of that shape. */
+/**
+ * When a history file was started, from its name. Current files use an ISO timestamp with - for : and .
+ * (2026-12-17T19-56-20-123Z.json). Older files used the machine's locale, like 12-1-2026_6-11-50PM.json or
+ * 17-12-2026_18-11-50.json. Null when the name is not of a known shape.
+ */
 function startedAt(name) {
-    const m = name.match(/^(\d+)-(\d+)-(\d+)_(\d+)-(\d+)-(\d+)\s*([AP]M)?\.json$/i);
+    let m = name.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{1,3}))?Z\.json$/);
+    if (m) {
+        const millis = m[7] ? Number(m[7].padEnd(3, '0')) : 0;
+        const time = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]), millis);
+        return Number.isFinite(time) ? time : null;
+    }
+    m = name.match(/^(\d{1,2})-(\d{1,2})-(\d{4})_(\d{1,2})-(\d{2})-(\d{2})\s*([AP]M)?\.json$/i);
     if (!m) return null;
+    const first = Number(m[1]), second = Number(m[2]), year = Number(m[3]);
     let hour = Number(m[4]);
-    if (m[7]) hour = (hour % 12) + (m[7].toUpperCase() === 'PM' ? 12 : 0);
-    const time = new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2]), hour, Number(m[5]), Number(m[6])).getTime();
+    const minute = Number(m[5]), secondPart = Number(m[6]);
+    let month, day;
+    if (m[7]) {
+        // 12-hour locales wrote month-day-year, with an hour of 1..12 and AM/PM.
+        if (hour < 1 || hour > 12) return null;
+        month = first; day = second;
+        hour = (hour % 12) + (m[7].toUpperCase() === 'PM' ? 12 : 0);
+    } else {
+        // 24-hour locales did not write AM/PM; an unmistakably day-first date (17-12-2026) is read that
+        // way, while ambiguous old month-day-year names keep their previous meaning.
+        if (hour > 23) return null;
+        if (first > 12 && second <= 12) { day = first; month = second; }
+        else { month = first; day = second; }
+    }
+    if (month < 1 || month > 12 || day < 1 || day > 31 || minute > 59 || secondPart > 59) return null;
+    const date = new Date(year, month - 1, day, hour, minute, secondPart);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+    const time = date.getTime();
     return Number.isFinite(time) ? time : null;
 }
 
