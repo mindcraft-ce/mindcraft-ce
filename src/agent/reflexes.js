@@ -6,6 +6,7 @@ import { Vec3 } from 'vec3';
 import { onTick } from '../utils/tick.js';
 import { worldQueries } from './library/world_queries.js';
 import { onActionCleanup } from './action_context.js';
+import { holdHand, itemInUse, noteItemUse, noteItemRelease } from './hand.js';
 
 // Every entity and local block lookup goes through the fair-play provider, like the modes and skills do.
 const knownEntities = bot => worldQueries().entities(bot);
@@ -240,8 +241,8 @@ function watchSwoopers(bot) {
 //   - while something is in the air and coming at the bot, the bot is turned to it, whatever it was doing, and
 //     whoever was walking it is held for those ticks. Then it is let go.
 // The shield has to be in the off hand already: putting it there is not a thing to do on a tick. The hand is only
-// taken when nothing else is using an item (a bow being drawn, a meal), and anything that wants the main hand
-// while this has the shield up gets it: see the wrap of activateItem below. A fight that has raised the shield
+// taken when nothing else is using an item (a bow being drawn, a meal: hand.js), and anything that wants the main
+// hand while this has the shield up gets it: see the wrap of activateItem. A fight that has raised the shield
 // itself keeps it; this only turns the bot for what is in the air.
 const THROWN = new Set(['arrow', 'spectral_arrow', 'trident', 'small_fireball', 'shulker_bullet', 'wither_skull', 'llama_spit']);
 const AIMERS = new Set(['skeleton', 'stray', 'bogged', 'pillager', 'piglin', 'drowned', 'illusioner']);
@@ -253,15 +254,14 @@ function watchProjectiles(bot) {
     let count = 0;
     let aimer = null;       // the mob taking aim at the bot, looked for five times a second
 
-    // What the server has in use is kept here and not read from bot.usingHeldItem: mineflayer drops that flag at
-    // any entity's status packet and when the item in the main hand changes, while the server keeps the shield up.
-    // A meal or a bow started then is ignored by the server, with nothing ever lowering the shield again.
-    let meal = false;       // a meal is being eaten
-    let main_at = 0;        // when the main hand's item was last put to use
-    // installReflexes runs before mineflayer injects its inventory plugin on inject_allowed, when
-    // activateItem/deactivateItem/consume do not exist on the bot yet. Wrap them as soon as they are present:
+    // What the server has in use is told to hand.js from these wraps, and not read from bot.usingHeldItem:
+    // mineflayer drops that flag at any entity's status packet and when the item in the main hand changes, while
+    // the server keeps the shield up. A meal or a bow started then is ignored by the server, with nothing ever
+    // lowering the shield again.
+    // installReflexes runs before mineflayer injects its plugins on inject_allowed, when activateItem,
+    // deactivateItem, consume and the auto-eat do not exist on the bot yet. Wrap them as soon as they are present:
     // immediately on a bot that already has them (tests, late installs), otherwise when injection finishes.
-    const methods = { activate: null, deactivate: null, consume: null };
+    const methods = { activate: null, deactivate: null, consume: null, autoEat: null };
     const wrapItemMethods = () => {
         if (!methods.activate && typeof bot.activateItem === 'function') {
             const original = methods.activate = bot.activateItem;
@@ -269,26 +269,37 @@ function watchProjectiles(bot) {
                 // a bow while the shield is up: the server would ignore it, so the shield comes down first
                 if (!offHand && off_hand && typeof methods.deactivate === 'function') methods.deactivate.call(bot);
                 off_hand = !!offHand;
-                if (!offHand) { mine = false; main_at = Date.now(); }
+                if (!offHand) mine = false;
+                noteItemUse(bot, offHand);
                 return original.call(bot, offHand);
             };
         }
         if (!methods.deactivate && typeof bot.deactivateItem === 'function') {
             const original = methods.deactivate = bot.deactivateItem;
-            bot.deactivateItem = () => { mine = false; off_hand = false; main_at = 0; return original.call(bot); };
+            bot.deactivateItem = () => { mine = false; off_hand = false; noteItemRelease(bot); return original.call(bot); };
         }
         // mineflayer's consume starts the meal itself, not through bot.activateItem
         if (!methods.consume && typeof bot.consume === 'function') {
             const original = methods.consume = bot.consume;
             bot.consume = async () => {
                 if (off_hand && typeof methods.deactivate === 'function') methods.deactivate.call(bot);
-                off_hand = false; mine = false; meal = true;
-                try { return await original.call(bot); } finally { meal = false; }
+                off_hand = false; mine = false;
+                const release = holdHand(bot, 'eat');
+                try { return await original.call(bot); } finally { release(); }
+            };
+        }
+        // the auto-eat presses the button itself and waits for the server to say the meal is eaten, which can be
+        // later than a press is taken to last: the whole meal holds the hand, and when it is over so is the press
+        if (!methods.autoEat && typeof bot.autoEat?.eat === 'function') {
+            const original = methods.autoEat = bot.autoEat.eat;
+            bot.autoEat.eat = async (...args) => {
+                const release = holdHand(bot, 'eat');
+                try { return await original.apply(bot.autoEat, args); } finally { release(); noteItemRelease(bot); }
             };
         }
     };
     wrapItemMethods();
-    if (!methods.activate || !methods.deactivate || !methods.consume)
+    if (!methods.activate || !methods.deactivate || !methods.consume || !methods.autoEat)
         bot.once?.('inject_allowed', wrapItemMethods);
 
     // The server sends a projectile's place only now and then (an arrow's once a second, a fireball's twice) and
@@ -387,8 +398,9 @@ function watchProjectiles(bot) {
             if (ticks < coming_in) { coming = shot; coming_in = ticks; }
         }
 
-        // a bow being drawn, a meal: left alone. A bow is taken to be drawn for a second and a half when the flag falls
-        const busy_hand = meal || (!off_hand && (bot.usingHeldItem || Date.now() - main_at < 1500));
+        // another use of the hand (a bow being drawn, a meal): left alone. A shield already up is turned
+        const use = itemInUse(bot);
+        const busy_hand = !!use && use !== 'shield';
         if (!coming && !aimer) {
             if (mine && ++quiet > 8) lower();
             return;
