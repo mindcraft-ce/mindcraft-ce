@@ -3480,15 +3480,13 @@ export async function searchPath(bot, movements, goal, timeoutMs) {
 // that stopped for snow ended at the first snow layer in its way. So snow is dug whatever is in hand. Only snow:
 // another block the tool can't harvest still stops the walk, however quickly it would break, since digging it
 // wastes it (diamond ore with a gold pickaxe breaks in about a second and drops nothing).
-const SNOW = new Set(['snow', 'snow_block', 'powder_snow']);
-
 /**
  * Would goToPosition stop a walk that digs this block with the best tool the bot has: one it can't harvest, and
  * not snow? Route planning leaves such blocks out, so a route goes round stone the bot has no pickaxe for instead
  * of planning through it and being stopped at the first block, again on every try.
  */
 function walkStopsAt(bot, block) {
-    if (!block?.type || typeof block.canHarvest !== 'function' || SNOW.has(block.name)) return false;
+    if (!block?.type || typeof block.canHarvest !== 'function' || mc.isSnow(block.name)) return false;
     const tool = bot.pathfinder?.bestHarvestTool?.(block) ?? null;
     return !block.canHarvest(tool ? tool.type : null);
 }
@@ -3523,26 +3521,13 @@ export async function goToGoal(bot, goal) {
     // the blocks a search wanted to dig and could not, for want of a tool, and how often: said when no path is found
     const no_tool = new Map();
 
-    // don't plan to dig through blocks the bot has no tool to harvest, it would only stop in front of them
-    if (bot.game?.gameMode !== 'creative' && typeof bot.inventory?.items === 'function') {
-        const held_types = bot.inventory.items().map(item => item.type);
-        const canHarvest = (block) => {
-            if (!block.harvestTools || held_types.some(type => block.harvestTools[type])) return true;
-            no_tool.set(block.name, (no_tool.get(block.name) ?? 0) + 1);
-            return false;
-        };
-        for (const movements of [nonDestructiveMovements, destructiveMovements]) {
-            const safeToBreak = movements.safeToBreak.bind(movements);
-            movements.safeToBreak = (block, ...rest) => safeToBreak(block, ...rest) && canHarvest(block);
-        }
-    }
-    // CE route planning also leaves out what goToPosition would stop digging (walkStopsAt)
-    const noteNoTool = (block) => {
-        if (block?.name) no_tool.set(block.name, (no_tool.get(block.name) ?? 0) + 1);
-    };
+    // don't plan to dig through what goToPosition would stop digging (walkStopsAt): a block the bot has no tool to
+    // harvest, which it would only stop in front of. Snow is dug by hand. This is a price on the dig, through the
+    // pathfinder's break exclusions, which add up: at 100 the search leaves the block out, and another exclusion
+    // can lower it again for a walk that takes the slow dig on purpose
     const stopAt = (block) => {
         if (!walkStopsAt(bot, block)) return 0;
-        noteNoTool(block);
+        no_tool.set(block.name, (no_tool.get(block.name) ?? 0) + 1);
         return 100;
     };
     for (const movements of [nonDestructiveMovements, destructiveMovements]) {
@@ -3888,14 +3873,13 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
     
     // Snow drops nothing without a shovel, but it breaks by hand in a moment, and snowy ground is full of it: a
     // walk that stopped for snow ended at the first snow layer in its way. So snow is dug whatever is in hand.
-    const DIG_SNOW = new Set(['snow', 'snow_block', 'powder_snow']);
     const checkDigProgress = () => {
         // only the pathfinder's own digging. a bot digging itself out of a cobweb or of the gravel that
         // buried it (getFree) has to get through whatever it is in, tool or no tool
         if (bot.targetDigBlock && (typeof bot.pathfinder.isMining !== 'function' || bot.pathfinder.isMining())) {
             const targetBlock = bot.targetDigBlock;
             const itemId = bot.heldItem ? bot.heldItem.type : null;
-            if (!targetBlock.canHarvest(itemId) && !DIG_SNOW.has(targetBlock.name)) {
+            if (!targetBlock.canHarvest(itemId) && !mc.isSnow(targetBlock.name)) {
                 log(bot, `Pathfinding stopped: Cannot break ${targetBlock.name} with current tools.`);
                 bot.pathfinder.stop();
                 bot.stopDigging();

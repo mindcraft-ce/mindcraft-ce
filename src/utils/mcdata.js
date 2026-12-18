@@ -285,6 +285,13 @@ export function isAir(blockName) {
     return AIR_BLOCKS.has(blockName);
 }
 
+// Snow in each of its block forms: a layer, a full block, and powder snow. All of them break by hand in a moment,
+// though a layer and a block drop nothing without a shovel.
+const SNOW_BLOCKS = new Set(['snow', 'snow_block', 'powder_snow']);
+export function isSnow(blockName) {
+    return SNOW_BLOCKS.has(blockName);
+}
+
 // The game's own names carry a `minecraft:` namespace, which models often write. The data is keyed by the
 // bare name, so the namespace is dropped before a lookup.
 export function normalizeMinecraftName(name) {

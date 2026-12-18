@@ -344,6 +344,8 @@ test('goToGoal names blocks it has no tool to dig when a path fails', async () =
     const stone = {
         name: 'stone', type: registry.blocksByName.stone.id, position: new Vec3(1, 64, 0),
         harvestTools: { [registry.itemsByName.wooden_pickaxe.id]: true },
+        // as a real block answers it: only a tool in harvestTools harvests it
+        canHarvest: (tool) => Boolean(tool != null && stone.harvestTools[tool]),
     };
     const bot = {
         registry, version: '1.21.11', game: { minY: -64, gameMode: 'survival' },
