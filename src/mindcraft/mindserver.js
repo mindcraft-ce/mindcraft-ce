@@ -246,8 +246,10 @@ Note from the user: ${note}` : LOADED_NOTE;
             // from the settings it was saved with, not from its profile file: what was changed on the page is in them
             // and with its memory, but without a prompt: it comes back as it was and waits to be spoken to. (One that
             // was following a goal of its own takes it up again.) That it was loaded is in its recent behaviors log,
-            // which it reads with its next prompt. A restart after this prompts it as any restart does
-            const settings = { ...agent.settings, ...where };
+            // which it reads with its next prompt. A restart after this prompts it as any restart does. Its settings
+            // say it loads its memory, as it is created to: they are what the page shows and sends back when they
+            // are edited, and what a stopped agent's first start then goes by
+            const settings = { ...agent.settings, ...where, load_memory: true };
             if (!settings.profile || typeof settings.profile !== 'object' || Array.isArray(settings.profile)
                 || !sessions.validAgentName(settings.profile.name) || settings.profile.name !== agent.name) {
                 failed.push(`${agent.name}: invalid settings`);
@@ -301,7 +303,8 @@ async function restorePreviousSession(previous) {
     let restore_failed = false;
     for (const agent of previous.agents) {
         try {
-            const result = await agent_control.createAgent(agent.settings, {
+            // with its memory, which its settings say as they do for a loaded agent
+            const result = await agent_control.createAgent({ ...agent.settings, load_memory: true }, {
                 load_memory: true,
                 init_message: null,
                 note: null,

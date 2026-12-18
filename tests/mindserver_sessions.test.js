@@ -310,3 +310,31 @@ test('settings applied to a stopped agent are kept and can start it', async () =
         control.processes.delete('hal');
     }
 });
+
+test('a stopped agent loaded from a session keeps its memory when its settings are edited on the page', async () => {
+    botFiles('sleepy', 'sleepy remembers');
+    sessions.saveSession({
+        name: 'sleepy_session',
+        agents: [{ name: 'sleepy', settings: settingsFor('sleepy', { load_memory: false }), connected: false }],
+        world: WORLD,
+    });
+    control.created.length = 0;
+    const loaded = await ask('load-session', { name: 'sleepy_session' });
+    assert.equal(loaded.success, true, loaded.error);
+    const created = control.created.find(entry => entry.profile.name === 'sleepy');
+    assert.equal(created.options.load_memory, true);
+    const process = {
+        initial_options: { load_memory: created.options.load_memory, init_message: null, note: created.options.note },
+        setInitialOptions(options) { this.initial_options = options; },
+    };
+    control.processes.set('sleepy', process);
+    try {
+        // as the page does: the settings it was given, with one field changed, sent back whole
+        const settings = (await ask('get-settings', 'sleepy')).settings;
+        settings.profile.model = 'another-model';
+        assert.equal((await ask('set-agent-settings', 'sleepy', settings, { start: false })).success, true);
+        assert.equal(process.initial_options.load_memory, true);
+    } finally {
+        control.processes.delete('sleepy');
+    }
+});
