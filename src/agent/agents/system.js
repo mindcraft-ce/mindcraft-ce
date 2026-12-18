@@ -31,7 +31,7 @@ export class AgentSystem {
         await this.agent.history.add('system', note);
         await this.agent.history.save();
     }
-    handleMessage(source,message,shouldInterrupt=()=>false,maxResponses=settings.agent_max_steps??50) {
+    handleMessage(source,message,shouldInterrupt=()=>false,maxResponses=settings.agent_max_steps??50,onResult=null) {
         if(maxResponses<=0) return Promise.resolve(false);
         const addressed=message.trim().replace(new RegExp(`^${String(this.agent.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}[, ]+`,'i'),'');
         if(/^(?:stop|cancel|stop it|cancel that|stop now)[.!\s]*$/i.test(addressed)) {
@@ -72,7 +72,9 @@ export class AgentSystem {
                     return false;
                 }
                 if(!result.work_done&&result.chat_response&&!interrupted()) await this.say(source,result.chat_response);
-                await this.agent.history.save();return result.usedTool;
+                await this.agent.history.save();
+                if(typeof onResult==='function') onResult(result);
+                return result.usedTool;
             }
             try { return await this.assess(source,message,interrupted); }
             catch(error) {

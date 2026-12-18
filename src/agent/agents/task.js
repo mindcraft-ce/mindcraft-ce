@@ -9,6 +9,7 @@ import { playerNarration, problemMessage } from '../user_messages.js';
 import { readFile } from 'node:fs/promises';
 import { parseBuildingSnapshot, buildingSnapshotSummary } from '../building_inspections.js';
 import { visionSettings } from '../vision/vision_settings.js';
+import { ToolStallGuard } from './tool_stall_guard.js';
 
 const controls = [
     functionTool('taskDone','Declare the assigned objective complete, with factual evidence.',{summary:{type:'string'}},[]),
@@ -48,6 +49,8 @@ export class TaskAgent {
         if(!Number.isSafeInteger(callLimit)||callLimit<1||!Number.isSafeInteger(batchLimit)||batchLimit<1) throw new Error('Tool call limits must be positive integers');
         const wasRunning=this.is_running;
         this.is_running=true;
+        const stallGuard=new ToolStallGuard(this.agent);
+        let attemptProgressed=false;
         let narrator;
         try {
             narrator=new ToolNarrator(this.agent,this.source);
@@ -77,6 +80,7 @@ export class TaskAgent {
                 await narrator.assistant(visible,{hasCalls:calls.length>0,question:parsed?.input_from_user_needed===true});
                 let handoff=null;
                 let batchExecuted=0;
+                let loopWarning=null,stalled=false,stallKind=null;
                 for(const call of calls) {
                     if(this.cancelJob||shouldInterrupt()) break;
                     const control=!conversation&&controls.find(t=>t.function.name===call.name);
@@ -129,6 +133,12 @@ export class TaskAgent {
                     const content=toolResultText(result);
                     const snapshot=visionSettings(this.agent.prompter.profile, settings).buildingTools && call.name === 'inspectBuilding' && result.status === 'ok' ? parseBuildingSnapshot(content, {summaries:true}) : null;
                     const recordedContent=snapshot ? buildingSnapshotSummary(snapshot) : content;
+                    if(!control) {
+                        const verdict=stallGuard.record(call,result,recordedContent);
+                        if(verdict.warning&&!loopWarning) loopWarning=verdict.warning;
+                        if(verdict.progressed) attemptProgressed=true;
+                        if(verdict.stalled) {stalled=true;stallKind=stallKind||verdict.stallKind;}
+                    }
                     history.push({role:'tool',name:call.name,tool_call_id:call.id,content,
                         ...(visionSettings(this.agent.prompter.profile, settings).nativeVision && result.attachments?.length ? {attachments:result.attachments} : {})});
                     await this.agent.history?.add('system',`${call.name}: ${recordedContent}`);
@@ -137,8 +147,10 @@ export class TaskAgent {
                     if(!control) await narrator.afterTool(result,call);
                     if(handoff) break;
                 }
+                if(loopWarning&&!stalled&&!handoff) history.push({role:'user',content:loopWarning});
                 await this.agent.history?.save();
                 if(handoff) return {...handoff,steps:step,usedTool};
+                if(stalled) return {chat_response:"I'm stuck repeating the same step without making progress. Could you give me a smaller next step?",steps:step,work_done:false,blocked:true,stalled:true,stallKind:stallKind||'stalled',progressed:attemptProgressed,usedTool};
                 if(executed>=callLimit) return {chat_response:"I'm having trouble finishing this. Could you give me a smaller next step?",steps:step,work_done:false,usedTool};
                 if(!calls.length) {
                     if(conversation) return {chat_response:visible,steps:step,work_done:true,usedTool};

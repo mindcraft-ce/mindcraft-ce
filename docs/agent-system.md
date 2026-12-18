@@ -22,6 +22,9 @@ Tools use the existing command registry and implementations. Types, required
 arguments, numeric ranges, block/item names, blocked actions and coding flags
 are checked before execution. Outcomes distinguish success, partial progress,
 failure, blockers and cancellation; readable results remain in bot history.
+`collectBlocks` mines the nearest blocks of a type and `breakBlockAt` mines one
+specific block; `useOn` is for right-click interactions only and rejects pickaxes
+instead of reporting a no-op as success.
 Text, summary, code, vision and embedding interfaces retain their contracts.
 
 Native mode uses `profiles/defaults/tools/*.xml`. With legacy commands,
@@ -57,6 +60,14 @@ The single-agent native loop remains busy while waiting for responses and betwee
 tool calls, so idle automatic behavior does not compete with the model's next
 action. Once work finishes, automatic behavior resumes. Placing a matching block
 that is already present succeeds without using another item or retrying it.
+Repeating the same tool call with the same result, repeating a short call cycle,
+or making several calls without inventory, new-position, or action progress gets
+one warning to the model. Continued stalling ends the loop as blocked instead of
+spending the remaining step/call budget; genuine progress resets the detector.
+A `!goal` self-prompting goal stays active across stalled or text-only attempts:
+the next self-prompt includes a short note (native mode asks for native tools and
+`endGoal` when complete), retry delays back off (2s, 10s, 30s, then 60s), and only
+completion or explicit stop/`!endGoal` ends the goal.
 
 ## Brain, Task and RP
 

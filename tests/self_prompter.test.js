@@ -77,7 +77,7 @@ test('pausing or stopping while the loop is inactive does not leave interrupt st
     await finalStop;
 });
 
-test('pause and stop wait for an in-flight loop turn and do not count interrupted turns as no-command strikes', async t => {
+test('pause and stop wait for an in-flight loop turn and do not count interrupted turns as failed attempts', async t => {
     t.mock.method(console, 'log', () => {});
     t.mock.method(console, 'warn', () => {});
 
@@ -89,20 +89,23 @@ test('pause and stop wait for an in-flight loop turn and do not count interrupte
 
     const agent = createAgent({
         openChat: msg => chats.push(msg),
-        handleMessage: async () => {
+        handleMessage: async (_source, _message, _max, onResult) => {
             turns++;
-            if (turns < 3) return false; // 2 prior no-command replies
+            if (turns < 3) {
+                onResult({stalled: false, progressed: false, usedTool: true});
+                return true;
+            }
             await turn3.promise;
             observedLoopInterrupt = prompter.shouldInterrupt(true);
             return false;
         },
     });
     prompter = new SelfPrompter(agent);
-    prompter.cooldown = 10;
+    prompter.cooldown = 0;
 
     prompter.start('dig a tunnel');
     while (turns < 3) {
-        await Promise.resolve();
+        await new Promise(resolve => setImmediate(resolve));
     }
 
     let pauseDone = false;
@@ -120,6 +123,90 @@ test('pause and stop wait for an in-flight loop turn and do not count interrupte
     assert.equal(prompter.interrupt, false);
     assert.equal(prompter.isPaused(), true, 'interrupted 3rd turn must not flip PAUSED state to STOPPED');
     assert.deepEqual(chats, []);
+});
+
+test('text-only goal turns stay active, add a no-action note and back off; native prompts use tools', async t => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'warn', () => {});
+
+    const prompts = [], counts = [], active = [], times = [];
+    let turns = 0, prompter;
+    const agent = createAgent({
+        prompter: {use_tools: true},
+        handleMessage: async (_source, message, _max, onResult) => {
+            turns++;
+            prompts.push(message);
+            counts.push(prompter.stallCount);
+            active.push(prompter.isActive());
+            times.push(Date.now());
+            if (turns <= 2) {
+                onResult({stalled: false, progressed: false, usedTool: false});
+                return false;
+            }
+            onResult({stalled: false, progressed: false, usedTool: true});
+            if (turns === 3) return true;
+            await prompter.stop(false);
+            return true;
+        },
+    });
+    prompter = new SelfPrompter(agent);
+    prompter.cooldown = 0;
+    prompter.stallBackoff = [20, 50, 80];
+    prompter.start('mine obsidian');
+    while (prompter.loop_active) await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(turns, 4);
+    assert.deepEqual(counts, [0, 1, 2, 0]);
+    assert.ok(active.every(Boolean), 'the goal stays active across text-only attempts');
+    assert.match(prompts[0], /Use the available native tools/);
+    assert.match(prompts[0], /endGoal/);
+    assert.doesNotMatch(prompts[0], /!commandName/);
+    assert.match(prompts[1], /replied without taking an action/);
+    assert.match(prompts[1], /endGoal/);
+    assert.match(prompts[2], /replied without taking an action/);
+    assert.doesNotMatch(prompts[3], /replied without taking an action/);
+    assert.ok(times[1] - times[0] >= 15, 'first no-action turn backs off');
+    assert.ok(times[2] - times[1] >= 45, 'second consecutive no-action turn backs off further');
+});
+
+test('stalled goal attempts keep the goal active, add a stall note and back off retries', async t => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'warn', () => {});
+
+    const prompts = [], counts = [], active = [], times = [];
+    let turns = 0, prompter;
+    const agent = createAgent({
+        handleMessage: async (_source, message, _max, onResult) => {
+            turns++;
+            prompts.push(message);
+            counts.push(prompter.stallCount);
+            active.push(prompter.isActive());
+            times.push(Date.now());
+            if (turns === 1) onResult({stalled: true, stallKind: 'repeat', progressed: false, usedTool: true});
+            else if (turns === 2) onResult({stalled: true, stallKind: 'cycle', progressed: false, usedTool: true});
+            else if (turns === 3) onResult({stalled: true, stallKind: 'no_progress', progressed: true, usedTool: true});
+            else if (turns === 4) onResult({stalled: false, progressed: false, usedTool: true});
+            else { await prompter.stop(false); return false; }
+            return true;
+        },
+    });
+    prompter = new SelfPrompter(agent);
+    prompter.cooldown = 0;
+    prompter.stallBackoff = [20, 50, 80];
+    prompter.start('mine obsidian');
+    while (prompter.loop_active) await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(turns, 5);
+    assert.deepEqual(counts, [0, 1, 2, 0, 0]);
+    assert.ok(active.every(Boolean), 'the goal stays active across stalled attempts');
+    assert.doesNotMatch(prompts[0], /stalled/);
+    assert.match(prompts[1], /previous attempt stalled/);
+    assert.match(prompts[1], /repeated the same tool call/);
+    assert.match(prompts[2], /cycle of tool calls/);
+    assert.match(prompts[3], /made some progress before stalling/);
+    assert.doesNotMatch(prompts[4], /stalled/);
+    assert.ok(times[1] - times[0] >= 15, 'first stall uses the first backoff delay');
+    assert.ok(times[2] - times[1] >= 45, 'a second consecutive stall backs off further');
 });
 
 test('stop cancels an active cooldown timer immediately without waiting for cooldown expiry', async t => {

@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 const STOPPED = 0;
 const ACTIVE = 1;
 const PAUSED = 2;
+const STALL_BACKOFF_MS = [2000, 10000, 30000, 60000];
 
 export class SelfPrompter {
     #loopContext = new AsyncLocalStorage();
@@ -21,6 +22,38 @@ export class SelfPrompter {
         this.prompt = '';
         this.idle_time = 0;
         this.cooldown = 2000;
+        this.stallBackoff = STALL_BACKOFF_MS;
+        this.stallCount = 0;
+        this.stallNote = '';
+    }
+
+    #resetStall() {
+        this.stallCount = 0;
+        this.stallNote = '';
+    }
+
+    #stallDelay() {
+        const delays = Array.isArray(this.stallBackoff) && this.stallBackoff.length ? this.stallBackoff : STALL_BACKOFF_MS;
+        const index = Math.min(Math.max(0, this.stallCount - 1), delays.length - 1);
+        return delays[index];
+    }
+
+    #stallNote(kind, progressed) {
+        if (progressed)
+            return 'Your previous attempt made some progress before stalling. Continue from where you left off with a different concrete next step.';
+        const reason = kind === 'cycle'
+            ? 'you repeated a cycle of tool calls'
+            : kind === 'no_progress'
+                ? 'you made several tool calls without making progress'
+                : 'you repeated the same tool call without progress';
+        return `Your previous attempt stalled because ${reason}. Do not repeat that approach; choose a different concrete step toward the goal, or report what is blocking you.`;
+    }
+
+    #promptMessage() {
+        const base = this.agent.prompter?.use_tools
+            ? `You are self-prompting with the goal: '${this.prompt}'. Use the available native tools to make progress toward the goal; call endGoal when the goal is complete.`
+            : `You are self-prompting with the goal: '${this.prompt}'. Your next response MUST contain a command with this syntax: !commandName.`;
+        return this.stallNote ? `${base}\n${this.stallNote}\nRespond:` : `${base} Respond:`;
     }
 
     #clearCooldown() {
@@ -35,7 +68,7 @@ export class SelfPrompter {
         }
     }
 
-    #waitCooldown() {
+    #waitCooldown(delay = this.cooldown) {
         this.#clearCooldown();
         if (this.interrupt || this.state !== ACTIVE) {
             return Promise.resolve();
@@ -46,7 +79,7 @@ export class SelfPrompter {
                 this.#cooldownTimer = null;
                 this.#resolveCooldown = null;
                 resolve();
-            }, Math.max(0, this.cooldown));
+            }, Math.max(0, delay));
         });
     }
 
@@ -62,6 +95,7 @@ export class SelfPrompter {
         this.state = ACTIVE;
         this.prompt = prompt;
         this.idle_time = 0;
+        this.#resetStall();
         this.startLoop().catch(error => {
             console.error('Self-prompt loop failed:', error);
         });
@@ -97,6 +131,7 @@ export class SelfPrompter {
         this.prompt = prompt;
         this.state = PAUSED;
         this.idle_time = 0;
+        this.#resetStall();
         this.stopLoop().catch(error => {
             console.error('Failed to stop self-prompt loop:', error);
         });
@@ -125,31 +160,26 @@ export class SelfPrompter {
         this.#loopPromise = loopPromise;
 
         try {
-            let no_command_count = 0;
-            const MAX_NO_COMMAND = 3;
             while (!this.interrupt && this.state === ACTIVE) {
-                const msg = `You are self-prompting with the goal: '${this.prompt}'. Your next response MUST contain a command with this syntax: !commandName. Respond:`;
-
+                const msg = this.#promptMessage();
+                let turnOutcome = null;
                 let used_command = await this.#loopContext.run(loopToken, () =>
-                    this.agent.handleMessage('system', msg, -1)
+                    this.agent.handleMessage('system', msg, -1, result => { turnOutcome = result; })
                 );
                 if (this.interrupt || this.state !== ACTIVE) {
                     break;
                 }
-                if (!used_command) {
-                    no_command_count++;
-                    if (no_command_count >= MAX_NO_COMMAND) {
-                        let out = `Agent did not use command in the last ${MAX_NO_COMMAND} auto-prompts. Stopping auto-prompting.`;
-                        this.agent.openChat(out);
-                        console.warn(out);
-                        this.state = STOPPED;
-                        break;
-                    }
+                if (turnOutcome?.stalled || !used_command) {
+                    const progressed = Boolean(turnOutcome?.progressed);
+                    this.stallCount = progressed ? 0 : this.stallCount + 1;
+                    this.stallNote = turnOutcome?.stalled
+                        ? this.#stallNote(turnOutcome.stallKind, progressed)
+                        : 'Your previous attempt made no progress because you replied without taking an action. Use a tool to make progress toward the goal, or call endGoal if the goal is complete.';
+                    await this.#waitCooldown(progressed ? this.cooldown : Math.max(this.cooldown, this.#stallDelay()));
+                    continue;
                 }
-                else {
-                    no_command_count = 0;
-                    await this.#waitCooldown();
-                }
+                this.#resetStall();
+                await this.#waitCooldown();
             }
         } finally {
             console.log('self prompt loop stopped');
@@ -209,6 +239,7 @@ export class SelfPrompter {
         this.#pausePromise = null;
         this.state = STOPPED;
         this.idle_time = 0;
+        this.#resetStall();
         const loopStopped = this.stopLoop();
         try {
             if (stop_action)
