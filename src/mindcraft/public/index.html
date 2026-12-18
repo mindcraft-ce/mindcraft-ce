@@ -1681,7 +1681,10 @@
             const e = st.inventory?.equipment;
             const hands = agentEl(name, 'hands');
             const armor = agentEl(name, 'armor');
-            if (hands && armor && e) {
+            // only rebuilt when it changes, as the inventory is: a rebuild loads each icon again from the first of its sources
+            const worn = e && JSON.stringify(e);
+            if (hands && armor && e && hands.dataset.key !== worn) {
+                hands.dataset.key = worn;
                 // the off hand on the left and the main hand on the right, as the game draws them
                 hands.innerHTML = slotHTML(e.offHand, 1, 'off hand', name) + slotHTML(e.mainHand, 1, 'main hand', name);
                 armor.innerHTML = [
