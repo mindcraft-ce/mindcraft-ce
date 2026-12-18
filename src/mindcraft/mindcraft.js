@@ -62,25 +62,25 @@ export async function init(host_public=false, port=8080, auto_open_ui=true) {
  * Works out, in place in an agent's settings, the Minecraft server it is to connect to: the host and port as the
  * server answers (port -1 searches the LAN), and the version as the server reports it when it is 'auto'. Done
  * before every start that isn't a restart of a running agent, so the agent's process reads them resolved. If the
- * server can't be reached the agent tries to connect anyway, with a version left 'auto' as null.
+ * server can't be reached, the settings are left as they were asked for ('auto', -1), so the next start looks
+ * again; the agent tries to connect anyway, and works out an 'auto' version itself when it does.
  */
 async function resolveServer(settings) {
+    const requested_version = settings.minecraft_version;
+    let server;
     try {
-        const requested_version = settings.minecraft_version;
-        const server = await getServer(settings.host, settings.port, requested_version);
-        settings.host = server.host;
-        settings.port = server.port;
-        // Keep an explicitly configured client version: behind a protocol-translating
-        // proxy the detected version is the backend server version, which the client
-        // cannot speak directly.
-        settings.minecraft_version = requested_version === 'auto' ? server.version : requested_version;
+        server = await getServer(settings.host, settings.port, requested_version);
     } catch (error) {
-        console.warn(`Error getting server:`, error);
-        if (settings.minecraft_version === "auto") {
-            settings.minecraft_version = null;
-        }
-        console.warn(`Attempting to connect anyway...`);
+        console.warn(`Could not reach the Minecraft server at ${settings.host}:${settings.port}: ${error.message}`);
+        console.warn(`The agent ${settings.profile?.name ?? ''} will try to connect anyway; its next start will look for the server again.`);
+        return;
     }
+    settings.host = server.host;
+    settings.port = server.port;
+    // Keep an explicitly configured client version: behind a protocol-translating
+    // proxy the detected version is the backend server version, which the client
+    // cannot speak directly.
+    settings.minecraft_version = requested_version === 'auto' ? server.version : requested_version;
 }
 
 /**

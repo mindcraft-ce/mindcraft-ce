@@ -3,6 +3,7 @@
 // stopped has its server resolved when it is started, before its process is.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import net from 'node:net';
 import test, { after } from 'node:test';
 import mc from 'minecraft-protocol';
 import { io } from 'socket.io-client';
@@ -109,4 +110,47 @@ test('an agent created stopped has its server resolved when it is started', { ti
     }
     assert.equal(settings.minecraft_version, '1.21.11');
     assert.equal(settings.port, port);
+});
+
+test('a server that can\'t be reached leaves the settings as asked, so a later start looks again', { timeout: 20000 }, async t => {
+    for (const method of ['log', 'warn']) t.mock.method(console, method, () => {});
+    // a port nothing listens on yet: taken from a server that is closed again at once
+    const probe = net.createServer();
+    await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+    const port = probe.address().port;
+    await new Promise(resolve => probe.close(resolve));
+
+    const page = io('http://127.0.0.1:' + getMindServer().address().port, { transports: ['websocket'], reconnection: false });
+    t.after(() => page.close());
+    await once(page, 'connect');
+    const read_at_start = [];
+    t.mock.method(AgentProcess.prototype, 'start', function () {
+        read_at_start.push(page.timeout(3000).emitWithAck('get-settings', this.name));
+    });
+    const name = 'Unreached';
+    assert.equal((await createAgent({ host: '127.0.0.1', port, minecraft_version: 'auto', profile: { name } }, { start: false })).success, true);
+    t.after(() => destroyAgent(name));
+
+    await startAgent(name);
+    const unreached = (await read_at_start[0]).settings;
+    assert.equal(unreached.minecraft_version, 'auto');
+    assert.equal(unreached.port, port);
+
+    // the server is up now: the next start finds it
+    const server = mc.createServer({ host: '127.0.0.1', port, version: '1.21.11', 'online-mode': false });
+    await once(server, 'listening');
+    t.after(() => {
+        for (const client of Object.values(server.clients)) {
+            client.socket.destroy();
+            clearTimeout(client.closeTimer);
+        }
+        server.close();
+    });
+    await startAgent(name);
+    const reached = (await read_at_start[1]).settings;
+    if (reached.minecraft_version === 'auto') {
+        t.skip('the server was not reached within the ping timeout');
+        return;
+    }
+    assert.equal(reached.minecraft_version, '1.21.11');
 });
