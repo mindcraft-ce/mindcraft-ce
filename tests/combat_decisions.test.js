@@ -122,3 +122,34 @@ test('a chosen fight leaves self_defense on: a hurt bot in an attack still gets 
     assert.equal(plan?.owner, 'self_preservation');
     assert.match(plan.message, /Too hurt to fight/);
 });
+
+test('with aggression off, self_defense fights a zombie 6 blocks off that has a walk to the bot', async () => {
+    const mobs = [mob(1, 'zombie', 6)];
+    const { agent, bot } = scene({ mobs, on: ['self_preservation', 'self_defense'] });
+    const fought = fights(bot, mobs);
+    const plan = await combat.decide(agent);
+    assert.equal(plan?.owner, 'self_defense');
+    await plan.run();
+    assert.deepEqual(fought, ['zombie']);
+});
+
+test('with self_preservation off, self_defense fights on however hurt', async () => {
+    const mobs = [mob(1, 'zombie', 3)];
+    const { agent, bot } = scene({ mobs, on: ['self_defense'] });
+    const fought = fights(bot, mobs);
+    bot.health = 5;
+    bot.lastDamageTime = Date.now();
+    const plan = await combat.decide(agent);
+    assert.equal(plan?.owner, 'self_defense');
+    await plan.run();
+    assert.deepEqual(fought, ['zombie']);
+});
+
+test('self_defense does not take over a fight the bot is already in with that enemy', async () => {
+    const zombie = mob(1, 'zombie', 2);
+    const { agent, bot } = scene({ mobs: [zombie], on: ['self_preservation', 'self_defense'], idle: false, action: 'action:attack' });
+    bot.pvp = { target: zombie, attack() {}, stop: () => Promise.resolve() };
+    bot.lastDamageTime = Date.now(); // hit, standing at the zombie
+    const plan = await combat.decide(agent);
+    assert.equal(plan, null);
+});

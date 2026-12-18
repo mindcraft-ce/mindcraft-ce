@@ -7,12 +7,13 @@ import { say, execute } from './modes.js'; // (modes.js imports this file too: n
 // (z1) What to do about the enemies around the bot is one decision, and three modes act on it:
 //   self_preservation  gets the bot away: when it is too hurt to fight on, has nothing to fight with, or is shot
 //                      at by what it can not answer
-//   self_defense       answers from where the bot stands: hits what is in reach, shoots what is in sight. (Its
-//                      reflexes, in reflexes.js, raise the shield, bat a fireball back and hit a phantom.)
-//   aggression         goes to an enemy that there is a walk to and fights it, or builds up out of a pack's reach
+//   self_defense       fights what has come near (within 8 blocks, by a walk), hits what is in reach, shoots what is
+//                      in sight. (Its reflexes, in reflexes.js, raise the shield, bat a fireball back and hit a phantom.)
+//   aggression         goes further: to an archer in sight that there is a walk to, and fights it, or builds up out
+//                      of a pack's reach
 // It is worked out once for each round of the modes, by whichever of them asks first, and the one it falls to
-// claims it (`actOnCombat`, below). With a mode off, its part is not done: the bot with aggression off stays
-// where it is and hits what comes to it, the bot with self_preservation off fights on however hurt. With
+// claims it (`actOnCombat`, below). With a mode off, its part is not done: the bot with aggression off fights
+// what comes near it and goes no further, the bot with self_preservation off fights on however hurt. With
 // self_defense off, aggression does the shooting too. A fight that has paused self_defense (defendSelf, the bow
 // fights) is left alone by all three. One that has paused only aggression (attackEntity: a fight the bot was told
 // to have) keeps its defenders: what else comes at the bot is still answered, and a bot too hurt still gets away.
@@ -234,25 +235,30 @@ export const combat = {
                 if (!escaped && !outmatched && !unreachable_archer) combat.cornered_until = Date.now() + 30000;
             } };
         }
+        // The fight: the enemy chosen here first, wherever it is (defendSelf takes it as its target), then what else
+        // is within reach. Only by a way that is a walk (path_clear): what has no such way to it is got away from, or
+        // left. A bot with self_preservation off fights on however hurt. A fight the bot is in already with this
+        // enemy (attackEntity's, through the pvp plugin) is not taken over.
+        const cornered = Date.now() <= combat.cornered_until;
+        const fight = owner => ({ owner, message: `Fighting ${enemy.name}!`, run: async () => {
+            await skills.defendSelf(agent.bot, seek, cornered || !flees ? 0 : skills.RETREAT_HEALTH, enemy);
+            combat.action = null; // whatever runs next is new, even the same action given again
+        } });
+        const fighting_it = !!bot.pvp?.target && bot.pvp.target.id === enemy.id;
         if (!goes) {
-            // (z1) the bot does not go to its enemies: whatever has come within reach is hit from where it stands
+            // (z1) self_defense fights what has come near (within `seek`), and leaves what is further off to the
+            // model: going out to an enemy that is no danger where the bot stands is a decision. Whatever is in
+            // reach with no walk to it is hit from where the bot stands
             const distance = bot.entity.position.distanceTo(enemy.position);
-            if (defends && distance < 3.4 && now - combat.strike_at >= 600) {
+            if (!defends || fighting_it) return null;
+            if (path_clear && distance <= seek) return fight('self_defense');
+            if (distance < 3.4 && now - combat.strike_at >= 600) {
                 combat.strike_at = now;
                 await strike(bot, enemy);
             }
             return null;
         }
-        // the enemy chosen here is the one fought, wherever it is: defendSelf takes it as its target, and after it
-        // what else is within reach. Only by a way that is a walk (path_clear): what has no such way to it is got
-        // away from, or left
-        if (path_clear) {
-            const cornered = Date.now() <= combat.cornered_until;
-            return { owner: 'aggression', message: `Fighting ${enemy.name}!`, run: async () => {
-                await skills.defendSelf(agent.bot, seek, cornered ? 0 : skills.RETREAT_HEALTH, enemy);
-                combat.action = null; // whatever runs next is new, even the same action given again
-            } };
-        }
+        if (path_clear && !fighting_it) return fight('aggression');
         return null;
     },
 };

@@ -231,9 +231,9 @@ const modes_list = [
         }
     },
     {
-        // (z1) the defence that does not move the bot. See combat.js, and reflexes.js
+        // (z1) the defence: fights what comes near, and goes no further. See combat.js, and reflexes.js
         name: 'self_defense',
-        description: 'Defend against enemies from where the bot stands: hit what comes within reach, shoot what is in sight, block with a shield. Does not go after them. Interrupts all actions.',
+        description: 'Defend against enemies: fight those that come within 8 blocks, shoot what is in sight, block with a shield. Does not go further after them. Interrupts all actions.',
         interrupts: ['all'],
         on: true,
         active: false,
