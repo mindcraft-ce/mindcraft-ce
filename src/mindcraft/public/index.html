@@ -1000,7 +1000,8 @@
             if (btn) { btn.innerHTML = minimized[n] ? ICON.maximize : ICON.minimize; btn.title = minimized[n] ? 'Maximize' : 'Minimize'; }
         }
 
-        // the agent only renders its view while it is shown here, so hiding it frees the CPU and memory it takes
+        // hiding the view takes the iframe off the agent's viewer, so the viewer stops streaming to this page and the
+        // browser stops drawing it. The agent's viewer stays up, ready for when the view is shown again
         function toggleView(n) {
             const agent = currentAgents.find(a => a.name === n);
             if (!agent) return;
@@ -1779,6 +1780,9 @@
                 if (iframeShowing) {
                     const src = `${window.location.protocol}//${window.location.hostname || 'localhost'}:${port}`;
                     if (frame.getAttribute('src') !== src) frame.src = src;
+                } else if (frame.hasAttribute('src')) {
+                    // a hidden iframe would stay connected and the viewer would keep streaming to it
+                    frame.removeAttribute('src');
                 }
             }
             const status = !wanted ? null : v.status ? v.status : stale ? 'view not responding' : null;
