@@ -143,13 +143,14 @@ function watchFireballs(bot) {
     bot.on('entityGone', (entity) => { if (entity) balls.delete(entity.id); });
     onTick(bot, 'fireballs', () => {
         if (balls.size === 0 || !bot.entity || bot.health <= 0 || !reflexOn(bot, 'self_defense')) return;
-        const entities = knownEntities(bot);
+        // by id: a provider may hand out another object for the same entity (a stand-in for one just out of view)
+        const seen = new Set(knownEntities(bot).map(entity => entity.id));
         const eye = bot.entity.position.offset(0, 1.62, 0);
         const middle = bot.entity.position.offset(0, 0.9, 0);
         let coming = null, coming_distance = REACT;
         for (const [id, ball] of balls) {
             const entity = ball.entity;
-            if (entity.isValid === false || !entities.includes(entity)) { balls.delete(id); continue; }
+            if (entity.isValid === false) { balls.delete(id); continue; }
             ball.speed = Math.min(1.9, (ball.speed + 0.1) * 0.95);
             const pos = entity.position;
             if (pos.x !== ball.seen.x || pos.y !== ball.seen.y || pos.z !== ball.seen.z) {
@@ -173,6 +174,8 @@ function watchFireballs(bot) {
                 if (dir) ball.at = ball.at.plus(dir.scaled(ball.speed));
             }
             if (ball.done) continue;
+            // one the bot can't see right now is followed, and answered once it is seen again
+            if (!seen.has(id)) continue;
             const to_bot = middle.minus(ball.at);
             if (ball.dir) {
                 // not for the bot: it passes more than three blocks off, or it is past and going away
@@ -192,7 +195,7 @@ function watchFireballs(bot) {
         for (const key of ['forward', 'back', 'left', 'right', 'sprint', 'jump']) bot.setControlState(key, false);
         if (bot.entity.onGround) { bot.entity.velocity.x = 0; bot.entity.velocity.z = 0; }
         const shooter = coming.shooter;
-        const back_to = shooter && shooter.isValid !== false && entities.includes(shooter) ? shooter.position.offset(0, (shooter.height ?? 4) / 2, 0) : coming.from;
+        const back_to = shooter && shooter.isValid !== false && seen.has(shooter.id) ? shooter.position.offset(0, (shooter.height ?? 4) / 2, 0) : coming.from;
         try { bot.lookAt(back_to, true)?.catch?.(() => {}); } catch (err) { /* gone already */ }
         if (coming.looked >= 1 && coming_distance < SWING) {
             try { bot.attack(coming.entity); coming.swung = true; } catch (err) { /* gone already */ }
@@ -253,6 +256,11 @@ function watchProjectiles(bot) {
     let quiet = 0;          // ticks since there was anything to hold it up for
     let count = 0;
     let aimer = null;       // the mob taking aim at the bot, looked for five times a second
+    // The ids of what the bot knows of, looked up with the aimer, and at once when something is thrown: asking
+    // for the whole list is a sight test for each entity under fair play, too dear for every tick. By id, since
+    // a provider may hand out another object for the same entity
+    let seen = new Set();
+    let look_now = false;
 
     // What the server has in use is told to hand.js from these wraps, and not read from bot.usingHeldItem:
     // mineflayer drops that flag at any entity's status packet and when the item in the main hand changes, while
@@ -309,6 +317,7 @@ function watchProjectiles(bot) {
     bot.on('entitySpawn', (entity) => {
         if (!entity || !THROWN.has(entity.name)) return;
         flying.set(entity.id, { entity, seen: entity.position.clone(), at: entity.position.clone(), dir: null, speed: 0, age: 0, quiet: 0 });
+        look_now = true;
     });
     bot.on('entityGone', (entity) => { if (entity) flying.delete(entity.id); });
 
@@ -319,10 +328,10 @@ function watchProjectiles(bot) {
         if (!bot.world?.raycast) return true;
         return !bot.world.raycast(from, way.scaled(1 / length), length);
     };
-    const findAimer = () => {
+    const findAimer = (known) => {
         const eye = bot.entity.position.offset(0, 1.62, 0);
         let found = null, found_distance = 24;
-        for (const entity of knownEntities(bot)) {
+        for (const entity of known) {
             if (entity === bot.entity || entity.isValid === false) continue;
             let aiming;
             if (entity.name === 'blaze') aiming = !!((entity.metadata?.[16] ?? 0) & 1); // alight: about to shoot
@@ -345,16 +354,19 @@ function watchProjectiles(bot) {
         if (!reflexOn(bot, 'self_defense') || !shield || !shield.name.includes('shield')) { lower(); return; }
         // the bow duel has its own shield and its own facing, between all the archers at once: left to it
         if (bot.in_duel) { if (mine) lower(); return; }
-        const entities = knownEntities(bot);
-        if (count++ % 4 === 0) aimer = findAimer();
-        else if (aimer && (aimer.isValid === false || !entities.some(entity => entity.id === aimer.id))) aimer = null;
+        if (count++ % 4 === 0 || look_now) {
+            const known = knownEntities(bot);
+            seen = new Set(known.map(entity => entity.id));
+            aimer = findAimer(known);
+            look_now = false;
+        } else if (aimer?.isValid === false) aimer = null;
 
         // what is in the air and will be at the bot within three quarters of a second
         const middle = bot.entity.position.offset(0, 0.9, 0);
         let coming = null, coming_in = 15;
         for (const [id, shot] of flying) {
             const entity = shot.entity;
-            if (entity.isValid === false || !entities.includes(entity)) { flying.delete(id); continue; }
+            if (entity.isValid === false) { flying.delete(id); continue; }
             const gathers = GATHERS.has(entity.name);
             const pos = entity.position;
             shot.age++;
@@ -387,7 +399,8 @@ function watchProjectiles(bot) {
                 if (shot.dir) shot.at = shot.at.plus(shot.dir.scaled(shot.speed));
             }
             if (gathers) shot.speed = Math.min(1.9, (shot.speed + 0.1) * 0.95);
-            if (!shot.dir || shot.speed < 0.1) continue;
+            // one the bot can't see is followed, and answered once it is seen again
+            if (!shot.dir || shot.speed < 0.1 || !seen.has(id)) continue;
             const to_bot = middle.minus(shot.at);
             const distance = to_bot.norm();
             const along = to_bot.dot(shot.dir);
