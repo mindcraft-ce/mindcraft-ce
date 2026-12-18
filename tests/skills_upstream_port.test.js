@@ -120,6 +120,9 @@ test('bestWeapon ranks by damage per second and falls back to tools', () => {
     assert.equal(skills.bestWeapon(items('stone_pickaxe')).name, 'stone_pickaxe');
     assert.equal(skills.hasMeleeWeapon(items('wooden_shovel')), false);
     assert.equal(skills.hasMeleeWeapon(items('stone_axe')), true);
+    assert.equal(skills.bestWeapon(items('copper_sword')).name, 'copper_sword');
+    assert.equal(skills.bestWeapon(items('copper_pickaxe')).name, 'copper_pickaxe');
+    assert.equal(skills.bestWeapon(items('copper_pickaxe'), false), null);
 });
 
 test('water blocks include seagrass, kelp, waterlogged blocks and bubble columns', () => {
@@ -207,6 +210,11 @@ test('armourPoints counts worn armor; packThreat weights walkers and flags shoot
     bot.inventory.slots[5] = { name: 'iron_helmet' };
     bot.inventory.slots[6] = { name: 'diamond_chestplate' };
     assert.equal(skills.armourPoints(bot), 2 + 8);
+    bot.inventory.slots[5] = { name: 'copper_helmet' };
+    bot.inventory.slots[6] = { name: 'copper_chestplate' };
+    bot.inventory.slots[7] = { name: 'copper_leggings' };
+    bot.inventory.slots[8] = { name: 'copper_boots' };
+    assert.equal(skills.armourPoints(bot), 2 + 4 + 3 + 1);
     const z1 = { id: 5, name: 'zombie', type: 'hostile', position: new Vec3(4, 64, 0) };
     const z2 = { id: 6, name: 'zombie', type: 'hostile', position: new Vec3(5, 64, 0) };
     const pillager = { id: 7, name: 'pillager', type: 'hostile', position: new Vec3(6, 64, 0) };

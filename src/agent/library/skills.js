@@ -94,8 +94,8 @@ export async function placeTorchHere(bot) {
 
 // What a weapon is worth: the damage it does in a second of full strength swings. An item carries no damage of
 // its own to sort by, so the best was whichever came first in the inventory: a stone sword before a diamond one.
-const TIERS = ['wooden', 'golden', 'stone', 'iron', 'diamond', 'netherite'];
-const WEAPON_WORTH = { sword: [6.4, 6.4, 8, 9.6, 11.2, 12.8], axe: [5.6, 7, 7.2, 8.1, 9, 10], pickaxe: [2.4, 2.4, 3.6, 4.8, 6, 7.2], shovel: [2.5, 2.5, 3.5, 4.5, 5.5, 6.5] };
+const TIERS = ['wooden', 'golden', 'stone', 'copper', 'iron', 'diamond', 'netherite'];
+const WEAPON_WORTH = { sword: [6.4, 6.4, 8, 8, 9.6, 11.2, 12.8], axe: [5.6, 7, 7.2, 7.2, 8.1, 9, 10], pickaxe: [2.4, 2.4, 3.6, 3.6, 4.8, 6, 7.2], shovel: [2.5, 2.5, 3.5, 3.5, 4.5, 5.5, 6.5] };
 function weaponWorth(item) {
     const [tier, kind] = [item.name.split('_')[0], item.name.split('_').pop()];
     return WEAPON_WORTH[kind]?.[TIERS.indexOf(tier)] ?? 0;
@@ -398,15 +398,36 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
 
     if (modeIsOn(bot, 'cheat')) {
         const reply = await runCommand(bot, `/fill ${min_x} ${min_y} ${min_z} ${max_x} ${max_y} ${max_z} ${blockType}`);
-        // the reply can't be relied on, so check the corners that are close enough to read
+        if (/successfully filled [1-9]\d* block\(s\)/i.test(reply)) {
+            log(bot, `Filled (${min_x}, ${min_y}, ${min_z}) to (${max_x}, ${max_y}, ${max_z}) with ${blockType}.`);
+            return true;
+        }
+        // The reply can't be relied on (feedback off, a localized message, no-op or refused fill), so verify
+        // every block in the box, not just its two corners.
         await new Promise(resolve => setTimeout(resolve, 150));
-        const corners = [queryBlock(bot, new Vec3(min_x, min_y, min_z)), queryBlock(bot, new Vec3(max_x, max_y, max_z))].filter(Boolean);
-        const wrong = corners.find(block => block.name !== block_name);
-        const filled = corners.length === 2 && !wrong;
-        if (!filled) log(bot, wrong ? `Fill failed, the block at ${wrong.position} is not ${block_name}.` : `Fill could not be verified at the corners of the box for ${block_name}.`);
-        else if (/no blocks were filled/i.test(reply)) log(bot, `That is not an error, the box was already ${block_name}.`);
+        let wrong = null;
+        for (let y = min_y; y <= max_y && !wrong; y++) {
+            for (let x = min_x; x <= max_x && !wrong; x++) {
+                for (let z = min_z; z <= max_z; z++) {
+                    const block = queryBlock(bot, new Vec3(x, y, z));
+                    if (!block || block.name !== block_name) {
+                        wrong = { block, position: new Vec3(x, y, z) };
+                        break;
+                    }
+                }
+            }
+        }
+        if (wrong) {
+            const reason = wrong.block
+                ? `the block at ${wrong.position} is ${wrong.block.name}, not ${block_name}`
+                : `the block at ${wrong.position} could not be read`;
+            const serverSaid = reply.trim() && !/no blocks were filled/i.test(reply) ? ` Server said: ${reply.trim()}` : '';
+            log(bot, `Fill failed, ${reason}.${serverSaid}`);
+            return false;
+        }
+        if (/no blocks were filled/i.test(reply)) log(bot, `That is not an error, the box was already ${block_name}.`);
         else log(bot, `Filled (${min_x}, ${min_y}, ${min_z}) to (${max_x}, ${max_y}, ${max_z}) with ${blockType}.`);
-        return filled;
+        return true;
     }
 
     const max_volume = 1000;
@@ -1433,7 +1454,7 @@ export function outmatched(bot, enemy) {
 // the ones that crowd the foot of the pillar are within its reach. Nothing here climbs, shoots, blows up or
 // stands taller than two blocks: against those a pillar is a place to be hit on.
 const WALKERS = { zombie: 0.75, husk: 0.75, zombie_villager: 0.75, zombified_piglin: 1, piglin: 1.5, piglin_brute: 3, hoglin: 2, zoglin: 2, wither_skeleton: 2, vindicator: 2 };
-const ARMOUR = { leather: [1, 3, 2, 1], golden: [2, 5, 3, 1], chainmail: [2, 5, 4, 1], iron: [2, 6, 5, 2], diamond: [3, 8, 6, 3], netherite: [3, 8, 6, 3], turtle: [2, 0, 0, 0] };
+const ARMOUR = { leather: [1, 3, 2, 1], golden: [2, 5, 3, 1], chainmail: [2, 5, 4, 1], copper: [2, 4, 3, 1], iron: [2, 6, 5, 2], diamond: [3, 8, 6, 3], netherite: [3, 8, 6, 3], turtle: [2, 0, 0, 0] };
 
 export function armourPoints(bot) {
     let points = 0;

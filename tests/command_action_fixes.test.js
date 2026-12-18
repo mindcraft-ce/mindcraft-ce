@@ -150,6 +150,35 @@ test('!fillBlocks in cheat mode runs /fill and verifies the corners', async () =
     assert.match(failed.message, /not a block type/);
 });
 
+test('!fillBlocks cheat mode verifies the whole box when the reply does not confirm a fill', async () => {
+    await loadGameData();
+    const blocks = new Map([['0,64,0', 'air'], ['1,64,0', 'stone'], ['2,64,0', 'air']]);
+    const bot = Object.assign(new EventEmitter(), {
+        output: '', interrupt_code: false,
+        entity: { position: new Vec3(0, 64, 0) },
+        modes: { isOn: mode => mode === 'cheat' },
+        blockAt: position => ({ name: blocks.get(`${position.x},${position.y},${position.z}`) ?? 'air', position }),
+        reply: 'No blocks were filled',
+        chat(command) {
+            this.chatting.push(command);
+            if (this.reply) this.emit('messagestr', this.reply, 'system');
+        },
+        chatting: [],
+    });
+    const agent = {
+        bot,
+        actions: { runAction: async (_label, fn) => { const value = await fn(); return { value, message: bot.output, interrupted: false, timedout: false }; } },
+    };
+    const rejected = await getCommand('!fillBlocks').perform.structured(agent, 'air', 0, 64, 0, 2, 64, 0);
+    assert.equal(rejected.value, false);
+    assert.match(rejected.message, /Fill failed/);
+    assert.doesNotMatch(rejected.message, /Filled \(0/);
+    blocks.set('1,64,0', 'air');
+    const already = await getCommand('!fillBlocks').perform.structured(agent, 'air', 0, 64, 0, 2, 64, 0);
+    assert.equal(already.value, true);
+    assert.match(already.message, /box was already air/);
+});
+
 test('!rememberHere persists saved places through history.save', async () => {
     const memory = new MemoryBank();
     let saves = 0;
