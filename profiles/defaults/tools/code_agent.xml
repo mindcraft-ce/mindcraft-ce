@@ -34,19 +34,11 @@ CRITICAL RULES:
 10. Do NOT use setTimeout/setInterval - use skills library functions which handle timing
 </rules>
 
-<safe_mode_rules>
-When mode is "safe", your code runs in a SES Compartment with restricted globals.
-You can ONLY use: skills, world, Vec3, log, Math, Date, Array, Object, String, Number, JSON, Map, Set, Promise
-You CANNOT use: bot directly, require, import, process, fs, child_process, eval, Function constructor
-Access bot properties through skills/world wrapper functions only.
-</safe_mode_rules>
-
-<unchained_mode_rules>
-When mode is "unchained", your code runs with full bot access.
-You CAN use: bot (full mineflayer bot), skills, world, Vec3, log, and all standard JS globals
-You still CANNOT use: require, import, fs, child_process, os, process.exit
-Use agent.actions.runAction for long-running operations when appropriate.
-</unchained_mode_rules>
+<sandbox_rules>
+Your code runs in a sandbox with these variables and the standard JavaScript built-ins (Math, Date, Array, Object,
+String, Number, JSON, Map, Set, Promise and so on). It already runs as an action with a time limit.
+You CANNOT use: import, process, fs, child_process, eval or the Function constructor.
+</sandbox_rules>
 
 <output_format>
 Respond with a JSON object:
