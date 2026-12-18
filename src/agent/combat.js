@@ -75,6 +75,20 @@ export const combat = {
         const moving = covered > 1.5;
         combat.seen_at.push({ time: now, pos: bot.entity.position.clone() });
 
+        // A creeper that is close or lit, or that the bot has nothing to fight with, is got away from before anything
+        // else is weighed: whichever modes are on, and with a shield or a sword. A hit only lights it, and the blast
+        // goes round a shield to take the ground from under the bot.
+        const near_creeper = world.getNearestEntityWhere(bot, entity => entity.name === 'creeper', 6);
+        if (near_creeper && (bot.entity.position.distanceTo(near_creeper.position) < 5 || (near_creeper.metadata?.[16] ?? -1) > 0
+            || safeOutmatched(bot, near_creeper))) {
+            if (flees) return { owner: 'self_preservation', message: 'A creeper! Getting away from it.', run: async () => {
+                await skills.avoidEnemies(agent.bot, 12, 8);
+            } };
+            return { owner: defends ? 'self_defense' : 'aggression', message: 'Backing away from a creeper!', run: async () => {
+                await skills.avoidEnemies(agent.bot, 8);
+            } };
+        }
+
         // (from m5c) an archer need not be near or have a way to the bot to hurt it. with a bow, and nothing in
         // its face, an idle bot answers every archer that has it in sight
         if (can_attack && agent.isIdle() && skills.canShoot(bot) && !world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 5)
@@ -123,7 +137,6 @@ export const combat = {
             if (weapon) try { await bot.equip(weapon, 'hand'); } catch (err) { /* next time */ }
         }
 
-        // check any creeper within 6 blocks first (even if another mob is nearer), then nearest hostile, then an archer in sight
         // a slime or a magma cube that is not an enemy (skills.farCube: with aggression off, one that has not hurt
         // the bot) is swiped at in reach where the bot stands, whatever it is doing, and not gone after
         const cube = world.getNearestEntityWhere(bot, entity => (entity.name === 'slime' || entity.name === 'magma_cube') && skills.farCube(bot, entity), 3.2);
@@ -132,7 +145,6 @@ export const combat = {
             await strike(bot, cube);
         }
 
-        const near_creeper = world.getNearestEntityWhere(bot, entity => entity.name === 'creeper', 6);
         // a blaze shoots from far further than 16, from a platform there is no way to. An idle bot that has just
         // been hit looks that far for what did it, and gets out of its sight (with a bow it was shot at above)
         const near_archer = skills.archerInSight(bot, 16);
@@ -143,9 +155,10 @@ export const combat = {
         // what is within 8 blocks is answered, and no further: going out to an enemy that is no danger where the
         // bot stands is a decision, and the model's. (y2e had an idle, armed bot go to what was within 24: it left
         // a house by its open door, and dug out of a shelter, to fight what could not reach it.)
+        // a creeper further off is neither gone to nor hit in passing: a hit lights it
         const seek = 8;
-        const enemy = near_creeper ?? world.getNearestEntityWhere(bot, entity => mc.isHostile(entity) && !skills.aloft(bot, entity) && !skills.farCube(bot, entity) && entity.name !== 'phantom'
-            && (entity.name !== 'creeper' || entity.position.distanceTo(bot.entity.position) < 8), seek) ?? archer_vis;
+        const enemy = world.getNearestEntityWhere(bot, entity => mc.isHostile(entity) && !skills.aloft(bot, entity) && !skills.farCube(bot, entity) && entity.name !== 'phantom'
+            && entity.name !== 'creeper', seek) ?? archer_vis;
         if (!enemy) return null;
         // (from m5c) walled in, nothing reaches the bot. without a weapon, or hurt, it does not break out to fight
         // what stands outside (an enemy against the wall counts as a clear path, being within a block)
@@ -164,7 +177,7 @@ export const combat = {
         // (being cornered changes nothing here: fists do not get a bot out of that corner)
         const outmatched = safeOutmatched(bot, enemy) &&
             (agent.isIdle() || hurt || bot.entity.position.distanceTo(enemy.position) < 6);
-        const bow_answer = !near_creeper && skills.canShoot(bot) && skills.archersInSight(bot, 24).length > 0;
+        const bow_answer = skills.canShoot(bot) && skills.archersInSight(bot, 24).length > 0;
         // (y2a) not to a blaze that hangs over a drop: isClearPath calls a bridge built out to it a way, and the
         // bot left the bridge it was on to build one toward the blaze
         // (z1) and not by a way that is no walk: down a hole, down a ladder, over a gap, round by a long tunnel. The
@@ -197,15 +210,10 @@ export const combat = {
         const go_on = travelling && !slow_ahead && (bot.health >= skills.RETREAT_HEALTH ? under_fire && (covered > 3.5 || now - combat.action_since < 2500 || unreachable_archer) // (the walk may have only just begun)
             : exposed);
         const retreat = flees && clear && (outmatched || (unreachable_archer && !go_on) || (bot.health < skills.RETREAT_HEALTH && now > combat.cornered_until && !go_on));
-        // with a shield, a creeper is never passed by: a hit in passing only lights it, and walking on leaves the
-        // blast at the bot's back. without a shield, a close or lit creeper is also stopped for so the bot backs off
-        const off_hand = bot.inventory?.slots?.[45];
-        const has_shield = !!off_hand && off_hand.name.includes('shield');
-        const creeper = !!near_creeper && (has_shield || bot.entity.position.distanceTo(near_creeper.position) < 5 || (near_creeper.metadata?.[16] ?? -1) > 0);
         // a bot that is busy and getting somewhere keeps going for walkers, hitting in passing;
-        // but under active arrow fire or near a creeper it responds immediately before dropping to critical health
-        if (!creeper && (!under_fire || go_on) && !retreat && !stand && !agent.isIdle() && (go_on || moving || !hurt || now - combat.action_since < 2000)) {
-            if (enemy.name !== 'creeper' && now - combat.strike_at >= 600 && bot.entity.position.distanceTo(enemy.position) < 3.2) {
+        // but under active arrow fire it responds immediately before dropping to critical health
+        if ((!under_fire || go_on) && !retreat && !stand && !agent.isIdle() && (go_on || moving || !hurt || now - combat.action_since < 2000)) {
+            if (now - combat.strike_at >= 600 && bot.entity.position.distanceTo(enemy.position) < 3.2) {
                 combat.strike_at = now;
                 await strike(bot, enemy);
             }
@@ -226,25 +234,15 @@ export const combat = {
             } };
         }
         if (!goes) {
-            // (z1) the bot does not go to its enemies. A creeper about to blow up is got away from, and whatever
-            // else has come within reach is hit from where the bot stands
+            // (z1) the bot does not go to its enemies: whatever has come within reach is hit from where it stands
             const distance = bot.entity.position.distanceTo(enemy.position);
-            if (creeper && flees && !has_shield && (distance < 5 || (near_creeper.metadata?.[16] ?? -1) > 0))
-                return { owner: 'self_preservation', message: 'A creeper! Getting away from it.', run: async () => {
-                    await skills.avoidEnemies(agent.bot, 12, 8);
-                } };
-            // CE: the self-defense reflex backs away from a creeper on its own when self_preservation is off
-            if (creeper && !flees && defends)
-                return { owner: 'self_defense', message: 'Backing away from a creeper!', run: async () => {
-                    await skills.avoidEnemies(agent.bot, 8);
-                } };
-            if (defends && enemy.name !== 'creeper' && distance < 3.4 && now - combat.strike_at >= 600) {
+            if (defends && distance < 3.4 && now - combat.strike_at >= 600) {
                 combat.strike_at = now;
                 await strike(bot, enemy);
             }
             return null;
         }
-        if (clear || creeper) {
+        if (clear) {
             const cornered = Date.now() <= combat.cornered_until;
             return { owner: 'aggression', message: `Fighting ${enemy.name}!`, run: async () => {
                 // (y2e) as far as the one there is a way to, and no further: the next is looked at when this is done

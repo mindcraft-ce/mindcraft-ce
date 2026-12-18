@@ -1,0 +1,77 @@
+// What combat.js decides for the enemies around the bot, and which mode it falls to. Only the decision is looked
+// at here (combat.decide), not the run.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { Vec3 } from 'vec3';
+import minecraftData from 'minecraft-data';
+import { initModes } from '../src/agent/modes.js';
+import { combat } from '../src/agent/combat.js';
+
+const SWORD = { name: 'iron_sword', type: 1, count: 1 };
+const SHIELD = { name: 'shield', type: 2, count: 1 };
+
+const mob = (id, name, x, z = 0) => ({ id, name, type: 'hostile', height: 1.8, position: new Vec3(x, 64, z), metadata: [] });
+
+// A bot on open, flat ground with these mobs about, these modes on, and `items` carried.
+function scene({ mobs = [], on = [], items = [SWORD], offHand = null, idle = true, action = '' }) {
+    const bot = new EventEmitter();
+    const me = { id: 0, name: 'player', type: 'player', position: new Vec3(0, 64, 0), yaw: 0, pitch: 0, onGround: true, height: 1.8 };
+    Object.assign(bot, {
+        username: 'Bot', health: 20, food: 20, output: '', interrupt_code: false,
+        registry: minecraftData('1.21.6'),
+        entity: me,
+        game: { dimension: 'minecraft:overworld', gameMode: 'survival' },
+        entities: { 0: me }, players: {},
+        heldItem: items[0] ?? null,
+        inventory: { items: () => items, slots: { 45: offHand } },
+        blockAt: position => (position.y < 64 ? { name: 'stone', position, boundingBox: 'block' } : { name: 'air', position, boundingBox: 'empty' }),
+        pathfinder: {
+            isBuilding: () => false, setMovements() {}, stop() {}, setGoal() {},
+            getPathFromTo: function* () { yield { result: { status: 'success', path: [] } }; },
+        },
+        nearestEntity(match) {
+            return mobs.filter(match).sort((a, b) => a.position.distanceTo(me.position) - b.position.distanceTo(me.position))[0] ?? null;
+        },
+        equip: () => Promise.resolve(),
+        attack() {},
+        clearControlStates() {}, setControlState() {}, getControlState() { return false; },
+    });
+    for (const entity of mobs) bot.entities[entity.id] = entity;
+    const agent = {
+        name: 'Bot', bot, shut_up: true,
+        prompter: { profile: {}, getInitModes: () => null },
+        self_prompter: { isActive: () => false },
+        isIdle: () => idle,
+        actions: { currentActionLabel: action },
+    };
+    initModes(agent);
+    for (const name of Object.keys(bot.modes.getJson())) bot.modes.setOn(name, on.includes(name));
+    return { agent, bot };
+}
+
+test('a creeper close by is backed away from with a shield in the off hand and aggression off', async () => {
+    const { agent } = scene({ mobs: [mob(1, 'creeper', 4)], on: ['self_preservation', 'self_defense'], offHand: SHIELD });
+    const plan = await combat.decide(agent);
+    assert.equal(plan?.owner, 'self_preservation');
+    assert.match(plan.message, /creeper/i);
+    assert.doesNotMatch(plan.message, /Fighting/);
+});
+
+test('a creeper close by is backed away from with aggression on', async () => {
+    const { agent } = scene({ mobs: [mob(1, 'creeper', 4)], on: ['self_preservation', 'self_defense', 'aggression'] });
+    const plan = await combat.decide(agent);
+    assert.equal(plan?.owner, 'self_preservation');
+    assert.doesNotMatch(plan.message, /Fighting/);
+});
+
+test('with self_preservation off, self_defense backs away from a creeper, whichever modes are on', async () => {
+    for (const on of [['self_defense'], ['self_defense', 'aggression']]) {
+        for (const offHand of [null, SHIELD]) {
+            const { agent } = scene({ mobs: [mob(1, 'creeper', 4)], on, offHand });
+            const plan = await combat.decide(agent);
+            assert.equal(plan?.owner, 'self_defense', `${on} ${offHand?.name ?? 'no shield'}`);
+            assert.match(plan.message, /Backing away/);
+        }
+    }
+});
