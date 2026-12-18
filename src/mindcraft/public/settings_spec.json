@@ -250,6 +250,11 @@
         "description": "Delay in milliseconds between block placements when using native actions.",
         "default": 0
     },
+    "restrict_to_inventory": {
+        "type": "boolean",
+        "description": "In cheat or creative mode, place only blocks the bot carries, as in survival, instead of making them out of nothing.",
+        "default": false
+    },
     "listen_cooldown": {
         "type": "number",
         "description": "Milliseconds to wait after a player's message before answering, so that several messages sent in a row are answered together. 0 answers each at once.",

@@ -175,6 +175,7 @@ const settings = {
     "bot_view_distance": 8, // chunks around a bot that it asks the server for (the server's view-distance caps it). 0 for mineflayer's default, 12
     "spawn_timeout": 30, // num seconds allowed for the bot to spawn before throwing error. Increase when spawning takes a while.
     "block_place_delay": 0, // delay between placing blocks (ms) if using newAction. helps avoid bot being kicked by anti-cheat mechanisms on servers.
+    "restrict_to_inventory": false, // in cheat or creative mode, place only blocks the bot carries, as in survival. profiles can override
 
     // Optional Cartography map service (https://github.com/milkucha/cartography-service).
     // Off by default. The bot forwards chunks it loads and can read a short terrain summary into
