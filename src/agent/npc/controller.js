@@ -70,12 +70,15 @@ export class NPCContoller {
             if (this.data.goals.length === 0 && !this.data.curr_goal) return;
             // Wait a while for inputs before acting independently
             await new Promise((resolve) => setTimeout(resolve, 5000));
-            if (!this.agent.isIdle()) return;
+            if (!this.agent.isIdle() || this.agent.actions.resume_func || this.running_next) return;
 
-            // Persue goal
-            if (!this.agent.actions.resume_func) {
-                this.executeNext();
-                this.agent.history.save();
+            // executeNext owns the lock synchronously before its first await. Await both the
+            // goal and its history save so idle events cannot overlap a goal or persist early.
+            try {
+                await this.executeNext();
+                await this.agent.history.save();
+            } catch (error) {
+                console.error('NPC goal execution failed:', error?.stack || error);
             }
         });
     }
