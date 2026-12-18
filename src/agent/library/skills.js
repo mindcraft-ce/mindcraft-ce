@@ -243,6 +243,9 @@ export async function craftRecipe(bot, itemName, num=1) {
     // the others for the rest: sticks from oak planks and then birch planks.
     const inventory = world.getInventoryCounts(bot); //Items in the agents inventory
     const plan = mc.planCrafts(inventory, recipes.map(recipe => mc.ingredientsFromPrismarineRecipe(recipe)), num);
+    // The crafts made so far. An interrupt can come between any two of them, so what was planned is not what
+    // was made.
+    let crafted = 0;
     try {
         const oneAtATime = typeof bot._syncWindow === 'function';
         for (const step of plan.crafts) {
@@ -253,10 +256,12 @@ export async function craftRecipe(bot, itemName, num=1) {
                 for (let i = 0; i < step.num; i++) {
                     if (bot.interrupt_code) break;
                     await opening(bot, () => bot.craft(recipes[step.recipe], 1, craftingTable));
+                    crafted++;
                     if (i < step.num - 1) await syncInventory(bot);
                 }
             } else {
                 await bot.craft(recipes[step.recipe], step.num, craftingTable);
+                crafted += step.num;
             }
         }
         await syncInventory(bot);
@@ -266,6 +271,10 @@ export async function craftRecipe(bot, itemName, num=1) {
         if (placedTable) {
             await collectBlock(bot, 'crafting_table', 1);
         }
+        return false;
+    }
+    if (bot.interrupt_code) {
+        log(bot, `Crafting ${itemName} was stopped after ${crafted} of ${num} crafts. You now have ${world.getInventoryCounts(bot)[itemName] || 0} ${itemName}.`);
         return false;
     }
     if (plan.num < num) {
