@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
-index b38bd30..5fe6a7c 100644
+index b38bd30..8e6e088 100644
 --- a/node_modules/mineflayer-pathfinder/index.js
 +++ b/node_modules/mineflayer-pathfinder/index.js
 @@ -14,6 +14,7 @@ const interactableBlocks = require('./lib/interactable.json')
@@ -10,7 +10,7 @@ index b38bd30..5fe6a7c 100644
    const ladderId = bot.registry.blocksByName.ladder.id
    const vineId = bot.registry.blocksByName.vine.id
    let stateMovements = new Movements(bot)
-@@ -24,23 +25,172 @@ function inject (bot) {
+@@ -24,23 +25,171 @@ function inject (bot) {
    let path = []
    let pathUpdated = false
    let digging = false
@@ -37,7 +37,6 @@ index b38bd30..5fe6a7c 100644
 +  // Where the bot last dug a block that had sand or gravel resting on it, and when.
 +  let fallingDig = null
 +  let fallingDigTime = 0
-+  let dugEcho = null // the last dig the bot finished, until the server has finished it too
 +
 +  // After such a dig the column above comes down a block at a time, each a moment after the one below it.
 +  // Until it has landed the world is between two states: the hole looks open, and walking into it puts the
@@ -183,7 +182,7 @@ index b38bd30..5fe6a7c 100644
  
    bot.pathfinder.bestHarvestTool = (block) => {
      const availableTools = bot.inventory.items()
-@@ -60,13 +210,23 @@ function inject (bot) {
+@@ -60,13 +209,23 @@ function inject (bot) {
      return bestTool
    }
  
@@ -210,7 +209,7 @@ index b38bd30..5fe6a7c 100644
    bot.pathfinder.getPathFromTo = function * (movements, startPos, goal, options = {}) {
      const optimizePath = options.optimizePath ?? true
      const resetEntityIntersects = options.resetEntityIntersects ?? true
-@@ -78,11 +238,32 @@ function inject (bot) {
+@@ -78,11 +237,32 @@ function inject (bot) {
        start = options.startMove
      } else {
        const p = startPos.floored()
@@ -243,7 +242,7 @@ index b38bd30..5fe6a7c 100644
      }
      if (movements.allowEntityDetection) {
        if (resetEntityIntersects) {
-@@ -116,21 +297,35 @@ function inject (bot) {
+@@ -116,21 +296,31 @@ function inject (bot) {
  
    function detectDiggingStopped () {
      digging = false
@@ -271,10 +270,6 @@ index b38bd30..5fe6a7c 100644
 +      } else {
 +        detectDiggingStopped()
 +      }
-+    }
-+    if (dugEcho && (reason === 'death' || reason === 'spawn' || reason === 'teleported' || stopPathing)) {
-+      dugEcho.stop()
-+      dugEcho = null
      }
      placing = false
      pathUpdated = false
@@ -284,7 +279,7 @@ index b38bd30..5fe6a7c 100644
      lockEquipItem.release()
      lockPlaceBlock.release()
      lockUseBlock.release()
-@@ -140,8 +335,21 @@ function inject (bot) {
+@@ -140,8 +330,21 @@ function inject (bot) {
    }
  
    bot.pathfinder.setGoal = (goal, dynamic = false) => {
@@ -306,7 +301,7 @@ index b38bd30..5fe6a7c 100644
      bot.emit('goal_updated', goal, dynamic)
      resetPath('goal_updated')
    }
-@@ -152,6 +360,10 @@ function inject (bot) {
+@@ -152,6 +355,10 @@ function inject (bot) {
    }
  
    bot.pathfinder.isMoving = () => path.length > 0
@@ -317,7 +312,7 @@ index b38bd30..5fe6a7c 100644
    bot.pathfinder.isMining = () => digging
    bot.pathfinder.isBuilding = () => placing
  
-@@ -160,17 +372,103 @@ function inject (bot) {
+@@ -160,17 +367,99 @@ function inject (bot) {
    }
  
    bot.pathfinder.stop = () => {
@@ -341,10 +336,6 @@ index b38bd30..5fe6a7c 100644
 +    returningPos = null
 +    fallingDig = null
 +    breathingSince = 0
-+    if (dugEcho) {
-+      dugEcho.stop()
-+      dugEcho = null
-+    }
 +    if (reason === 'death') stopPathing = false
 +    resetPath(reason)
 +  }
@@ -423,7 +414,7 @@ index b38bd30..5fe6a7c 100644
          curPoint.x = Math.floor(curPoint.x) + 0.5
          curPoint.y = Math.floor(curPoint.y)
          curPoint.z = Math.floor(curPoint.z) + 0.5
-@@ -204,8 +502,31 @@ function inject (bot) {
+@@ -204,8 +493,31 @@ function inject (bot) {
      return newPath
    }
  
@@ -455,7 +446,7 @@ index b38bd30..5fe6a7c 100644
      let minI = 0
      let minDistance = 1000
      for (let i = 0; i < path.length; i++) {
-@@ -226,11 +547,21 @@ function inject (bot) {
+@@ -226,11 +538,21 @@ function inject (bot) {
      const reached = Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < 1
      if (minI + 1 < path.length && n1.toBreak.length === 0 && n1.toPlace.length === 0) {
        const n2 = path[minI + 1]
@@ -480,7 +471,7 @@ index b38bd30..5fe6a7c 100644
      path.splice(0, minI)
    }
  
-@@ -338,6 +669,13 @@ function inject (bot) {
+@@ -338,6 +660,13 @@ function inject (bot) {
      const blockX = Math.floor(bot.entity.position.x) + 0.5
      const blockZ = Math.floor(bot.entity.position.z) + 0.5
  
@@ -494,7 +485,7 @@ index b38bd30..5fe6a7c 100644
      // Make sure our bounding box don't collide with neighboring blocks
      // otherwise recenter the position
      if (Math.abs(bot.entity.position.x - blockX) > 0.2) { bot.entity.position.x = blockX }
-@@ -364,10 +702,18 @@ function inject (bot) {
+@@ -364,10 +693,18 @@ function inject (bot) {
      const targetPitch = -1.421
      const viewVector = getViewVector(targetPitch, targetYaw)
      // While the bot is not in the right position rotate the view and press back while crouching
@@ -516,17 +507,7 @@ index b38bd30..5fe6a7c 100644
        return false
      }
      bot.setControlState('back', false)
-@@ -391,12 +737,21 @@ function inject (bot) {
-     stopPathing = false
-     stateGoal = null
-     path = []
-+    if (dugEcho) {
-+      dugEcho.stop()
-+      dugEcho = null
-+    }
-     bot.emit('path_stop')
-     fullStop()
-   }
+@@ -397,6 +734,11 @@ function inject (bot) {
  
    bot.on('blockUpdate', (oldBlock, newBlock) => {
      if (!oldBlock || !newBlock) return
@@ -538,7 +519,7 @@ index b38bd30..5fe6a7c 100644
      if (isPositionNearPath(oldBlock.position, path) && oldBlock.type !== newBlock.type) {
        resetPath('block_updated', false)
      }
-@@ -416,7 +771,88 @@ function inject (bot) {
+@@ -416,7 +758,88 @@ function inject (bot) {
      }
    })
  
@@ -627,7 +608,7 @@ index b38bd30..5fe6a7c 100644
      // Test freemotion
      if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
        const target = stateGoal.entity
-@@ -439,20 +875,53 @@ function inject (bot) {
+@@ -439,20 +862,53 @@ function inject (bot) {
        }
      }
  
@@ -682,7 +663,7 @@ index b38bd30..5fe6a7c 100644
      if (path.length === 0) {
        lastNodeTime = performance.now()
        if (stateGoal && stateMovements) {
-@@ -463,39 +932,124 @@ function inject (bot) {
+@@ -463,39 +919,101 @@ function inject (bot) {
              fullStop()
            }
          } else if (!pathUpdated) {
@@ -714,16 +695,6 @@ index b38bd30..5fe6a7c 100644
  
      let nextPoint = path[0]
      const p = bot.entity.position
-+    if (dugEcho && !digging) {
-+      // the server has not said yet that the block the bot just dug is gone. It does within a tick or so
-+      if (dugEcho.changes < 2 && performance.now() < dugEcho.until) {
-+        why = 'dug_echo'
-+        lastNodeTime = performance.now()
-+        return
-+      }
-+      dugEcho.stop()
-+      dugEcho = null
-+    }
 +    if (!digging && !placing) dropDoneSteps(nextPoint)
 +
 +    // Wait for the search before digging or placing on its guess (see plannedSteps), for a while:
@@ -778,14 +749,8 @@ index b38bd30..5fe6a7c 100644
 +            digging = false
 +            return
 +          }
-+          // bot.dig ends when mineflayer has taken the block out of its own world. The server can be a few
-+          // ticks behind, and then goes on breaking the block at the speed of whatever the bot holds by then:
-+          // seconds, with the pickaxe already swapped for a block to place. So count the changes to the block,
-+          // the bot's own and then the server's, and hold still until that one (see dugEcho above).
-+          const echo = { changes: 0, until: 0 }
-+          const count = (oldBlock, newBlock) => { if (newBlock && newBlock.type !== block.type) echo.changes++ }
-+          echo.stop = () => bot.removeListener(`blockUpdate:${block.position}`, count)
-+          bot.on(`blockUpdate:${block.position}`, count)
++          // bot.dig ends on the server's own update of the block (the mineflayer patch writes no air ahead of
++          // it), so once it has ended the block is gone on the server too and the next step can begin at once.
 +          noteOwnChange(block.position, 'dig')
            bot.dig(block, true)
 -            .catch(_ignoreError => {
@@ -793,13 +758,7 @@ index b38bd30..5fe6a7c 100644
 -            })
 -            .then(function () {
 +            .then(() => {
-+              if (myDigId !== digId) {
-+                echo.stop()
-+                return
-+              }
-+              echo.until = performance.now() + 500
-+              if (dugEcho) dugEcho.stop()
-+              dugEcho = echo
++              if (myDigId !== digId) return
                lastNodeTime = performance.now()
                digging = false
 +              if (bringsDown) {
@@ -807,14 +766,13 @@ index b38bd30..5fe6a7c 100644
 +                fallingDigTime = performance.now()
 +              }
 +            }, _ignoreError => {
-+              echo.stop()
 +              if (myDigId !== digId) return
 +              digging = false
 +              resetPath('dig_error')
              })
          }
  
-@@ -512,54 +1066,106 @@ function inject (bot) {
+@@ -512,54 +1030,106 @@ function inject (bot) {
      // Handle block placement
      // TODO: sneak when placing or make sure the block is not interactive
      if (placing || nextPoint.toPlace.length > 0) {
@@ -927,7 +885,7 @@ index b38bd30..5fe6a7c 100644
                  resetPath('place_error')
                })
                .then(() => {
-@@ -568,7 +1174,9 @@ function inject (bot) {
+@@ -568,7 +1138,9 @@ function inject (bot) {
                  lastNodeTime = performance.now()
                })
            })
@@ -938,7 +896,7 @@ index b38bd30..5fe6a7c 100644
        }
        return
      }
-@@ -576,13 +1184,64 @@ function inject (bot) {
+@@ -576,13 +1148,64 @@ function inject (bot) {
      let dx = nextPoint.x - p.x
      const dy = nextPoint.y - p.y
      let dz = nextPoint.z - p.z
@@ -1004,7 +962,7 @@ index b38bd30..5fe6a7c 100644
        path.shift()
        if (path.length === 0) { // done
          // If the block the bot is standing on is not a full block only checking for the floored position can fail as
-@@ -594,43 +1253,156 @@ function inject (bot) {
+@@ -594,43 +1217,156 @@ function inject (bot) {
          fullStop()
          return
        }
