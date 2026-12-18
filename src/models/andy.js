@@ -194,10 +194,10 @@ export class Andy {
         const payloadMessages = [
             { role: 'system', content: systemMessage },
             ...strictFormat(messages),
+            // The prompt goes in once, as the system message; the turn with the image carries only the image.
             {
                 role: 'user',
                 content: [
-                    { type: 'text', text: systemMessage },
                     {
                         type: 'image_url',
                         image_url: {

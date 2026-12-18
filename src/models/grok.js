@@ -57,10 +57,10 @@ export class Grok {
 
     async sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
+        // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
             role: "user",
             content: [
-                { type: "text", text: systemMessage },
                 {
                     type: "image_url",
                     image_url: {

@@ -108,16 +108,15 @@ export class GPT {
     sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
         const dataUrl = `data:image/jpeg;base64,${imageBuffer.toString('base64')}`;
+        // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
             role: "user",
             content: this.url ? [
-                { type: "text", text: systemMessage },
                 {
                     type: "image_url",
                     image_url: { url: dataUrl }
                 }
             ] : [
-                { type: "input_text", text: systemMessage },
                 {
                     type: "input_image",
                     image_url: dataUrl

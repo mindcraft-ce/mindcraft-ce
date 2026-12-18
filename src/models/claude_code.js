@@ -77,10 +77,10 @@ export class ClaudeCode {
 
     async sendVisionRequest(turns, systemMessage, imageBuffer) {
         const imageMessages = [...turns];
+        // The prompt goes in once, as the system prompt _respond passes on; the turn with the image carries only the image.
         imageMessages.push({
             role: 'user',
             content: [
-                { type: 'text', text: systemMessage },
                 { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imageBuffer.toString('base64') } }
             ]
         });

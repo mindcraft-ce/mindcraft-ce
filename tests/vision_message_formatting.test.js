@@ -71,7 +71,7 @@ test('strictFormat skips empty or whitespace-only turns when merging into multim
     );
 });
 
-test('Claude.sendVisionRequest keeps the image block after a user or system turn', async () => {
+test('Claude.sendVisionRequest keeps the image block after a user or system turn, with the prompt as the system prompt', async () => {
     const model = new Claude('claude-sonnet-4-6');
     let sent = null;
     model.anthropic = {
@@ -96,9 +96,9 @@ test('Claude.sendVisionRequest keeps the image block after a user or system turn
     assert.equal(sent.messages.length, 1);
     assert.equal(sent.messages[0].role, 'user');
     assert.ok(Array.isArray(sent.messages[0].content));
+    assert.equal(sent.system, 'Describe what you see.');
     assert.deepEqual(sent.messages[0].content, [
         { type: 'text', text: 'Steve: look ahead' },
-        { type: 'text', text: 'Describe what you see.' },
         {
             type: 'image',
             source: {
@@ -115,7 +115,6 @@ test('Claude.sendVisionRequest keeps the image block after a user or system turn
         Buffer.from('jpeg-bytes')
     );
     assert.deepEqual(sent.messages[0].content, [
-        { type: 'text', text: 'Describe what you see.' },
         {
             type: 'image',
             source: {
@@ -149,7 +148,6 @@ test('OpenRouter.sendVisionRequest preserves image_url blocks when system messag
     assert.ok(Array.isArray(sent.messages[0].content));
     assert.deepEqual(sent.messages[0].content, [
         { type: 'text', text: 'SYSTEM: Describe the screenshot.' },
-        { type: 'text', text: 'Describe the screenshot.' },
         {
             type: 'image_url',
             image_url: {
@@ -183,8 +181,7 @@ test('GPT.sendVisionRequest preserves image parts on both Responses API and cust
     assert.equal(responsesPack.input.length, 1);
     assert.ok(Array.isArray(responsesPack.input[0].content));
     assert.deepEqual(responsesPack.input[0].content, [
-        { type: 'input_text', text: 'Steve: check the horizon' },
-        { type: 'input_text', text: 'Describe the view.***' },
+        { type: 'input_text', text: 'Steve: check the horizon***' },
         { type: 'input_image', image_url: expectedUrl },
     ]);
 
@@ -209,7 +206,6 @@ test('GPT.sendVisionRequest preserves image parts on both Responses API and cust
     assert.ok(Array.isArray(compatPack.messages[0].content));
     assert.deepEqual(compatPack.messages[0].content, [
         { type: 'text', text: 'SYSTEM: Describe the view.' },
-        { type: 'text', text: 'Describe the view.' },
         { type: 'image_url', image_url: { url: expectedUrl } },
     ]);
 });
