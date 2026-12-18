@@ -26,16 +26,17 @@ test('a placement answered after its path was dropped leaves the next placement 
     bot.pathfinder.setGoal(new pf.goals.GoalBlock(0, 72, 0)); // two blocks up: a pillar
     await tickUntil(bot, () => bot.pending('place'));
     const first = bot.pending('place');
-    // A block changes beside the pillar: the path is dropped, and the next one places a block of its own.
+    // A block changes beside the pillar: the path is dropped. The next one places a block of its own, once the
+    // first is answered (see pathfinder_one_at_a_time.test.js).
     bot.setBlock(new Vec3(1, 70, 0), 'dirt');
-    await tickUntil(bot, () => bot.requests.filter(r => r.kind === 'place').length === 2);
-    const second = bot.requests.filter(r => r.kind === 'place')[1];
-    assert.equal(bot.pathfinder.isBuilding(), true);
+    await bot.tick(2);
     resets.length = 0;
     first.fail(); // the server refuses the first placement, late
-    await bot.tick(2);
+    await tickUntil(bot, () => bot.requests.filter(r => r.kind === 'place').length === 2);
+    const second = bot.requests.filter(r => r.kind === 'place')[1];
     assert.deepEqual(resets, [], 'the late refusal resets nothing');
-    assert.equal(bot.pathfinder.isBuilding(), true, 'the second placement is still under way');
+    assert.equal(bot.pathfinder.isBuilding(), true, 'the second placement is under way');
+    await bot.tick(2);
     assert.equal(second.settled, false);
     assert.equal(bot.requests.filter(r => r.kind === 'place' && !r.settled).length, 1, 'and no third has begun beside it');
 });
