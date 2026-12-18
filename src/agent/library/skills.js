@@ -330,40 +330,74 @@ export async function wait(bot, milliseconds) {
     return true;
 }
 
+// How long a command's reply is waited for, and how long more lines of it are waited for once it has begun.
+const COMMAND_REPLY_MS = 1000;
+const COMMAND_MORE_LINES_MS = 100;
+
+// The translation keys of a server message and of the pieces it is made of.
+function translationKeys(message, keys = []) {
+    if (!message || typeof message !== 'object') return keys;
+    if (typeof message.translate === 'string') keys.push(message.translate);
+    for (const part of [...(message.with ?? []), ...(message.extra ?? [])]) translationKeys(part, keys);
+    return keys;
+}
+
+// Whether a system message reads as the reply to a command. Commands answer with their own messages
+// ("commands.fill.success", "argument.block.id.invalid", "command.unknown.command"), while deaths,
+// advancements and players joining have keys of their own. A message with no key at all is plain text, as
+// some servers and plugins send, and is taken unless it is a player joining or leaving.
+const COMMAND_REPLY_KEY = /^(commands?|arguments?|parsing|permissions)\./;
+function isCommandReply(text, position, message) {
+    if (position === 'chat' || position === 'game_info') return false;
+    const keys = translationKeys(message);
+    if (keys.length > 0) return keys.some(key => COMMAND_REPLY_KEY.test(key));
+    return !/(joined|left) the game$/.test(text);
+}
+
 export async function runCommand(bot, command) {
     assertActionOwner(bot);
     /**
-     * Run a server command like /fill, /setblock or /tp and get the server's reply. Needs cheats or operator permission. Prefer this over bot.chat for commands, since the reply says why a command failed. Errors are always reported. Success messages are too, unless the server has command feedback turned off, so an empty reply means the command did not fail.
+     * Run a server command like /fill, /setblock or /tp and get the server's reply. Needs cheat mode. Prefer this over bot.chat for commands, since the reply says why a command failed. Errors are always reported. Success messages are too, unless the server has command feedback turned off, so no reply does not by itself mean the command failed: check the world when it matters.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {string} command, the command to run, with or without the leading slash.
-     * @returns {Promise<string>} the server's reply, or an empty string if it did not reply.
+     * @returns {Promise<string|null>} the server's reply, or null when the command was not sent (cheat mode is off) or no reply came.
      * @example
      * let reply = await skills.runCommand(bot, '/fill 10 64 10 14 64 14 oak_planks');
-     * log(bot, reply); // "Successfully filled 25 block(s)"
+     * log(bot, reply ?? 'no reply'); // "Successfully filled 25 block(s)"
      **/
     if (!command.startsWith('/')) command = '/' + command;
+    if (!modeIsOn(bot, 'cheat')) {
+        log(bot, `Cannot run ${command}: commands need cheat mode, which is off.`);
+        return null;
+    }
     const replies = [];
-    const onMessage = (message, position) => {
-        // command replies are system messages, but so are things like players joining and leaving
-        if (position === 'chat' || /(joined|left) the game$/.test(message)) return;
-        replies.push(message);
+    const onMessage = (text, position, message) => {
+        if (isCommandReply(text, position, message)) replies.push(text);
     };
     bot.on('messagestr', onMessage);
     try {
         bot.chat(command);
-        // a reply arrives within a tick or two, then allow a moment for any extra lines
+        // a reply usually arrives within a tick or two, later on a busy server; then allow a moment for any
+        // extra lines
         const start = Date.now();
-        while (replies.length === 0 && Date.now() - start < 300 && !bot.interrupt_code) {
+        while (replies.length === 0 && Date.now() - start < COMMAND_REPLY_MS && !bot.interrupt_code) {
             await new Promise(resolve => setTimeout(resolve, 20));
         }
-        if (replies.length > 0) await new Promise(resolve => setTimeout(resolve, 50));
+        if (replies.length > 0) await new Promise(resolve => setTimeout(resolve, COMMAND_MORE_LINES_MS));
     } finally {
         bot.removeListener('messagestr', onMessage);
     }
+    if (replies.length === 0) {
+        log(bot, `${command} got no reply.`);
+        return null;
+    }
     const reply = replies.join('\n');
-    if (reply) log(bot, `${command} -> ${reply}`);
+    log(bot, `${command} -> ${reply}`);
     return reply;
 }
+
+// How long a /fill that got no reply is given to show its blocks.
+const FILL_SHOWS_MS = 2000;
 
 export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
     assertActionOwner(bot);
@@ -394,34 +428,41 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
 
     if (modeIsOn(bot, 'cheat')) {
         const reply = await runCommand(bot, `/fill ${min_x} ${min_y} ${min_z} ${max_x} ${max_y} ${max_z} ${blockType}`);
-        if (/successfully filled [1-9]\d* block\(s\)/i.test(reply)) {
+        if (/successfully filled [1-9]\d* block\(s\)/i.test(reply ?? '')) {
             log(bot, `Filled (${min_x}, ${min_y}, ${min_z}) to (${max_x}, ${max_y}, ${max_z}) with ${blockType}.`);
             return true;
         }
         // The reply can't be relied on (feedback off, a localized message, no-op or refused fill), so verify
         // every block in the box, not just its two corners.
-        await new Promise(resolve => setTimeout(resolve, 150));
-        let wrong = null;
-        for (let y = min_y; y <= max_y && !wrong; y++) {
-            for (let x = min_x; x <= max_x && !wrong; x++) {
-                for (let z = min_z; z <= max_z; z++) {
-                    const block = queryBlock(bot, new Vec3(x, y, z));
-                    if (!block || block.name !== block_name) {
-                        wrong = { block, position: new Vec3(x, y, z) };
-                        break;
+        const firstWrong = () => {
+            for (let y = min_y; y <= max_y; y++) {
+                for (let x = min_x; x <= max_x; x++) {
+                    for (let z = min_z; z <= max_z; z++) {
+                        const block = queryBlock(bot, new Vec3(x, y, z));
+                        if (!block || block.name !== block_name) return { block, position: new Vec3(x, y, z) };
                     }
                 }
             }
-        }
+            return null;
+        };
+        // A reply means the fill has run, and its blocks are in by now. With none, the server may only be slow,
+        // and the blocks are given a while to show up before the fill is called a failure.
+        const until = Date.now() + (reply === null ? FILL_SHOWS_MS : 0);
+        let wrong;
+        do {
+            await new Promise(resolve => setTimeout(resolve, 150));
+            wrong = firstWrong();
+        } while (wrong && Date.now() < until && !bot.interrupt_code);
+        const said = reply?.trim() ?? '';
         if (wrong) {
             const reason = wrong.block
                 ? `the block at ${wrong.position} is ${wrong.block.name}, not ${block_name}`
                 : `the block at ${wrong.position} could not be read`;
-            const serverSaid = reply.trim() && !/no blocks were filled/i.test(reply) ? ` Server said: ${reply.trim()}` : '';
+            const serverSaid = said && !/no blocks were filled/i.test(said) ? ` Server said: ${said}` : '';
             log(bot, `Fill failed, ${reason}.${serverSaid}`);
             return false;
         }
-        if (/no blocks were filled/i.test(reply)) log(bot, `That is not an error, the box was already ${block_name}.`);
+        if (/no blocks were filled/i.test(said)) log(bot, `That is not an error, the box was already ${block_name}.`);
         else log(bot, `Filled (${min_x}, ${min_y}, ${min_z}) to (${max_x}, ${max_y}, ${max_z}) with ${blockType}.`);
         return true;
     }
