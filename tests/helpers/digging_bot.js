@@ -95,6 +95,21 @@ export function diggingBot(world, { position = [0.5, 1, 0.5], items = [], onSear
             return Promise.resolve();
         },
         stopDigging() {},
+        // Placing: the held block goes into the cell against the given face, when that cell is open or liquid.
+        equip(item) {
+            bot.heldItem = item;
+            return Promise.resolve();
+        },
+        placeBlock(against, face) {
+            const cell = against.position.plus(face);
+            const there = bot.blockAt(cell);
+            if (!bot.heldItem || !there || there.boundingBox === 'block') return Promise.reject(new Error('Cannot place there'));
+            bot.placed.push(`${bot.heldItem.name}@${cell.x},${cell.y},${cell.z}`);
+            world.set(bot.heldItem.name, cell.x, cell.y, cell.z);
+            bot.emit('blockUpdate', null, null);
+            return Promise.resolve();
+        },
+        placed: [],
         async lookAt(point, force) {
             lookedAt = point;
             await look(point, force);

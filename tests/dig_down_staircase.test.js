@@ -23,8 +23,8 @@ function rock() {
 
 // A bot with a pickaxe, whose path searches find nothing, so only the dig down moves it. It records each cell its
 // feet were in.
-function minerAt(world, position = [0.5, 21, 0.5]) {
-    const bot = diggingBot(world, { position, items: ['diamond_pickaxe'] });
+function minerAt(world, position = [0.5, 21, 0.5], items = ['diamond_pickaxe']) {
+    const bot = diggingBot(world, { position, items });
     bot.visited = [];
     const setControlState = bot.setControlState;
     bot.setControlState = (control, on) => {
@@ -74,17 +74,59 @@ test('every step down lands on ground, never a drop', async t => {
 test('a cell opened onto water is not stepped into', async t => {
     // Water hidden in the rock, beside the way the stairs would go.
     const world = rock();
-    world.set('water', 3, 17, 1).set('water', 3, 16, 1).set('water', 3, 17, -1).set('water', 3, 16, -1);
+    // The stairs reach x 4 with the feet at y 17: that cell is opened beside the water.
+    world.set('water', 4, 17, 1).set('water', 4, 16, 1).set('water', 4, 17, -1).set('water', 4, 16, -1);
     const bot = minerAt(world);
     underFairPlay(t, bot, world);
     await goToPosition(bot, 6, 0, 0, 1);
-    const water = [new Vec3(3, 17, 1), new Vec3(3, 16, 1), new Vec3(3, 17, -1), new Vec3(3, 16, -1)];
+    assert.ok(bot.dug.includes('stone@4,17,0'), 'the cell beside the water was opened');
+    const water = [new Vec3(4, 17, 1), new Vec3(4, 16, 1), new Vec3(4, 17, -1), new Vec3(4, 16, -1)];
     for (const feet of bot.visited) {
         for (const cell of [feet, feet.offset(0, 1, 0)]) {
             assert.ok(!water.some(w => w.manhattanDistanceTo(cell) <= 1), `stood at ${feet}, beside the water`);
         }
     }
-    assert.ok(bot.entity.position.y < 16, `it found another way down (y=${bot.entity.position.y})`);
+    assert.ok(bot.entity.position.y <= 8, `it found another way down (y=${bot.entity.position.y})`);
+});
+
+// Lava hidden in the rock beside the way the stairs would go, which the bot finds only by opening a cell.
+function hiddenLava() {
+    const world = rock();
+    // the stairs reach x 4 with the feet at y 17: that cell is opened beside the lava
+    for (const z of [1, -1]) world.set('lava', 4, 17, z).set('lava', 4, 16, z);
+    return world;
+}
+const SIDES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+// The cells against the lava that are open now: where it would flow.
+function openToLava(world) {
+    const open = [];
+    for (const [x, y, z] of [...world.cells()]) {
+        if (world.nameAt(x, y, z) !== 'lava') continue;
+        for (const [dx, dy, dz] of SIDES) {
+            const name = world.nameAt(x + dx, y + dy, z + dz);
+            if (name === 'air') open.push(`${x + dx},${y + dy},${z + dz}`);
+        }
+    }
+    return open;
+}
+
+test('a cell opened onto lava is closed again, and the stairs go on another way', async t => {
+    const world = hiddenLava();
+    const bot = minerAt(world, undefined, ['diamond_pickaxe', 'cobblestone']);
+    underFairPlay(t, bot, world);
+    await goToPosition(bot, 6, 0, 0, 1);
+    assert.ok(bot.placed.length > 0, 'it put a block back');
+    assert.deepEqual(openToLava(world), [], 'no opening is left toward the lava');
+    assert.ok(bot.entity.position.y <= 8, `it went on down (y=${bot.entity.position.y}): ${bot.output}`);
+});
+
+test('with nothing to close it off, the bot stops digging where it uncovered lava', async t => {
+    const world = hiddenLava();
+    const bot = minerAt(world);
+    underFairPlay(t, bot, world);
+    await goToPosition(bot, 6, 0, 0, 1);
+    assert.match(bot.output, /lava/);
+    assert.ok(bot.entity.position.y >= 17, `it dug no further down (y=${bot.entity.position.y})`);
 });
 
 test('with fair play off, lava it can see is never opened onto', async () => {

@@ -3977,7 +3977,8 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
             for (let round = 0; round < 10 && above() > 8 && !bot.interrupt_code; round++) {
                 const y_before = bot.entity.position.y;
                 const pos_before = bot.entity.position.clone();
-                await digDownToward(bot, x, y, z);
+                // null: it uncovered lava it could not close off. no more digging down beside it
+                if (await digDownToward(bot, x, y, z) === null) break;
                 if (above() <= 8 || bot.interrupt_code || inLiquid()) break;
                 const pos = bot.entity.position;
                 if (waterBelow(pos)) {
@@ -4155,16 +4156,46 @@ function dryGroundToward(bot, x, z, radius = 40, max_up = 12) {
     return best;
 }
 
+// Blocks a hole the bot dug can be filled back in with: common, cheap and solid.
+const FILL_BLOCKS = /^(dirt|coarse_dirt|cobblestone|stone|cobbled_deepslate|deepslate|netherrack|andesite|diorite|granite|tuff|sandstone|end_stone|.*_planks)$/;
+
+// Fills a hole the bot just dug, at once and without walking: against whichever block beside the hole is solid.
+// Returns true if the hole is filled.
+async function plugHole(bot, position, item) {
+    for (const face of [new Vec3(0, 1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1), new Vec3(0, -1, 0)]) {
+        const against = bot.blockAt(position.minus(face));
+        if (!against || against.boundingBox !== 'block') continue;
+        if (await placeAgainst(bot, against, face, item)) return true;
+    }
+    return bot.blockAt(position)?.boundingBox === 'block';
+}
+
+// Puts a block against one face of another, from where the bot stands, without walking.
+// Returns true if there is a solid block there now.
+async function placeAgainst(bot, against, face, item) {
+    const cell = against.position.plus(face);
+    const feet = bot.entity.position.floored();
+    const on_bot = cell.x === feet.x && cell.z === feet.z && (cell.y === feet.y || cell.y === feet.y + 1);
+    if (item && !on_bot) {
+        try {
+            await bot.equip(item, 'hand');
+            await bot.placeBlock(against, face);
+        } catch (err) { /* refused, out of reach from here, or could not hold the block */ }
+    }
+    return bot.blockAt(cell)?.boundingBox === 'block';
+}
+
 async function digDownToward(bot, x, y, z, stop_above = 3) {
     /**
      * Get down toward a place far below when no path to it can be found: a staircase, dug one step at a time. A
      * step goes one block over and one down. Its cells are opened from the top down, so each is seen before the one
      * under it is opened, and the bot steps down only onto ground it has seen: this works when the bot knows only
      * what it touches and sees. A cell is not opened where liquid is known to touch it, and a step whose opened
-     * cells show water or lava beside them is not taken. Where no step goes down, the bot steps over one block at
+     * cells show water or lava beside them is not taken; cells opened onto lava are filled in again. Where no step goes down, the bot steps over one block at
      * the same level, preferring columns that can go down from there and never revisiting columns at that level.
      * Ends stop_above blocks over the place, or where it can get no further. Throws nothing but interrupts.
-     * @returns {Promise<number>} how many blocks lower the bot is.
+     * @returns {Promise<number|null>} how many blocks lower the bot is, or null when it stopped at lava it uncovered
+     * and had no block to close off.
      **/
     const start_y = bot.entity.position.y;
     const held_types = () => bot.inventory.items().map(item => item.type);
@@ -4285,16 +4316,42 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
         const block = queryBlock(bot, cell);
         return !block || isEmpty(block) || canOpen(cell);
     }) && dropUnder(cells[cells.length - 1], max_drop) !== -1;
+    // Lava the bot uncovers flows into the cells it opened, and on into the one it stands in. Those cells are
+    // closed again with a block from the inventory, from the bottom up to the highest one the lava touches: lava
+    // spreads sideways and down, never up. Returns whether no opening is left toward the lava.
+    const touchesLava = (cell) => [cell, ...sides.map(side => cell.plus(side))].some(c => queryBlock(bot, c)?.name === 'lava');
+    let lava_left_open = false;
+    const closeOff = async (cells) => {
+        const filler = bot.inventory.items().find(item => FILL_BLOCKS.test(item.name));
+        const highest = cells.findIndex(cell => queryBlock(bot, cell)?.boundingBox !== 'block' && touchesLava(cell));
+        for (const cell of cells.slice(highest).reverse()) {
+            if (queryBlock(bot, cell)?.boundingBox === 'block') continue;
+            if (!filler || !await plugHole(bot, cell, filler)) return false;
+        }
+        return true;
+    };
     // Take one step: open its cells from the top down, check what that showed, and walk in.
     const takeStep = async (feet, dir, down, max_drop) => {
         const cells = stepCells(feet, dir, down);
+        let opened = false;
         for (let tries = 0; tries < 3; tries++) {
-            for (const cell of cells) if (!await open(cell)) return false;
-            if (cells.every(cell => isEmpty(queryBlock(bot, cell)))) break;
+            opened = true;
+            for (const cell of cells) {
+                if (await open(cell)) continue;
+                opened = false;
+                break;
+            }
+            if (!opened || cells.every(cell => isEmpty(queryBlock(bot, cell)))) break;
             await new Promise(resolve => setTimeout(resolve, 350)); // something fell in: let it land, then dig it again
         }
-        if (bot.interrupt_code || !cells.every(cell => isEmpty(queryBlock(bot, cell)))) return false;
-        // what is around the open cells shows now. liquid there would follow the bot in
+        // what is around the open cells shows now. lava there is closed off before anything else, even when the
+        // step went no further than its first cell
+        if (cells.some(cell => queryBlock(bot, cell)?.boundingBox !== 'block' && touchesLava(cell))) {
+            if (!await closeOff(cells)) lava_left_open = true;
+            return false;
+        }
+        if (!opened || bot.interrupt_code || !cells.every(cell => isEmpty(queryBlock(bot, cell)))) return false;
+        // water there would follow the bot in
         if (cells.some(wetBeside)) return false;
         if ((dropUnder(cells[cells.length - 1], max_drop) ?? -1) < 0) return false;
         return await moveInto(feet.plus(dir)) && bot.entity.position.y < feet.y + (down ? -0.5 : 0.5);
@@ -4369,7 +4426,11 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
                 stepped = true;
                 break;
             }
-            if (bot.interrupt_code) break;
+            if (bot.interrupt_code || lava_left_open) break;
+        }
+        if (lava_left_open) {
+            reason = 'it uncovered lava and had no block to close it off with';
+            break;
         }
         if (stepped) {
             sidesteps = 0;
@@ -4397,7 +4458,11 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
                 stepped = true;
                 break;
             }
-            if (bot.interrupt_code) break;
+            if (bot.interrupt_code || lava_left_open) break;
+        }
+        if (lava_left_open) {
+            reason = 'it uncovered lava and had no block to close it off with';
+            break;
         }
         if (!stepped) {
             reason = no_tool.size ? `you have no tool that can mine ${[...no_tool].join(', ')}` : 'lava, water or a drop is on every side';
@@ -4409,7 +4474,7 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
     const lower = Math.round(start_y - bot.entity.position.y);
     log(bot, `Dug down ${lower} blocks to ${bot.entity.position.floored()} (${reason}).`);
     console.log(`${bot.username}: dug down ${lower} blocks to ${bot.entity.position.floored()} toward (${x}, ${y}, ${z}): ${reason}`);
-    return lower;
+    return lava_left_open ? null : lower;
 }
 
 export async function goToNearestBlock(bot, blockType,  min_distance=2, range=64) {
