@@ -4,6 +4,7 @@ import { markForCache } from './prompt_cache.js';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
 import { readFile, stat } from 'node:fs/promises';
 import { parseBuildingSnapshot, buildingSnapshotSummary } from '../agent/building_inspections.js';
+import { extractQwenFinalAnswer } from './gpt_utils.js';
 
 const defaults = {
     openai: 'gpt-5.4-mini', anthropic: 'claude-sonnet-4-6', google: 'gemini-2.5-flash',
@@ -199,7 +200,11 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
     if (!choice?.message) throw new Error('Provider returned no completion');
     if (choice.finish_reason === 'length') throw new Error('Tool response was truncated; increase the output token limit');
     if (choice.message.refusal) throw new Error(`Provider declined completion: ${choice.message.refusal}`);
-    const normalized = normalizeToolResponse(choice.message.content, choice.message.tool_calls);
-    if (nativeVision && choice.message.reasoning_content != null) for (const call of normalized[1]) call.reasoning_content = choice.message.reasoning_content;
+    const isQwen = provider.constructor.prefix === 'qwen';
+    // A Qwen reasoning field is never a user-facing completion or a tool-call continuation.
+    const content = isQwen ? extractQwenFinalAnswer(choice.message) : choice.message.content;
+    const normalized = normalizeToolResponse(content, choice.message.tool_calls);
+    if (!isQwen && nativeVision && choice.message.reasoning_content != null)
+        for (const call of normalized[1]) call.reasoning_content = choice.message.reasoning_content;
     return normalized;
 }
