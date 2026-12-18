@@ -3,7 +3,7 @@ import * as world from "./world.js";
 import { worldQueries } from './world_queries.js';
 import { collectBlocks, blockTypes } from './mining.js';
 import { opening } from './windows.js';
-import { assertActionOwner, actionContext, onActionCleanup, cancellable } from '../action_context.js';
+import { assertActionOwner, actionContext, onActionCleanup, cancellable, withoutAction } from '../action_context.js';
 import { holdHand } from '../hand.js';
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
@@ -840,35 +840,45 @@ async function shootArrow(bot, entity) {
     if (!bow_item) return false;
     if (bot.heldItem?.name !== 'bow') await bot.equip(bow_item, 'hand');
     if (!bowAim(bot, aimPoint(entity))) return false;
-    bot.activateItem();
-    const start = Date.now();
-    let from = entity.position.clone(), from_t = start, vel = new Vec3(0, 0, 0);
-    let aim = null;
-    while (Date.now() - start < 1150) {
-        if (!entityAlive(bot, entity) || bot.interrupt_code) break;
-        const now = Date.now();
-        // (y2e) what will be on the bot in half a second is shot at now, half drawn: at that range the arrow does not
-        // miss, and a full draw is let go with the thing already there. A phantom comes down at 12 blocks a second
-        if (now - start >= 400) {
-            const to_bot = bot.entity.position.minus(entity.position);
-            const dist = to_bot.norm();
-            const nearing = dist > 0.1 ? vel.dot(to_bot) / dist * 20 : 0; // blocks a second
-            if (dist < 3.5 || (nearing > 1 && (dist - 3) / nearing < 0.5)) break;
+    // The draw holds the hand (hand.js), and the bow is let go however the shot ends. A stop mid-draw makes the
+    // next look throw, and a bow left drawn on the server takes the next use of the hand (a shield, a meal) and
+    // looses a stray arrow at the next release.
+    const releaseHand = holdHand(bot, 'bow');
+    let drawn = false, aim = null;
+    try {
+        bot.activateItem();
+        drawn = true;
+        const start = Date.now();
+        let from = entity.position.clone(), from_t = start, vel = new Vec3(0, 0, 0);
+        while (Date.now() - start < 1150) {
+            if (!entityAlive(bot, entity) || bot.interrupt_code) break;
+            const now = Date.now();
+            // (y2e) what will be on the bot in half a second is shot at now, half drawn: at that range the arrow does not
+            // miss, and a full draw is let go with the thing already there. A phantom comes down at 12 blocks a second
+            if (now - start >= 400) {
+                const to_bot = bot.entity.position.minus(entity.position);
+                const dist = to_bot.norm();
+                const nearing = dist > 0.1 ? vel.dot(to_bot) / dist * 20 : 0; // blocks a second
+                if (dist < 3.5 || (nearing > 1 && (dist - 3) / nearing < 0.5)) break;
+            }
+            if (now - from_t >= 300) {
+                vel = entity.position.minus(from).scaled(50 / (now - from_t)); // blocks a tick
+                if (entity.name !== 'phantom') vel.y = 0; // (y1a) a phantom comes down at the bot: its height is most of its movement
+                from = entity.position.clone(); from_t = now;
+            }
+            let point = aimPoint(entity);
+            aim = bowAim(bot, point);
+            if (aim) aim = bowAim(bot, point.plus(vel.scaled(aim.ticks))) ?? aim;
+            if (aim) await bot.look(aim.yaw, aim.pitch, true);
+            await new Promise(resolve => setTimeout(resolve, 50));
         }
-        if (now - from_t >= 300) {
-            vel = entity.position.minus(from).scaled(50 / (now - from_t)); // blocks a tick
-            if (entity.name !== 'phantom') vel.y = 0; // (y1a) a phantom comes down at the bot: its height is most of its movement
-            from = entity.position.clone(); from_t = now;
-        }
-        let point = aimPoint(entity);
-        aim = bowAim(bot, point);
-        if (aim) aim = bowAim(bot, point.plus(vel.scaled(aim.ticks))) ?? aim;
         if (aim) await bot.look(aim.yaw, aim.pitch, true);
-        await new Promise(resolve => setTimeout(resolve, 50));
+        await new Promise(resolve => setTimeout(resolve, 100));
+    } finally {
+        // outside the action: once it is stopped, what it asks of the bot is dropped (guardBotActions)
+        if (drawn) withoutAction(() => bot.deactivateItem());
+        releaseHand();
     }
-    if (aim) await bot.look(aim.yaw, aim.pitch, true);
-    await new Promise(resolve => setTimeout(resolve, 100));
-    bot.deactivateItem();
     await new Promise(resolve => setTimeout(resolve, 150));
     return !!aim;
 }

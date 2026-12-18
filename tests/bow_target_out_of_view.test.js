@@ -7,6 +7,8 @@ import { createRequire } from 'node:module';
 import Vec3 from 'vec3';
 import { attackEntity } from '../src/agent/library/skills.js';
 import { setWorldQueries } from '../src/agent/library/world_queries.js';
+import { guardBotActions, withAction } from '../src/agent/action_context.js';
+import { handBusy } from '../src/agent/hand.js';
 import settings from '../settings.js';
 
 const require = createRequire(import.meta.url);
@@ -66,4 +68,21 @@ test('a mob out of view, still tracked by the server, is not claimed as killed',
     assert.equal(bot.shots, 0);
     assert.doesNotMatch(bot.output, /Successfully killed/);
     assert.match(bot.output, /Lost sight of zombie; it may still be alive\./);
+});
+
+test('a stop in the middle of a draw lets the bow go', async t => {
+    const target = zombie();
+    setWorldQueries(null);
+    const bot = archerBot(target);
+    const uses = [];
+    bot.activateItem = () => { uses.push('draw'); };
+    bot.deactivateItem = () => { uses.push('release'); };
+    guardBotActions(bot);
+    const controller = new AbortController();
+    const owner = { id: 1, bot, controller, signal: controller.signal, cleanups: new Set() };
+    const stop = setTimeout(() => controller.abort(Object.assign(new Error('Action cancelled'), { code: 'interrupted' })), 300);
+    t.after(() => clearTimeout(stop));
+    await withAction(owner, () => attackEntity(bot, target, true)).catch(() => {});
+    assert.deepEqual(uses, ['draw', 'release']);
+    assert.equal(handBusy(bot), null, 'the hand is free again');
 });
