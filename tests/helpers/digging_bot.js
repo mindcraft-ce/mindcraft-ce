@@ -91,6 +91,7 @@ export function diggingBot(world, { position = [0.5, 1, 0.5], items = [], onSear
             world.set('air', x, y, z);
             settleWorld();
             settleBody();
+            bot.emit('blockUpdate', null, null);
             return Promise.resolve();
         },
         stopDigging() {},

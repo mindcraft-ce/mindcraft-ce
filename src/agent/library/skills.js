@@ -3925,7 +3925,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
                         if (isWaterBlock(queryBlock(bot, f.offset(dx, dy, dz)))) return true;
             return false;
         };
-        // the way to a goal far below, when the search finds none: down by shaft where that is safe, and where
+        // the way to a goal far below, when the search finds none: down a staircase dug where that is safe, and where
         // it is not (a cave, lava, water) by shifting past flooded caves or stepping down through dry caves.
         // as long as either gets lower or bypasses a wet roof. then the search has only the last blocks to do
         const pathSubmergedRun = (nodes) => {
@@ -3942,7 +3942,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
             if (inLiquid() && !bot.entity.isInLava) {
                 await swimToSurface(bot, 10);
             }
-            // the shaft starts on dry ground: the column over the goal is often a lake, and there the bot
+            // the staircase starts on dry ground: the column over the goal is often a lake, and there the bot
             // would only float, or dive for a path under water. if already underground on dry ground near the
             // column, dig down right from here instead of climbing up to another ledge
             const dryNow = isDryHere();
@@ -4141,28 +4141,31 @@ function dryGroundToward(bot, x, z, radius = 40, max_up = 12) {
 
 async function digDownToward(bot, x, y, z, stop_above = 3) {
     /**
-     * Get down toward a place far below when no path to it can be found: a shaft dug one block at a time, each
-     * block looked at before it is opened. A block is only dug when nothing liquid touches it and what is under
-     * it is ground, or a safe drop onto ground. Where the shaft can not go on (lava or water beside it, a cave
-     * under it) it moves over one block, preferring columns that can go down immediately and never revisiting
-     * columns at the same level. Ends stop_above blocks over the place, or where it can get no further.
-     * Throws nothing but interrupts.
+     * Get down toward a place far below when no path to it can be found: a staircase, dug one step at a time. A
+     * step goes one block over and one down. Its cells are opened from the top down, so each is seen before the one
+     * under it is opened, and the bot steps down only onto ground it has seen: this works when the bot knows only
+     * what it touches and sees. A cell is not opened where liquid is known to touch it, and a step whose opened
+     * cells show water or lava beside them is not taken. Where no step goes down, the bot steps over one block at
+     * the same level, preferring columns that can go down from there and never revisiting columns at that level.
+     * Ends stop_above blocks over the place, or where it can get no further. Throws nothing but interrupts.
      * @returns {Promise<number>} how many blocks lower the bot is.
      **/
     const start_y = bot.entity.position.y;
     const held_types = () => bot.inventory.items().map(item => item.type);
-    const isLiquid = (block) => !block || block.name === 'lava' || isWaterBlock(block);
+    // known liquid. a cell the bot can't see, behind rock, is not taken for liquid: it shows once the cell beside it is open
+    const isLiquid = (block) => !!block && (block.name === 'lava' || isWaterBlock(block));
     const isEmpty = (block) => block && block.boundingBox !== 'block' && !isLiquid(block);
     const isGround = (block) => block && block.boundingBox === 'block' && !['magma_block', 'cactus', 'campfire', 'soul_campfire', 'pointed_dripstone'].includes(block.name);
     const isGravity = (block) => !!block && /sand$|gravel|concrete_powder/.test(block.name);
     const sides = [new Vec3(0, 1, 0), new Vec3(0, -1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
     const horizSides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
-    // may this cell be opened: nothing liquid against it, and a block the bot's tools can take in reasonable time
+    const wetBeside = (position) => sides.some(side => isLiquid(queryBlock(bot, position.plus(side))));
+    // may this cell be opened: seen, nothing liquid known against it, and a block the bot's tools can take in reasonable time
     const no_tool = new Set(); // what this step could not open for want of a tool
     const canOpen = (position) => {
         const block = queryBlock(bot, position);
         if (!block || isLiquid(block)) return false;
-        if (sides.some(side => isLiquid(queryBlock(bot, position.plus(side))))) return false;
+        if (wetBeside(position)) return false;
         if (block.boundingBox !== 'block') return true;
         if (!block.diggable || block.hardness < 0 || block.hardness > 10) return false; // bedrock, obsidian in the way
         const types = held_types();
@@ -4170,10 +4173,12 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
         no_tool.add(block.name);
         return false;
     };
-    // what is under a cell: how far a bot standing in it would fall, or -1 when that is not onto safe ground
+    // what is under a cell: how far a bot standing in it would fall, -1 when that is not onto safe ground, and null
+    // while the bot hasn't seen what is under it
     const dropUnder = (position, max_drop) => {
         for (let drop = 0; drop <= max_drop; drop++) {
             const block = queryBlock(bot, position.offset(0, -drop - 1, 0));
+            if (!block) return null;
             if (isGround(block)) {
                 // ensure the landing cell itself does not have lava right beside it
                 const land = position.offset(0, -drop, 0);
@@ -4198,7 +4203,7 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
                 return false;
             }
             // falling gravel/sand takes ~250-350ms to drop 1 block and solidify; wait long enough so it doesn't bury us
-            // (y1c) nothing over it that falls: no wait. It was 60 ms a block, a tenth of a shaft's time
+            // (y1c) nothing over it that falls: no wait
             if (gravityAbove) await new Promise(resolve => setTimeout(resolve, 350));
         }
         return queryBlock(bot, position)?.boundingBox !== 'block';
@@ -4252,19 +4257,46 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
         }
         return false;
     };
+    // The cells a step into the column beside the feet opens, from the top down: the one at head height, which the
+    // body passes through, the one at the feet, and for a step down the one under that, where the feet end up.
+    const stepCells = (feet, dir, down) => {
+        const cell = feet.plus(dir);
+        return down ? [cell.offset(0, 1, 0), cell, cell.offset(0, -1, 0)] : [cell.offset(0, 1, 0), cell];
+    };
+    // Could this step be taken, from what the bot knows before it digs? A cell it hasn't seen yet is no reason not
+    // to: it is looked at when the cell over it is open.
+    const mayStep = (cells, max_drop) => cells.every(cell => {
+        const block = queryBlock(bot, cell);
+        return !block || isEmpty(block) || canOpen(cell);
+    }) && dropUnder(cells[cells.length - 1], max_drop) !== -1;
+    // Take one step: open its cells from the top down, check what that showed, and walk in.
+    const takeStep = async (feet, dir, down, max_drop) => {
+        const cells = stepCells(feet, dir, down);
+        for (let tries = 0; tries < 3; tries++) {
+            for (const cell of cells) if (!await open(cell)) return false;
+            if (cells.every(cell => isEmpty(queryBlock(bot, cell)))) break;
+            await new Promise(resolve => setTimeout(resolve, 350)); // something fell in: let it land, then dig it again
+        }
+        if (bot.interrupt_code || !cells.every(cell => isEmpty(queryBlock(bot, cell)))) return false;
+        // what is around the open cells shows now. liquid there would follow the bot in
+        if (cells.some(wetBeside)) return false;
+        if ((dropUnder(cells[cells.length - 1], max_drop) ?? -1) < 0) return false;
+        return await moveInto(feet.plus(dir)) && bot.entity.position.y < feet.y + (down ? -0.5 : 0.5);
+    };
 
     bot.pathfinder.stop();
     let left_water = false; // the bot was taken out of water to dry ground, which is tried once
     let sidesteps = 0; // in a row, without getting lower
     let visited = new Set(); // columns already visited at this y level
     let visited_y = null;
+    let off_ground_since = 0;
     let reason = 'reached the level of the goal';
     while (!bot.interrupt_code) {
         const feet = bot.entity.position.floored();
         if (feet.y <= y + stop_above) break;
         no_tool.clear();
         if (isLiquid(queryBlock(bot, feet)) || isLiquid(queryBlock(bot, feet.offset(0, 1, 0)))) {
-            // in cave water or a flooded shaft, a shaft can not be dug. get out of the water first:
+            // in cave water or a flooded shaft, a staircase can not be dug. get out of the water first:
             // surface -> dry ground -> bank -> dig a dry alcove above the water surface
             const in_lava = [0, 1].some(dy => queryBlock(bot, feet.offset(0, dy, 0))?.name === 'lava');
             if (!left_water && !in_lava) {
@@ -4290,69 +4322,68 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
             reason = 'the bot is in liquid';
             break;
         }
+        // a step starts from the ground. on a ladder, vines or scaffolding the bot may never land: it is not waited for long
         if (!bot.entity.onGround) {
+            if (!off_ground_since) off_ground_since = Date.now();
+            if (Date.now() - off_ground_since > 3000) {
+                reason = 'the bot is not standing on the ground';
+                break;
+            }
             await new Promise(resolve => setTimeout(resolve, 25)); // (y1c) was 100: looked at every half tick, the next block starts as the bot lands
             continue;
         }
+        off_ground_since = 0;
         if (visited_y !== feet.y) {
             visited.clear();
             visited_y = feet.y;
         }
         visited.add(`${feet.x},${feet.z}`);
-        const under = feet.offset(0, -1, 0);
-        // straight down: the block under the feet, when it and what is under it are safe (drop 2 from under = 3 total = 0 dmg)
-        const maxUnderDrop = (sidesteps >= 6 && bot.health > 14) ? 3 : 2;
-        if (canOpen(under) && dropUnder(under, maxUnderDrop) >= 0) {
-            await moveInto(feet, 1000);
-            const y_before = bot.entity.position.y;
-            if (await open(under)) {
-                const begin = Date.now();
-                while (bot.entity.position.y > y_before - 0.9 && Date.now() - begin < 2000 && !bot.interrupt_code)
-                    await new Promise(resolve => setTimeout(resolve, 25));
-                if (bot.entity.position.y <= y_before - 0.9) {
-                    sidesteps = 0;
-                    visited.clear();
-                    continue;
-                }
-                // standing on the edge of the hole: step into it
-                if (await moveInto(under, 1500) && bot.entity.position.y <= y_before - 0.9) {
-                    sidesteps = 0;
-                    visited.clear();
-                    continue;
-                }
+        // a step down: toward the place, and the fewer blocks to dig the better. near the place that turns the
+        // staircase back on itself, two blocks a step instead of three. wet columns last
+        const digsFor = (cells) => cells.filter(cell => !isEmpty(queryBlock(bot, cell))).length;
+        const wetUnder = (cell) => isLiquid(queryBlock(bot, cell.offset(0, -1, 0))) || isLiquid(queryBlock(bot, cell.offset(0, -2, 0)));
+        const scoreDown = (dir) => {
+            const cell = feet.plus(dir);
+            return Math.hypot(cell.x - x, cell.z - z) + 0.75 * digsFor(stepCells(feet, dir, true)) + (wetUnder(cell) ? 500 : 0);
+        };
+        let stepped = false;
+        const downs = horizSides.filter(dir => mayStep(stepCells(feet, dir, true), 2)).sort((a, b) => scoreDown(a) - scoreDown(b));
+        for (const dir of downs) {
+            if (await takeStep(feet, dir, true, 2)) {
+                stepped = true;
+                break;
             }
             if (bot.interrupt_code) break;
         }
-        // not here: one block over, preferring a column that can go down right away, avoiding wet roofs and visited cells
+        if (stepped) {
+            sidesteps = 0;
+            visited.clear();
+            continue;
+        }
+        if (bot.interrupt_code) break;
+        // not here: one block over, preferring a column that can go down from there, avoiding wet roofs and visited cells
         if (sidesteps >= 24) {
             reason = 'no safe way further down was found from here';
             if (no_tool.size) reason += `, and you have no tool that can mine ${[...no_tool].join(', ')}`;
             break;
         }
-        const scoreDir = (dir) => {
+        const scoreLevel = (dir) => {
             const cell = feet.plus(dir);
-            const canGoDown = canOpen(cell.offset(0, -1, 0)) && dropUnder(cell.offset(0, -1, 0), 2) >= 0;
-            const wetUnder = isLiquid(queryBlock(bot, cell.offset(0, -1, 0))) || isLiquid(queryBlock(bot, cell.offset(0, -2, 0)));
+            const canGoDown = horizSides.some(next => mayStep(stepCells(cell, next, true), 2));
             const dist = Math.hypot(cell.x - x, cell.z - z);
-            return (canGoDown ? 0 : 1000) + (wetUnder ? 500 : 0) + dist;
+            return (canGoDown ? 0 : 1000) + (wetUnder(cell) ? 500 : 0) + dist;
         };
-        const directions = horizSides
-            .filter(dir => !visited.has(`${feet.x + dir.x},${feet.z + dir.z}`))
-            .sort((a, b) => scoreDir(a) - scoreDir(b));
-        let moved = false;
-        for (const dir of directions) {
-            const cell = feet.plus(dir);
-            // the cell and the one over it are opened, and the bot must end on ground: level, or a safe drop (<=3 = 0 dmg)
-            if (!canOpen(cell) || !canOpen(cell.offset(0, 1, 0)) || dropUnder(cell, 3) < 0) continue;
-            if (!await open(cell.offset(0, 1, 0)) || !await open(cell)) continue;
-            if (dropUnder(cell, 3) < 0) continue; // what was opened showed something else
-            if (await moveInto(cell)) {
-                moved = true;
+        const levels = horizSides
+            .filter(dir => !visited.has(`${feet.x + dir.x},${feet.z + dir.z}`) && mayStep(stepCells(feet, dir, false), 3))
+            .sort((a, b) => scoreLevel(a) - scoreLevel(b));
+        for (const dir of levels) {
+            if (await takeStep(feet, dir, false, 3)) {
+                stepped = true;
                 break;
             }
             if (bot.interrupt_code) break;
         }
-        if (!moved) {
+        if (!stepped) {
             reason = no_tool.size ? `you have no tool that can mine ${[...no_tool].join(', ')}` : 'lava, water or a drop is on every side';
             break;
         }
@@ -4364,7 +4395,6 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
     console.log(`${bot.username}: dug down ${lower} blocks to ${bot.entity.position.floored()} toward (${x}, ${y}, ${z}): ${reason}`);
     return lower;
 }
-
 
 export async function goToNearestBlock(bot, blockType,  min_distance=2, range=64) {
     assertActionOwner(bot);
