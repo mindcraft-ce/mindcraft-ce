@@ -338,3 +338,29 @@ test('a stopped agent loaded from a session keeps its memory when its settings a
         control.processes.delete('sleepy');
     }
 });
+
+test('the session status is settled before a load or an end is answered', async () => {
+    // the order the messages arrive in, noted as each one is handled: an answer is noted in its callback, not
+    // after an await, which can run later than a message that came in after it
+    const seen = [];
+    const onStatus = value => seen.push(['status', value.busy]);
+    const answered = (event, options) => new Promise(resolve => socket.emit(event, options, (res) => {
+        seen.push(['answer', res.success]);
+        resolve(res);
+    }));
+    socket.on('session-status', onStatus);
+    try {
+        const loaded = await answered('load-session', { name: 'run' });
+        assert.equal(loaded.success, true, loaded.error);
+        const ended = await answered('end-session', { save: false });
+        assert.equal(ended.success, true, ended.error);
+    } finally {
+        socket.off('session-status', onStatus);
+    }
+    // what a page that acts on an answer has been told: the last status before each answer is not busy
+    for (let i = 0; i < seen.length; i++) {
+        if (seen[i][0] !== 'answer') continue;
+        const last = seen.slice(0, i).findLast(entry => entry[0] === 'status');
+        assert.equal(last?.[1], false, JSON.stringify(seen));
+    }
+});

@@ -826,16 +826,18 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (session.busy) return callback?.({ success: false, error: 'A session is being saved or loaded.' });
             if (pending_agent_ops.size > 0) return callback?.({ success: false, error: 'An agent operation is in progress.' });
             session.busy = true;
+            let answer;
             try {
-                const loaded = await loadSessionNow(name, world, copy, wake, note);
-                callback?.({ success: true, ...loaded });
+                answer = { success: true, ...await loadSessionNow(name, world, copy, wake, note) };
             } catch (err) {
                 console.error(`Loading session ${name} failed:`, err);
-                callback?.({ success: false, error: err.message });
+                answer = { success: false, error: err.message };
             } finally {
                 session.busy = false;
                 emitToControl('session-status', sessionStatus());
             }
+            // answered once the status is settled, so a page that acts on the answer has been told it is
+            callback?.(answer);
         });
 
         socket.on('end-session', async (options, callback) => {
@@ -844,14 +846,16 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (session.busy) return callback?.({ success: false, error: 'A session is being saved or loaded.' });
             if (pending_agent_ops.size > 0) return callback?.({ success: false, error: 'An agent operation is in progress.' });
             session.busy = true;
+            let answer;
             try {
-                callback?.({ success: true, ...await endSessionNow(save, remove) });
+                answer = { success: true, ...await endSessionNow(save, remove) };
             } catch (err) {
-                callback?.({ success: false, error: err.message });
+                answer = { success: false, error: err.message };
             } finally {
                 session.busy = false;
                 emitToControl('session-status', sessionStatus());
             }
+            callback?.(answer); // after the settled status, as for a load
         });
 
         socket.on('set-autosave', (on, callback) => {
