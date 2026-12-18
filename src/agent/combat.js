@@ -81,7 +81,7 @@ export const combat = {
         // else is weighed: whichever modes are on, and with a shield or a sword. A hit only lights it, and the blast
         // goes round a shield to take the ground from under the bot.
         const near_creeper = world.getNearestEntityWhere(bot, entity => entity.name === 'creeper', 6);
-        if (near_creeper && (bot.entity.position.distanceTo(near_creeper.position) < 5 || (near_creeper.metadata?.[16] ?? -1) > 0
+        if (near_creeper && (bot.entity.position.distanceTo(near_creeper.position) < 5 || mc.isLitCreeper(near_creeper)
             || safeOutmatched(bot, near_creeper))) {
             if (flees) return { owner: 'self_preservation', message: 'A creeper! Getting away from it.', run: async () => {
                 await skills.avoidEnemies(agent.bot, 12, 8);

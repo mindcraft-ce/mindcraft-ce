@@ -12,7 +12,7 @@ import { watchAggro } from '../agent/library/mobs.js';
 import { startTickPhase } from './tick.js';
 // Which mobs are enemies depends on what they have done to the bot, which is kept in mobs.js. The names stay here
 // for the many callers of mc.isHostile.
-export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, noteAggro } from '../agent/library/mobs.js';
+export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, isLitCreeper, noteAggro } from '../agent/library/mobs.js';
 const armorManager = plugin;
 let mc_version = settings.minecraft_version;
 let mcdata = null;

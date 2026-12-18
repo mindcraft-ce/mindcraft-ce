@@ -1,10 +1,39 @@
 // Which mobs the bot hunts, and which it fights: a hostile one always, a neutral one only once it has turned on
 // the bot. That takes remembering what each has done, which is kept here for the life of the process (one bot).
+import minecraftData from 'minecraft-data';
+import settings from '../../../settings.js';
+
+let watched_bot = null; // the bot watchAggro was given: its game data names the metadata fields
+let configured_data; // the game data of the configured version, for before there is a bot
+
+function gameData() {
+    if (watched_bot?.registry) return watched_bot.registry;
+    if (configured_data === undefined) {
+        try { configured_data = minecraftData(settings.minecraft_version) ?? null; } catch (err) { configured_data = null; }
+    }
+    return configured_data;
+}
+
+/**
+ * A field of an entity's metadata, by the name the game data gives it ('baby', 'mob_flags', 'swell_dir'), or
+ * undefined. mineflayer keeps metadata as a list by index, and the index of a field moves when a game version
+ * adds fields before it; the name does not.
+ */
+export function metadataField(entity, name) {
+    const keys = gameData()?.entitiesByName?.[entity?.name]?.metadataKeys;
+    const index = keys ? keys.indexOf(name) : -1;
+    return index < 0 ? undefined : entity.metadata?.[index];
+}
 
 export function isHuntable(mob) {
     if (!mob || !mob.name) return false;
     const animals = ['chicken', 'cow', 'llama', 'mooshroom', 'pig', 'rabbit', 'sheep'];
-    return animals.includes(mob.name.toLowerCase()) && !mob.metadata?.[16]; // metadata 16 is not baby
+    return animals.includes(mob.name.toLowerCase()) && !metadataField(mob, 'baby');
+}
+
+/** A creeper that has begun to swell: it blows up in a second and a half. */
+export function isLitCreeper(mob) {
+    return mob?.name === 'creeper' && (metadataField(mob, 'swell_dir') ?? -1) > 0;
 }
 
 // ---- neutral mobs ----
@@ -38,13 +67,6 @@ function provoked(mob) {
     return (angry_until.get(mob.id) ?? 0) > Date.now();
 }
 
-/** A field of an entity's metadata, by the name the game data gives it, or undefined. */
-function metadataField(bot, entity, name) {
-    const keys = bot.registry?.entitiesByName?.[entity.name]?.metadataKeys;
-    const index = keys ? keys.indexOf(name) : -1;
-    return index < 0 ? undefined : entity.metadata?.[index];
-}
-
 /** True for a mob that only fights when provoked. A piglin is one for a bot that wears gold. */
 export function isNeutral(mob) {
     if (!mob || !NEUTRAL.has(mob.name)) return false;
@@ -53,6 +75,7 @@ export function isNeutral(mob) {
 
 /** Keeps track of which mobs have turned on the bot. Called once, right after initBot. */
 export function watchAggro(bot) {
+    watched_bot = bot;
     bot.on?.('entityHurt', (entity, source) => {
         if (!source || !entity) return;
         if (entity === bot.entity && source !== bot.entity && source.type !== 'player') noteAggro(source);
@@ -63,7 +86,7 @@ export function watchAggro(bot) {
     });
     bot.on?.('entityUpdate', (entity) => {
         if (!NEUTRAL.has(entity?.name) || (kind_angered_until.get(entity.name) ?? 0) <= Date.now()) return;
-        if ((Number(metadataField(bot, entity, 'mob_flags') ?? 0) & 4) !== 0) noteAggro(entity, 15000);
+        if ((Number(metadataField(entity, 'mob_flags') ?? 0) & 4) !== 0) noteAggro(entity, 15000);
     });
     bot.on?.('entityGone', (entity) => angry_until.delete(entity?.id));
     const gold = setInterval(() => {
@@ -86,9 +109,9 @@ export function isHarmless(mob) {
     return HARMLESS_TYPES.has(mob.type);
 }
 
-/** A baby piglin: it plays, takes gold and never fights (metadata 17, read off a server). */
+/** A baby piglin: it plays, takes gold and never fights. */
 export function isBabyPiglin(mob) {
-    return mob?.name === 'piglin' && mob.metadata?.[17] === true;
+    return mob?.name === 'piglin' && metadataField(mob, 'baby') === true;
 }
 
 // Mobs the game data types as "mob" or "hostile" that never attack a player who leaves them alone: the
