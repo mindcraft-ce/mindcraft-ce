@@ -30,6 +30,7 @@ test('history turns keep their time on disk, and the model gets role and content
     assert.equal('time' in history.getHistory()[0], false);
 
     await history.add('Andy', 'hi there');
+    await history.compacting;
     // Compaction summarized without times, wrote the full-history file with times, and kept context clean.
     assert.ok(summarized.length > 0);
     assert.ok(summarized.flat().every(turn => !('time' in turn)));

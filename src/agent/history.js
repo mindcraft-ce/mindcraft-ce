@@ -12,12 +12,10 @@ export class History {
         mkdirSync(`./bots/${this.name}/histories`, { recursive: true });
 
         this.turns = [];
-        // Chunks taken out of turns whose summary isn't in memory yet. save() writes them back in front of
-        // turns, so a process that exits while a summary is being written (cleanKill doesn't wait for it)
-        // still keeps them.
-        this.summarizing = [];
-        // Compactions run one at a time: add() callers do not all await it, and two summaries at once
-        // read the same old memory and the later one to finish threw the other's away.
+        // Compaction runs in the background, one at a time: two summaries at once would read the same old
+        // memory, and the later one to finish would throw the other's away. compacting settles when the
+        // current run is over (it never rejects).
+        this.compaction_running = false;
         this.compacting = Promise.resolve();
 
         // Natural language memory as a summary of recent messages + previous memory
@@ -44,10 +42,9 @@ export class History {
     async summarizeMemories(turns) {
         console.log("Storing memories...");
         const new_memory = await this.agent.prompter.promptMemSaving(turns);
-        if (!new_memory || new_memory.trim().length === 0) {
-            console.warn('Memory summary came back empty, keeping the old memory.');
-            return this.memory;
-        }
+        // An empty summary is a failed one: the turns it was for must stay until a real summary takes them.
+        if (typeof new_memory !== 'string' || new_memory.trim().length === 0)
+            throw new Error('Memory summary came back empty');
 
         let memory = new_memory;
         // the model is asked for max_memory_chars. models tend to overshoot a little, and cutting right at the
@@ -78,33 +75,47 @@ export class History {
         }
     }
 
+    // Summarizes the oldest turns into memory. They stay in turns until their summary is stored, so a prompt
+    // built meanwhile still sees them, save() still writes them, and a failed or empty summary loses nothing.
     async compact() {
         if (this.turns.length < this.max_messages) return;
-        let chunk = this.turns.splice(0, this.summary_chunk_size);
-        while (this.turns.length > 0 && this.turns[0].role === 'assistant')
-            chunk.push(this.turns.shift()); // remove until turns starts with system/user message
+        // Take summary_chunk_size turns, plus any assistant turns right after them, so the context left
+        // behind starts with a system or user message.
+        let size = Math.min(this.summary_chunk_size, this.turns.length);
+        while (size < this.turns.length && this.turns[size].role === 'assistant') size++;
+        const chunk = this.turns.slice(0, size);
 
-        this.summarizing.push(chunk);
-        let stored = false;
+        const memory = await this.summarizeMemories(chunk.map(({ role, content }) => ({ role, content })));
+        // clear() or load() may have replaced the turns while the summary was being written.
+        if (!chunk.every((turn, i) => this.turns[i] === turn)) return;
+        this.turns.splice(0, size);
+        this.memory = memory;
+        console.log("Memory updated to: ", this.memory);
+        this.appendFullHistory(chunk);
+    }
+
+    // Starts compacting in the background unless a run is already going; that run checks the length again
+    // after each summary, so turns added meanwhile are compacted by it.
+    startCompaction() {
+        if (this.compaction_running) return;
+        this.compaction_running = true;
+        this.compacting = this.compactWhileFull();
+    }
+
+    async compactWhileFull() {
         try {
-            const memory = await this.summarizeMemories(chunk.map(({ role, content }) => ({ role, content })));
-            // clear() may have emptied the history while the summary was being written.
-            if (!this.summarizing.includes(chunk)) return;
-            this.memory = memory;
-            console.log("Memory updated to: ", this.memory);
-            this.appendFullHistory(chunk);
-            stored = true;
+            while (this.turns.length >= this.max_messages)
+                await this.compact();
         } catch (error) {
-            // Keep the turns for the next attempt (save() still writes summarizing if the process exits now).
-            if (this.summarizing.includes(chunk) && !stored) this.turns.unshift(...chunk);
-            throw error;
+            // A failed summary is tried again when the next turn is added, not in a loop here.
+            console.error('Error compacting history:', error);
         } finally {
-            const index = this.summarizing.indexOf(chunk);
-            if (index !== -1) this.summarizing.splice(index, 1);
+            this.compaction_running = false;
         }
     }
 
-    async add(name, content) {
+    // Stores a turn. It does not wait for a summary: compaction runs in the background.
+    add(name, content) {
         let role = 'assistant';
         if (name === 'system') {
             role = 'system';
@@ -115,27 +126,14 @@ export class History {
         }
         this.turns.push({role, content, time: Date.now()});
 
-        if (this.turns.length >= this.max_messages) {
-            const first = !(this.compaction_pending > 0);
-            this.compaction_pending = (this.compaction_pending ?? 0) + 1;
-            // Start the first compaction synchronously, as before (a turn taken out of context right away), and
-            // queue any overlapping ones behind the chain so only one mutates memory/full_history at a time.
-            const started = first
-                ? this.compact()
-                : (this.compacting ?? Promise.resolve()).then(() => this.compact());
-            const tracked = started
-                .catch(err => console.error('Error compacting history:', err))
-                .finally(() => { this.compaction_pending = Math.max(0, (this.compaction_pending ?? 1) - 1); });
-            this.compacting = tracked;
-            await tracked;
-        }
+        if (this.turns.length >= this.max_messages) this.startCompaction();
     }
 
     async save() {
         try {
             const data = {
                 memory: this.memory,
-                turns: [...this.summarizing.flat(), ...this.turns],
+                turns: this.turns,
                 self_prompting_state: this.agent.self_prompter.state,
                 self_prompt: this.agent.self_prompter.isStopped() ? null : this.agent.self_prompter.prompt,
                 last_sender: this.agent.last_sender,
@@ -179,7 +177,6 @@ export class History {
 
     clear() {
         this.turns = [];
-        this.summarizing = [];
         this.memory = '';
     }
 }

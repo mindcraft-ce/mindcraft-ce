@@ -66,20 +66,22 @@ test('the limit comes from the max_memory_chars setting', async () => {
     assert.match(summary, /Memory truncated to 1500 chars/);
 });
 
-test('an empty or whitespace summary keeps the old memory in both summarizeMemories and add', async t => {
+test('an empty or whitespace summary fails, keeping the old memory and the turns', async t => {
     t.mock.method(console, 'log', () => {});
-    t.mock.method(console, 'warn', () => {});
+    t.mock.method(console, 'error', () => {});
     for (const empty of ['', '   \n\t ']) {
         const history = historyWithSummary(empty);
         history.memory = 'what I knew before';
-        assert.equal(await history.summarizeMemories([]), 'what I knew before');
+        await assert.rejects(history.summarizeMemories([]), /empty/);
         assert.equal(history.memory, 'what I knew before');
 
         history.max_messages = 2;
         history.summary_chunk_size = 1;
         await history.add('Player', 'hello');
         await history.add('Andy', 'hi');
+        await history.compacting;
         assert.equal(history.memory, 'what I knew before');
+        assert.equal(history.turns.length, 2);
     }
 });
 

@@ -1,4 +1,5 @@
-// History compaction is serialized, catches summary failures instead of leaking rejections, and saves saved places.
+// History compaction is serialized, runs in the background, catches summary failures instead of leaking
+// rejections, and saves saved places.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -42,28 +43,27 @@ test('overlapping adds compact one at a time in order without losing turns or me
     history.summary_chunk_size = 1;
 
     await history.add('Player', 'one');
-    const second = history.add('Andy', 'two');
+    await history.add('Andy', 'two');
     assert.equal(gates.length, 1, 'the first compaction starts at once');
     // Add two more turns while the first summary is still pending; this queues a second compaction.
     await history.add('Player', 'three');
-    const fourth = history.add('Andy', 'four');
+    await history.add('Andy', 'four');
     assert.equal(gates.length, 1, 'the second compaction waits for the first');
 
     gates[0].resolve('memory one');
-    await second;
     // Wait for the second compaction to start.
     for (let i = 0; i < 20 && gates.length < 2; i++) await Promise.resolve();
     assert.equal(gates.length, 2);
     assert.equal(maxActive, 1, 'only one summary ran at a time');
     gates[1].resolve('memory two');
-    await fourth;
+    await history.compacting;
     assert.equal(history.memory, 'memory two');
     await history.add('Player', 'five');
-    const sixth = history.add('Andy', 'six');
+    await history.add('Andy', 'six');
     for (let i = 0; i < 20 && gates.length < 3; i++) await Promise.resolve();
     assert.equal(gates.length, 3);
     gates[2].resolve('memory three');
-    await sixth;
+    await history.compacting;
     assert.equal(maxActive, 1);
     assert.deepEqual(summarized.slice(0, 3), [
         ['Player: one', 'two'],
@@ -99,7 +99,8 @@ test('a rejected summary does not reject add, logs once, and keeps the turns for
     history.memory = 'old memory';
 
     await history.add('Player', 'one');
-    await assert.doesNotReject(() => history.add('Andy', 'two'));
+    assert.doesNotThrow(() => history.add('Andy', 'two'));
+    await history.compacting;
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(history.memory, 'old memory');
     assert.ok(errors.mock.calls.some(call => String(call.arguments[0]).includes('Error compacting history')));
@@ -109,6 +110,7 @@ test('a rejected summary does not reject add, logs once, and keeps the turns for
     assert.deepEqual(saved.turns.map(turn => turn.content), ['Player: one', 'two']);
 
     await history.add('Player', 'three');
+    await history.compacting;
     assert.equal(history.memory, 'recovered memory', 'the next compaction retries successfully');
 });
 
