@@ -1280,8 +1280,11 @@ function agentsStatusUpdate(socket) {
             viewer_error: conn.viewer_error,
             socket_connected: !!conn.socket,
             view_on: conn.view_on,
+            // what the page draws a card with, so it keeps no copy of the agent's settings that can go stale
             host: conn.settings?.host,
             port: conn.settings?.port,
+            minecraft_version: conn.settings?.minecraft_version,
+            render_bot_view: conn.settings?.render_bot_view === true,
         });
     }
 
