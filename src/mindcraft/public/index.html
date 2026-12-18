@@ -139,6 +139,7 @@
         .session .session-name.unsaved { color: var(--amber); }
         .session .autosave.off { opacity: 0.45; cursor: default; }
         .session .session-saved { font-size: 12px; color: var(--muted); white-space: nowrap; }
+        .session .session-saved.error { color: var(--red); }
         .form-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; }
         .form-rows > label { color: var(--muted); font-size: 13px; }
         .form-rows input:not([type="checkbox"]), .form-rows select { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; min-width: 0; width: 100%; }
@@ -1333,7 +1334,14 @@
             name.textContent = sessionState.name ? `Session: ${sessionState.name}` : 'Unsaved Session';
             name.classList.toggle('unsaved', !sessionState.name);
             name.title = sessionState.name ? '' : 'Nothing here is saved yet';
-            byId('savedText').textContent = sessionState.name && sessionState.saved ? `saved ${new Date(sessionState.saved).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
+            // a failing autosave says so in place of the time of the last save, which grows older with every try
+            const failed = sessionState.name && typeof sessionState.autosave_error === 'string' && sessionState.autosave_error
+                ? sessionState.autosave_error : '';
+            const saved = byId('savedText');
+            saved.textContent = failed ? 'autosave failed'
+                : sessionState.name && sessionState.saved ? `saved ${new Date(sessionState.saved).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
+            saved.title = failed ? `${failed}${sessionState.saved ? `\nLast saved ${new Date(sessionState.saved).toLocaleString()}` : ''}` : '';
+            saved.classList.toggle('error', !!failed);
         }
         socket.on('session-status', (state) => { sessionState = state; drawSession(); });
 
