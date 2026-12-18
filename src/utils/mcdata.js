@@ -2,6 +2,7 @@ import minecraftData from 'minecraft-data';
 import settings from '../agent/settings.js';
 import { guardBotActions } from '../agent/action_context.js';
 import { createBot } from 'mineflayer';
+import { configurePlayerCollisionWidth } from './player_physics.js';
 import prismarine_items from 'prismarine-item';
 import { pathfinder } from 'mineflayer-pathfinder';
 import { plugin as pvp } from 'mineflayer-pvp';
@@ -169,6 +170,7 @@ export function initBot(username) {
     }
 
     const bot = createBot(options);
+    configurePlayerCollisionWidth(bot);
     bot._client.on('login', packet => {
         const seed = packet.worldState?.hashedSeed ?? packet.hashedSeed;
         if (seed != null) bot.worldIdentity = String(seed);
