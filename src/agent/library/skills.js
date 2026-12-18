@@ -4,6 +4,7 @@ import { worldQueries } from './world_queries.js';
 import { collectBlocks, blockTypes } from './mining.js';
 import { opening } from './windows.js';
 import { assertActionOwner, actionContext, onActionCleanup, cancellable } from '../action_context.js';
+import { holdHand } from '../hand.js';
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
 import settings from "../../../settings.js";
@@ -2410,6 +2411,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     }
 
     // will throw error if an entity is in the way, and sometimes even if the block was placed
+    let releaseHand = null;
     try {
         if (item_name.includes('bucket')) {
             if (!await useToolOnBlock(bot, item_name, buildOffBlock)) return false;
@@ -2417,6 +2419,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
             return true;
         }
         else {
+            releaseHand = holdHand(bot, 'place'); // the block stays in hand until it is placed: see hand.js
             await bot.equip(block_item, 'hand');
             const explicitStairs = Object.keys(desiredProperties).length && item_name.endsWith('_stairs');
             if (explicitStairs) {
@@ -2464,6 +2467,8 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         const left = bot.inventory.findInventoryItem?.(item_name) ? '' : ` You have no ${item_name} left.`;
         log(bot, `Failed to place ${blockType} at ${target_dest}: ${err.message}.${left}`);
         return false;
+    } finally {
+        releaseHand?.();
     }
 }
 
@@ -3982,10 +3987,13 @@ async function placeAgainst(bot, against, face, item) {
     const feet = bot.entity.position.floored();
     const on_bot = cell.x === feet.x && cell.z === feet.z && (cell.y === feet.y || cell.y === feet.y + 1);
     if (item && !on_bot) {
+        const releaseHand = holdHand(bot, 'place'); // the block stays in hand until it is placed: see hand.js
         try {
             await bot.equip(item, 'hand');
             await bot.placeBlock(against, face);
-        } catch (err) { /* refused, out of reach from here, or could not hold the block */ }
+        } catch (err) { /* refused, out of reach from here, or could not hold the block */ } finally {
+            releaseHand();
+        }
     }
     return bot.blockAt(cell)?.boundingBox === 'block';
 }

@@ -1,6 +1,7 @@
 import * as skills from './library/skills.js';
 import * as world from './library/world.js';
 import * as mc from '../utils/mcdata.js';
+import { handBusy } from './hand.js';
 import { say, execute } from './modes.js'; // (modes.js imports this file too: neither uses the other until a mode updates)
 
 // (z1) What to do about the enemies around the bot is one decision, and three modes act on it:
@@ -273,14 +274,24 @@ function safeOutmatched(bot, enemy) {
     try { return skills.outmatched(bot, enemy); } catch (err) { return false; }
 }
 
-/** One hit on a mob within reach, with the best weapon carried, without turning or stopping what the bot is doing. */
+/**
+ * One hit on a mob within reach, with the best weapon carried, without turning or stopping what the bot is doing.
+ * The weapon is taken in hand only while nothing else has the hand (hand.js: a meal, a drawn bow, a block about
+ * to be placed, an open window, the pathfinder at work), and what was held is put back after the hit. With the
+ * hand busy, the hit is made with whatever is held.
+ */
 async function strike(bot, entity) {
+    if (!skills.mayAttack(bot, entity)) return;
     try {
-        // the hand is left alone while the pathfinder digs or builds with it
-        if (!bot.targetDigBlock && !bot.pathfinder.isBuilding()) {
-            const weapon = skills.bestWeapon(bot, false);
-            if (weapon && bot.heldItem?.type !== weapon.type) await bot.equip(weapon, 'hand');
-        }
+        const held = bot.heldItem;
+        const weapon = handBusy(bot) ? null : skills.bestWeapon(bot, false);
+        const swap = !!weapon && held?.type !== weapon.type;
+        if (swap) await bot.equip(weapon, 'hand');
         bot.attack(entity);
+        // put back what was held, unless something else has taken the hand in the meantime
+        if (swap && held && bot.heldItem?.type === weapon.type && !handBusy(bot)) {
+            const back = bot.inventory.items().find(item => item.type === held.type);
+            if (back) await bot.equip(back, 'hand');
+        }
     } catch (err) { /* the mob died or the hand was busy: there will be another chance */ }
 }
