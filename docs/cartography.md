@@ -2,7 +2,14 @@
 
 [Cartography for Mindcraft-CE](https://github.com/milkucha/cartography-service) is a separate map service.
 The bot sends it the chunks it loads, and the service builds a terrain map of the Overworld from what the bot
-has seen. Setup is in the [README](../README.md#cartography).
+has seen. It is off by default. Start the service, then enable it in `settings.js` or a profile:
+
+```bash
+python main.py --name my-world   # in the cartography-service checkout
+```
+```json
+{ "cartography_enabled": true, "cartography_service_url": "http://127.0.0.1:8090" }
+```
 
 ## Settings
 

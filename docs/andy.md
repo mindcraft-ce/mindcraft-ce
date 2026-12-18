@@ -1,9 +1,4 @@
----
-hide:
-  - navigation
----
-
-<h1 align="center">Andy Model Family</h1>
+# Andy Model Family
 
 Open-source AI models built specifically for Minecraft. Recommended to run locally with [LM Studio](https://www.lmstudio.ai/).
 

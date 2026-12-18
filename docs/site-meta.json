@@ -1,0 +1,138 @@
+{
+  "pages": [
+    {
+      "source": "README.md",
+      "target": "index.md",
+      "title": "Mindcraft CE",
+      "description": "Minecraft agents powered by language models and Mineflayer, maintained by the Mindcraft CE community.",
+      "order": 0,
+      "nav_title": "Overview"
+    },
+    {
+      "source": "getting-started.md",
+      "target": "getting-started.md",
+      "title": "Getting started",
+      "description": "Requirements, install and your first bot.",
+      "order": 10
+    },
+    {
+      "source": "configuration.md",
+      "target": "configuration.md",
+      "title": "Configuration",
+      "description": "settings.js, keys.json and the settings you will change most.",
+      "order": 20
+    },
+    {
+      "source": "models.md",
+      "target": "models.md",
+      "title": "Models and providers",
+      "description": "Supported APIs, model strings, local models and the Andy API.",
+      "order": 30
+    },
+    {
+      "source": "profiles.md",
+      "target": "profiles.md",
+      "title": "Bot profiles",
+      "description": "Name, models, prompts and examples for each bot.",
+      "order": 40
+    },
+    {
+      "source": "running.md",
+      "target": "running.md",
+      "title": "Online servers, MindServer and Docker",
+      "description": "Connect to online servers, control bots remotely and run in a container.",
+      "order": 60,
+      "nav_title": "Servers and Docker"
+    },
+    {
+      "source": "fair-play.md",
+      "target": "fair-play.md",
+      "title": "Fair play",
+      "description": "Limit searches and reflexes to what a survival player could see.",
+      "order": 65
+    },
+    {
+      "source": "perception.md",
+      "target": "perception.md",
+      "title": "Perception",
+      "description": "What the bot has seen and heard, and the rules of sight.",
+      "order": 66
+    },
+    {
+      "source": "world-memory.md",
+      "target": "world-memory.md",
+      "title": "World memory",
+      "description": "Remember seen blocks, chests, places and changes.",
+      "order": 67
+    },
+    {
+      "source": "cartography.md",
+      "target": "cartography.md",
+      "title": "Cartography",
+      "description": "Optional map service, terrain prompts and long-range routing.",
+      "order": 68
+    },
+    {
+      "source": "agent-system.md",
+      "target": "agent-system.md",
+      "title": "The agent system",
+      "description": "Native tools, the Brain, Task and RP agents, decisions and task models.",
+      "order": 70,
+      "nav_title": "Agent system"
+    },
+    {
+      "source": "agent-system-verification.md",
+      "target": "agent-system-verification.md",
+      "title": "Agent system: verification and limits",
+      "description": "What has been verified about the agent system, and its known limits.",
+      "order": 75,
+      "nav_title": "Verification and limits"
+    },
+    {
+      "source": "native-vision.md",
+      "target": "native-vision.md",
+      "title": "Native vision and building tools",
+      "description": "Image-aware tools, building inspection and block-state placement.",
+      "order": 76,
+      "nav_title": "Native vision and building"
+    },
+    {
+      "source": "block-state-tools.md",
+      "target": "block-state-tools.md",
+      "title": "Building with block states",
+      "description": "Inspect structures and place blocks with explicit state properties.",
+      "order": 77,
+      "nav_title": "Block states"
+    },
+    {
+      "source": "walking-tool.md",
+      "target": "walking-tool.md",
+      "title": "Walking without teleporting",
+      "description": "Physically test routes with walkToCoordinates.",
+      "order": 78,
+      "nav_title": "Walking tool"
+    },
+    {
+      "source": "prompt-caching.md",
+      "target": "prompt-caching.md",
+      "title": "Prompt caching",
+      "description": "How requests are laid out and cached, especially on Claude.",
+      "order": 79
+    },
+    {
+      "source": "andy.md",
+      "target": "andy-models.md",
+      "title": "Andy models",
+      "description": "Open models built for Minecraft, to run locally.",
+      "order": 90
+    },
+    {
+      "source": "FAQ.md",
+      "target": "faq.md",
+      "title": "FAQ and common issues",
+      "description": "Fixes for the most common setup and connection problems.",
+      "order": 100,
+      "nav_title": "FAQ"
+    }
+  ]
+}
