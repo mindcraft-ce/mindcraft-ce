@@ -5905,48 +5905,97 @@ export async function digDown(bot, distance = 10) {
     return true;
 }
 
+// The lowest the Nether's bedrock roof comes down to. Over it is the roof's top, which no way leads to.
+const NETHER_ROOF_Y = 123;
+
+/**
+ * Where a bot would stand at the top of one column, from what it knows of the column (queryBlock), or null.
+ * The top is the highest ground the bot knows of, when nothing is on it, or the top water block, where a bot
+ * floats with its head out. A cell the bot knows nothing of is no obstacle: the ground under it may be the
+ * highest the bot knows of, and from there it sees more. Leaves are passed by, and ground with something on it,
+ * a trunk or a wall, rules the column out, as lava does.
+ * Under a roof (the Nether's) the highest ground is the roof itself, so there it looks on down through the rock
+ * for the highest ground with room the bot knows is free.
+ * @param {number} top - the highest y to look from
+ * @param {boolean} under_roof - the column is under a roof
+ */
+function columnTop(bot, x, z, top, bottom, under_roof) {
+    const known = (y) => queryBlock(bot, new Vec3(x, y, z));
+    const occupied = (block) => block && (block.boundingBox === 'block' || block.name === 'lava');
+    const room = (y) => {
+        const block = known(y);
+        return under_roof ? Boolean(block) && !occupied(block) : !occupied(block);
+    };
+    for (let y = top; y >= bottom; y--) {
+        const block = known(y);
+        if (!block || block.name.includes('leaves')) continue;
+        if (block.name === 'lava') return null;
+        if (isWaterBlock(block) && block.boundingBox !== 'block') return room(y + 1) ? new Vec3(x, y, z) : null;
+        if (block.boundingBox !== 'block') continue;
+        if (room(y + 1) && room(y + 2)) return new Vec3(x, y + 1, z);
+        if (!under_roof) return null;
+    }
+    return null;
+}
+
 export async function goToSurface(bot) {
     assertActionOwner(bot);
     /**
-     * Navigate to the surface, the nearest open ground under the sky around the bot's position. Also gets the bot out of a shaft it dug.
+     * Navigate to the surface, the nearest open ground under the sky around the bot's position, or the top of the
+     * water over it. Also gets the bot out of a shaft it dug. The Nether has no sky: there it goes to the open
+     * ground around it, under the bedrock roof.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @returns {Promise<boolean>} true if the surface was reached, false otherwise.
      **/
-    // the surface is where the ground is in the columns around the bot, not just its own,
-    // so the bottom of a shaft that is open to the sky does not count
-    const pos = bot.entity.position.floored();
+    // The surface is read from what the bot knows of the columns around it, not just its own, so the bottom of a
+    // shaft open to the sky does not count. Underground it may know only the roof over its head: it climbs to the
+    // highest place it knows of, looks again from there, and goes on until the place it finds is where it is.
+    const nether = /nether/.test(bot.game?.dimension ?? '');
+    const bottom = bot.game?.minY ?? -64;
+    // in the Nether, never the roof: only what is under it. And with no sky to climb toward, only ground with room
+    // the bot knows is free
+    const top = nether ? NETHER_ROOF_Y - 1 : bottom + (bot.game?.height ?? 384) - 1;
     const radius = 4;
-    const isSolid = (block) => block && block.boundingBox === 'block' && !block.name.includes('leaves');
-    const standingSpots = [];
-    for (let dx = -radius; dx <= radius; dx++) {
-        for (let dz = -radius; dz <= radius; dz++) {
-            for (let y = 319; y > -64; y--) {
-                if (!isSolid(bot.blockAt(new Vec3(pos.x + dx, y, pos.z + dz)))) continue;
-                const feet = bot.blockAt(new Vec3(pos.x + dx, y + 1, pos.z + dz));
-                const head = bot.blockAt(new Vec3(pos.x + dx, y + 2, pos.z + dz));
-                // leaves are not ground, but they are in the way
-                const isFree = (block) => block && block.boundingBox !== 'block' && block.name !== 'water' && block.name !== 'lava';
-                if (isFree(feet) && isFree(head)) standingSpots.push(new Vec3(pos.x + dx, y + 1, pos.z + dz));
-                break;
+    const surfaceNear = (pos) => {
+        const spots = [];
+        for (let dx = -radius; dx <= radius; dx++) {
+            for (let dz = -radius; dz <= radius; dz++) {
+                const spot = columnTop(bot, pos.x + dx, pos.z + dz, top, bottom, nether);
+                if (spot) spots.push(spot);
             }
         }
+        if (spots.length === 0) return null;
+        // the ground level around here, not a tree or a tower, nor the bottom of a shaft
+        const heights = spots.map(spot => spot.y).sort((a, b) => a - b);
+        const surface_y = heights[Math.floor(heights.length / 2)];
+        return spots
+            .filter(spot => Math.abs(spot.y - surface_y) <= 2)
+            .sort((a, b) => a.distanceTo(pos) - b.distanceTo(pos))[0];
+    };
+    let last_spot = null;
+    let stalled = 0;
+    for (let round = 0; round < 64 && !bot.interrupt_code; round++) {
+        const pos = bot.entity.position.floored();
+        const spot = surfaceNear(pos);
+        if (!spot) {
+            log(bot, 'Could not find the surface near here.');
+            return false;
+        }
+        if (spot.distanceTo(pos) < 1) {
+            log(bot, round === 0 ? `Already on the surface at y=${pos.y}.` : `Reached the surface at y=${pos.y}.`);
+            return true;
+        }
+        // the same place again, or no higher for two tries: the way there is not getting anywhere
+        if (last_spot?.equals(spot) || stalled >= 2) {
+            log(bot, `Could not reach the surface at ${spot}.`);
+            return false;
+        }
+        last_spot = spot;
+        await goToPosition(bot, spot.x, spot.y, spot.z, 0);
+        stalled = bot.entity.position.y > pos.y + 0.5 ? 0 : stalled + 1;
     }
-    if (standingSpots.length === 0) {
-        log(bot, 'Could not find the surface near here.');
-        return false;
-    }
-    const heights = standingSpots.map(spot => spot.y).sort((a, b) => a - b);
-    const surface_y = heights[Math.floor(heights.length / 2)];
-    const spot = standingSpots
-        .filter(spot => Math.abs(spot.y - surface_y) <= 2)
-        .sort((a, b) => a.distanceTo(pos) - b.distanceTo(pos))[0];
-    if (spot.distanceTo(pos) < 1) {
-        log(bot, `Already on the surface at y=${pos.y}.`);
-        return true;
-    }
-    const success = await goToPosition(bot, spot.x, spot.y, spot.z, 0);
-    log(bot, success ? `Reached the surface at y=${spot.y}.` : `Could not reach the surface at ${spot}.`);
-    return success;
+    log(bot, `Could not reach the surface, stopped at ${bot.entity.position.floored()}.`);
+    return false;
 }
 
 // (y1b) what the animals themselves tell: a young one, and a sheep without its wool (bit 16 of its wool field).
