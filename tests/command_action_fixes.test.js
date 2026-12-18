@@ -285,7 +285,7 @@ test('!followPlayer accepts seconds and cleans up its goal and paused modes', as
     };
     const agent = {
         bot,
-        actions: { runAction: async (_label, fn) => { const value = await fn(); return { message: bot.output, interrupted: false, timedout: false }; } },
+        actions: { runAction: async (_label, fn) => { const value = await fn(); return { message: bot.output, interrupted: false, timedout: false }; }, cancelResume() {} },
     };
     const result = await getCommand('!followPlayer').perform(agent, 'Steve', 3, 0);
     assert.match(result, /actively following player Steve/);
