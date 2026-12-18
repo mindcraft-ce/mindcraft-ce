@@ -61,6 +61,8 @@ export const actionsList = [
         name: '!stop',
         description: 'Force stop all actions and commands that are currently executing.',
         perform: async function (agent) {
+            // Chat still waiting to be answered was said before the stop.
+            agent.cancelWaitingAnswer?.();
             await agent.actions.stop();
             agent.clearBotLogs();
             agent.actions.cancelResume();
