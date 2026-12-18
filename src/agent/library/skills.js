@@ -533,99 +533,99 @@ export async function smeltItem(bot, itemName, num=1, furnace_block=null) {
         furnace = await opening(bot, () => bot.openFurnace(furnaceBlock));
     } catch (err) {
         if (!bot.interrupt_code) log(bot, `The furnace at ${furnaceBlock.position} did not open.`);
+        if (placedFurnace) await collectBlock(bot, 'furnace', 1);
         return false;
     }
-    const leave = async () => {
+    // However the smelt ends, even with a take that throws (an inventory too full for the output), the window
+    // is closed and a furnace placed for it is taken back.
+    try {
+        // A furnace that burns with another kind of item in it is somebody's work: it and its output are left
+        // alone. A cold one only has leftovers in it. So the slots are read before anything is taken out.
+        let input_item = furnace.inputItem();
+        const other_input = input_item && input_item.type !== mc.getItemId(itemName) && input_item.count > 0;
+        if (other_input) {
+            const lit = queryBlock(bot, furnaceBlock.position)?.getProperties?.().lit;
+            if (lit === true || lit === 'true') {
+                log(bot, `The furnace is currently smelting ${mc.getItemName(input_item.type)}. Wait for it, use another furnace, or empty this one with clearFurnace.`);
+                return false;
+            }
+        }
+        // what the last one to use the furnace left in its output is taken out: of another kind it stops the
+        // furnace, and of the same kind it would be counted as smelted here
+        if (furnace.outputItem()) {
+            const left = await furnace.takeOutput();
+            if (left) log(bot, `Took ${left.count} ${left.name} that was already in the furnace's output.`);
+        }
+        if (other_input) {
+            const left = await furnace.takeInput();
+            log(bot, `Took ${left?.count ?? input_item.count} ${mc.getItemName(input_item.type)} that was left in the cold furnace's input.`);
+        }
+
+        // fuel the furnace
+        if (!furnace.fuelItem()) {
+            let fuel = mc.getSmeltingFuel(bot);
+            if (!fuel) {
+                log(bot, `You have no fuel to smelt ${itemName}, you need coal, charcoal, or wood.`);
+                return false;
+            }
+            log(bot, `Using ${fuel.name} as fuel.`);
+
+            const put_fuel = Math.ceil(num / mc.getFuelSmeltOutput(fuel.name));
+
+            if (fuel.count < put_fuel) {
+                log(bot, `You don't have enough ${fuel.name} to smelt ${num} ${itemName}; you need ${put_fuel}.`);
+                return false;
+            }
+            await furnace.putFuel(fuel.type, null, put_fuel);
+            log(bot, `Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
+            console.log(`Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
+        }
+        // put the items in the furnace
+        await furnace.putInput(mc.getItemId(itemName), null, num);
+        // wait for the items to smelt
+        let total = 0;
+        let smelted_item = null;
+        await new Promise(resolve => setTimeout(resolve, 200));
+        let last_collected = Date.now();
+        while (total < num) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            if (furnace.outputItem()) {
+                smelted_item = await furnace.takeOutput();
+                if (smelted_item) {
+                    total += smelted_item.count;
+                    last_collected = Date.now();
+                }
+            }
+            if (Date.now() - last_collected > 11000) {
+                break; // if nothing has been collected in 11 seconds, stop
+            }
+            if (bot.interrupt_code) {
+                break;
+            }
+        }
+        // take all remaining in input/fuel slots
+        if (furnace.inputItem()) {
+            await furnace.takeInput();
+        }
+        if (furnace.fuelItem()) {
+            await furnace.takeFuel();
+        }
+
+        if (total === 0) {
+            log(bot, `Failed to smelt ${itemName}.`);
+            return false;
+        }
+        if (total < num) {
+            log(bot, `Only smelted ${total} ${mc.getItemName(smelted_item.type)}.`);
+            return false;
+        }
+        log(bot, `Successfully smelted ${itemName}, got ${total} ${mc.getItemName(smelted_item.type)}.`);
+        return true;
+    } finally {
         try { await bot.closeWindow(furnace); } catch (err) { /* closed already */ }
         await syncInventory(bot);
         if (placedFurnace) await collectBlock(bot, 'furnace', 1);
-        return false;
-    };
-    // what the last one to use the furnace left in its output is taken out: of another kind it stops the
-    // furnace, and of the same kind it would be counted as smelted here
-    if (furnace.outputItem()) {
-        const left = await furnace.takeOutput();
-        if (left) log(bot, `Took ${left.count} ${left.name} that was already in the furnace's output.`);
     }
-    // check if the furnace is already smelting something
-    let input_item = furnace.inputItem();
-    if (input_item && input_item.type !== mc.getItemId(itemName) && input_item.count > 0) {
-        // a furnace that burns is somebody's work. A cold one only has leftovers in it
-        const lit = queryBlock(bot, furnaceBlock.position)?.getProperties?.().lit;
-        if (lit === true || lit === 'true') {
-            log(bot, `The furnace is currently smelting ${mc.getItemName(input_item.type)}. Wait for it, use another furnace, or empty this one with clearFurnace.`);
-            return await leave();
-        }
-        const left = await furnace.takeInput();
-        log(bot, `Took ${left?.count ?? input_item.count} ${mc.getItemName(input_item.type)} that was left in the cold furnace's input.`);
-    }
-
-    // fuel the furnace
-    if (!furnace.fuelItem()) {
-        let fuel = mc.getSmeltingFuel(bot);
-        if (!fuel) {
-            log(bot, `You have no fuel to smelt ${itemName}, you need coal, charcoal, or wood.`);
-            return await leave();
-        }
-        log(bot, `Using ${fuel.name} as fuel.`);
-
-        const put_fuel = Math.ceil(num / mc.getFuelSmeltOutput(fuel.name));
-
-        if (fuel.count < put_fuel) {
-            log(bot, `You don't have enough ${fuel.name} to smelt ${num} ${itemName}; you need ${put_fuel}.`);
-            return await leave();
-        }
-        await furnace.putFuel(fuel.type, null, put_fuel);
-        log(bot, `Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
-        console.log(`Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
-    }
-    // put the items in the furnace
-    await furnace.putInput(mc.getItemId(itemName), null, num);
-    // wait for the items to smelt
-    let total = 0;
-    let smelted_item = null;
-    await new Promise(resolve => setTimeout(resolve, 200));
-    let last_collected = Date.now();
-    while (total < num) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        if (furnace.outputItem()) {
-            smelted_item = await furnace.takeOutput();
-            if (smelted_item) {
-                total += smelted_item.count;
-                last_collected = Date.now();
-            }
-        }
-        if (Date.now() - last_collected > 11000) {
-            break; // if nothing has been collected in 11 seconds, stop
-        }
-        if (bot.interrupt_code) {
-            break;
-        }
-    }
-    // take all remaining in input/fuel slots
-    if (furnace.inputItem()) {
-        await furnace.takeInput();
-    }
-    if (furnace.fuelItem()) {
-        await furnace.takeFuel();
-    }
-
-    try { await bot.closeWindow(furnace); } catch (err) { /* closed already */ }
-    await syncInventory(bot);
-
-    if (placedFurnace) {
-        await collectBlock(bot, 'furnace', 1);
-    }
-    if (total === 0) {
-        log(bot, `Failed to smelt ${itemName}.`);
-        return false;
-    }
-    if (total < num) {
-        log(bot, `Only smelted ${total} ${mc.getItemName(smelted_item.type)}.`);
-        return false;
-    }
-    log(bot, `Successfully smelted ${itemName}, got ${total} ${mc.getItemName(smelted_item.type)}.`);
-    return true;
 }
 
 export async function clearNearestFurnace(bot, furnace_block=null) {
