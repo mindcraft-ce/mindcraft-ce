@@ -420,8 +420,13 @@ export function registerAgent(settings, viewer_port, process_token) {
     return agentConnection;
 }
 
-export function logoutAgent(agentName) {
+/**
+ * Marks an agent as out of the game when its process has exited. `process_token` is that process's: an agent
+ * created again under the same name has a new one, and the late exit of the old process leaves it alone.
+ */
+export function logoutAgent(agentName, process_token) {
     if (typeof agentName !== 'string' || !Object.hasOwn(agent_connections, agentName)) return;
+    if (agent_connections[agentName].process_token !== process_token) return;
     clearAgentWatchdog(agentName);
     if (agent_connections[agentName]) {
         agent_connections[agentName].in_game = false;

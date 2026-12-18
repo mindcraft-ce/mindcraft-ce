@@ -43,9 +43,22 @@ test('a hung agent that stays away is killed', async t => {
 test('an agent that has exited is left alone', async t => {
     const { child } = watched(t, 'exited_agent', { delayMs: 40 });
     child.exitCode = 1;
-    logoutAgent('exited_agent'); // what the agent process does when its child exits
+    logoutAgent('exited_agent', 'token-exited_agent'); // what the agent process does when its child exits
     await sleep(80);
     assert.deepEqual(child.signals, []);
+});
+
+test('a late exit of an old process does not log out the new agent of the same name', async t => {
+    const { child } = watched(t, 'twin_agent', { delayMs: 40 });
+    // the agent is created again under the same name while its old process is still alive (as a failed
+    // session load's rollback can), and the old one exits only now
+    registerAgent({ profile: { name: 'twin_agent' } }, 3000, 'token-twin_agent-new');
+    const newer = fakeAgentProcess();
+    startAgentWatchdog('twin_agent', { delayMs: 40, processOf: () => newer });
+    logoutAgent('twin_agent', 'token-twin_agent');
+    await sleep(80);
+    assert.deepEqual(child.signals, []);
+    assert.deepEqual(newer.process.signals, ['SIGKILL'], 'the new process is still watched');
 });
 
 test('an agent with a new process is left alone', async t => {

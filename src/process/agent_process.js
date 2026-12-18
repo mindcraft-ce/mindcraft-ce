@@ -85,7 +85,7 @@ export class AgentProcess {
             console.log(`Agent process exited with code ${code} and signal ${signal}`);
             output?.end(`---- ${new Date().toISOString()} exited with code ${code} and signal ${signal} ----\n`);
             this.running = false;
-            logoutAgent(this.name);
+            logoutAgent(this.name, this.process_token);
 
             if (this.restartRequested) {
                 this.restartRequested = false;
