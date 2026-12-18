@@ -42,8 +42,9 @@ const bot_messages = Object.create(null);
 
 // The session: the agents and all they have on disk, saved under a name (see sessions.js). `name` is the save the
 // work in progress belongs to, null until it is saved or one is loaded. `world` is the one it was last saved or
-// loaded with, kept for a save of a session that has no agents to work it out from.
-const session = { name: null, saved: null, world: null, autosave: false, busy: false, loading: false };
+// loaded with, kept for a save of a session that has no agents to work it out from. `autosave_error` is
+// the error message of the last save the MindServer made by itself, when it failed, and null once one succeeds.
+const session = { name: null, saved: null, world: null, autosave: false, autosave_error: null, busy: false, loading: false };
 const WAKE_MESSAGE = 'Your session was loaded from a save. Carry on from where you left off.';
 const LOADED_NOTE = 'Your session was loaded from a save. Time has passed since your last turn, and the world may have changed.';
 let autosave_ms = 30000;
@@ -58,7 +59,9 @@ let autosave_timer = null;
 let agent_control = mindcraft;
 let restore_session = sessions.restoreSession; // a test can inject a restore failure here
 const pending_agent_ops = new Set(); // names with an in-flight create/destroy
-const sessionStatus = () => ({ name: session.name, saved: session.saved, autosave: session.autosave, busy: session.busy });
+const sessionStatus = () => ({
+    name: session.name, saved: session.saved, autosave: session.autosave, autosave_error: session.autosave_error, busy: session.busy,
+});
 
 const BASE_PROFILES = ['survival', 'assistant', 'creative', 'god_mode'];
 
@@ -123,7 +126,7 @@ function saveSessionNow(name, world = null) {
         name, agents, world, conversations: bot_messages,
         firehose: { file: firehose.file, id: firehose.id }, meta: { autosave },
     });
-    Object.assign(session, { name, saved: saved.saved, world });
+    Object.assign(session, { name, saved: saved.saved, world, autosave_error: null });
     if (taken_up) runAutosave(autosave);
     emitToControl('session-status', sessionStatus());
     return saved;
@@ -209,6 +212,7 @@ Note from the user: ${note}` : LOADED_NOTE;
         saved: session.saved,
         world: session.world,
         autosave: session.autosave,
+        autosave_error: session.autosave_error,
         agents: Object.keys(agent_connections).map(agent => ({
             name: agent,
             settings: clone(agent_connections[agent].settings),
@@ -235,7 +239,7 @@ Note from the user: ${note}` : LOADED_NOTE;
         emitToControl('firehose-reset');
         // each agent connects where its own saved settings say, unless the load names a world for them all
         const where = sessions.cleanWorld(world);
-        Object.assign(session, { name: loaded, saved: restored.session.saved, world: { ...sessions.cleanWorld(restored.session.world), ...where } });
+        Object.assign(session, { name: loaded, saved: restored.session.saved, autosave_error: null, world: { ...sessions.cleanWorld(restored.session.world), ...where } });
         runAutosave(restored.session.autosave ?? true); // on, unless the session was saved with it off
         const failed = [];
         for (const agent of restored.session.agents) {
@@ -295,7 +299,7 @@ async function restorePreviousSession(previous) {
         }));
     } catch { /* keep going with the rollback */ }
     for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
-    Object.assign(session, { name: previous.name, saved: previous.saved, world: previous.world });
+    Object.assign(session, { name: previous.name, saved: previous.saved, world: previous.world, autosave_error: previous.autosave_error });
     runAutosave(false);
     restoreWorkingState(previous.backup);
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
@@ -352,7 +356,7 @@ async function endSessionNow(save = true, remove = false) {
         emitToControl('firehose-reset');
         agentsStatusUpdate();
     }
-    Object.assign(session, { name: null, saved: null, world: null });
+    Object.assign(session, { name: null, saved: null, world: null, autosave_error: null });
     emitToControl('session-status', sessionStatus());
     return { ended, saved: !!save, removed: !!remove, set_aside };
 }
@@ -365,7 +369,14 @@ function setAutosave(on) {
     runAutosave(on);
     if (!session.name || session.busy || session.loading || pending_agent_ops.size > 0) return;
     try { saveSessionNow(session.name); }
-    catch (err) { console.error(`Saving ${session.name} failed: ${err.message}`); }
+    catch (err) { autosaveFailed(err); }
+}
+
+/** Notes a save the MindServer made by itself that failed, for the page to show: nothing else would hear of it. */
+function autosaveFailed(err) {
+    console.error(`Autosave of ${session.name} failed: ${err.message}`);
+    session.autosave_error = String(err?.message || err) || 'Autosave failed.';
+    emitToControl('session-status', sessionStatus());
 }
 
 /** While autosave is on, the session is saved over itself every half minute. This starts and stops that. */
@@ -379,7 +390,7 @@ function runAutosave(on) {
             // could drop saved agents. An intentionally empty session (last agent destroyed) still saves.
             if (session.busy || session.loading || pending_agent_ops.size > 0 || !session.name) return;
             try { saveSessionNow(session.name); }
-            catch (err) { console.error(`Autosave of ${session.name} failed: ${err.message}`); }
+            catch (err) { autosaveFailed(err); }
         }, autosave_ms);
         autosave_timer.unref?.();
     }
@@ -1428,7 +1439,7 @@ export function closeMindServer() {
     }
     agent_listeners.clear();
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
-    Object.assign(session, { name: null, saved: null, world: null, autosave: false, busy: false, loading: false });
+    Object.assign(session, { name: null, saved: null, world: null, autosave: false, autosave_error: null, busy: false, loading: false });
     closeFirehose();
     restore_session = sessions.restoreSession;
     const closing = io;

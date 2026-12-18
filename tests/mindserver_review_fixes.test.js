@@ -2,7 +2,7 @@
 // world fields cannot overwrite profiles, rollback keeps history order, and an empty session still autosaves.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -237,4 +237,24 @@ test('destroying the last agent is persisted by autosave instead of resurrecting
     assert.deepEqual(saved.agents, []);
     assert.equal(existsSync(path.join(saves, 'solo_session', 'bots', 'solo')), false);
     assert.equal(status.name, 'solo_session');
+});
+
+test('an autosave that fails says so in the session status, until one succeeds', { skip: process.platform === 'win32' }, async () => {
+    assert.equal((await ask('end-session', { save: false, remove: true })).success, true);
+    botFiles('failing', 'failing data');
+    assert.equal((await ask('create-agent', settingsFor('failing'))).success, true);
+    assert.equal((await ask('save-session', { name: 'failing_session' })).success, true);
+    assert.equal(status.autosave_error, null);
+    // saves refuse symbolic links, so every autosave fails while this is here
+    const link = path.join(bots, 'failing', 'outside');
+    symlinkSync(root, link);
+    try {
+        await sleep(80);
+        assert.equal(status.autosave, true);
+        assert.match(status.autosave_error ?? '', /symbolic link/);
+    } finally {
+        rmSync(link);
+    }
+    await sleep(80);
+    assert.equal(status.autosave_error, null);
 });
