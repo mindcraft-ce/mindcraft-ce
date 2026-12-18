@@ -16,14 +16,10 @@ services/viaproxy/ViaLoader/**
 services/viaproxy/saves.json
 services/viaproxy/viaproxy.yml
 tmp/
-wandb/
-experiments/
 andy_*.json
 jill_*.json
 src/models/logs/*
 server_data/*
-results/*
-server_data*
 **/.DS_Store
 src/mindcraft-py/__pycache__/
 __pycache__/
