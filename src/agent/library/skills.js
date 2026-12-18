@@ -233,8 +233,13 @@ export async function craftRecipe(bot, itemName, num=1) {
 
     if (craftingTable && !withinReach(bot, craftingTable)) {
         const at = craftingTable.position;
-        await goToPosition(bot, at.x, at.y, at.z, 3);
+        const reached = await goToPosition(bot, at.x, at.y, at.z, 3);
         if (bot.interrupt_code) return false;
+        // A walk that ended short still counts when it brought the table within reach.
+        if (!reached && !withinReach(bot, craftingTable)) {
+            log(bot, `Could not get to the crafting table to craft ${itemName}.`);
+            return false;
+        }
     }
 
     console.log('crafting...');
