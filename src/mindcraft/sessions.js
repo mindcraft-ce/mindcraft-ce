@@ -389,6 +389,11 @@ export function copySession(from, to) {
     return to;
 }
 
+/** Deletes a saved session: for taking back a copy that a load made and then could not use. */
+export function removeSession(name) {
+    rmSync(sessionDir(name), { recursive: true, force: true });
+}
+
 /**
  * Moves the working folders of these agents aside, whole (see moveAside), so that what they held is kept and
  * the names are free. Returns [{name, aside}] for each one there was. Each is added to `set_aside` as it is

@@ -146,6 +146,21 @@ test('a load whose agent creation returns success false rolls back and keeps sav
         ['older turn', 'newer turn']);
 });
 
+test('a failed load of a copy removes the copy it made', async () => {
+    assert.equal(existsSync(path.join(saves, 'broken_load_2')), false);
+    state.failName = 'bad';
+    let failed;
+    try {
+        failed = await ask('load-session', { name: 'broken_load', copy: true });
+    } finally {
+        state.failName = null;
+    }
+    assert.equal(failed.success, false);
+    assert.equal(existsSync(path.join(saves, 'broken_load_2')), false);
+    assert.equal(existsSync(path.join(saves, 'broken_load', 'session.json')), true);
+    assert.equal(status.name, 'steady_session');
+});
+
 test('saved world fields are restricted and cannot replace every agent profile', async () => {
     botFiles('good', 'good data');
     botFiles('bad', 'bad data');

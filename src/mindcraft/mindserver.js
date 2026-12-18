@@ -193,7 +193,16 @@ Note from the user: ${note}` : LOADED_NOTE;
     // Validate the session fully before anything running is touched.
     let target = sessions.validateSession(name);
     const loaded = copy ? sessions.copySession(name, sessions.nextCopyName(name)) : name;
-    if (copy) target = sessions.validateSession(loaded);
+    // a copy made for this load is only kept if the load succeeds
+    const dropCopy = () => {
+        if (!copy) return;
+        try { sessions.removeSession(loaded); }
+        catch (err) { console.error(`Could not remove the copy ${loaded}: ${err.message}`); }
+    };
+    if (copy) {
+        try { target = sessions.validateSession(loaded); }
+        catch (error) { dropCopy(); throw error; }
+    }
     const clone = (value) => {
         try { return JSON.parse(JSON.stringify(value)); } catch { return value; }
     };
@@ -274,6 +283,7 @@ Note from the user: ${note}` : LOADED_NOTE;
         return { name: loaded, failed, set_aside: backup.set_aside.map(entry => path.basename(entry.aside)) };
     } catch (error) {
         await restorePreviousSession(previous);
+        dropCopy();
         throw error;
     } finally {
         session.loading = false;
