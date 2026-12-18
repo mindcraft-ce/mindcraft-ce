@@ -1,7 +1,7 @@
 import * as mc from "../../utils/mcdata.js";
 import * as world from "./world.js";
 import { worldQueries } from './world_queries.js';
-import { collectBlocks, blockTypes } from './mining.js';
+import { collectBlocks, blockTypes, timedDig } from './mining.js';
 import { opening } from './windows.js';
 import { assertActionOwner, actionContext, onActionCleanup, cancellable, withoutAction } from '../action_context.js';
 import { holdHand } from '../hand.js';
@@ -2229,7 +2229,7 @@ export async function breakBlockAt(bot, x, y, z) {
             }
         }
         await bot.collectBlock?.landFirst?.(block);
-        await bot.dig(block, true);
+        await timedDig(bot, block, true);
         log(bot, `Broke ${block.name} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
     }
     else {

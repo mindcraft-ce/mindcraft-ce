@@ -38,13 +38,14 @@ state and upstream movement constraints.
 
 ## Collectblock 1.6.0
 
-The plugin must preserve the supplied movement safety settings. It previously
-disabled liquid and falling-block checks each time collection started.
+The patch adds `bot.collectBlock.landFirst(block)`, which gets the bot on to the
+ground, or afloat with its head out of the water, before a dig. How long a dig
+takes is fixed when it starts: five times as long off the ground, and five times
+again with the head under water. `breakBlockAt` calls it before digging.
 
-For ore completely surrounded by stone, `GoalLookAtBlock` cannot find a visible
-face in the current world. If its search returns `NoPath`, collection first
-approaches an adjacent position with `GoalGetToBlock`, letting pathfinder tunnel
-to the ore. It then checks visibility and reach again before harvesting.
+Nothing else in the plugin is changed. Collecting goes through
+`src/agent/library/mining.js`, not the plugin's `collect()`, and the agent calls
+the released `cancelTask()` when an action is interrupted.
 
 ## Mineflayer 4.39.0
 

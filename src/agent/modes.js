@@ -108,9 +108,9 @@ const modes_list = [
             }
             else if (above_wet) {
                 // does not call execute so does not interrupt other actions
-                // not during a dig or landing: it would lift the bot off the bottom, and off the ground a dig takes five times as long
+                // not during a dig: it would lift the bot off the bottom, and off the ground a dig takes five times as long
                 // (z1) nor during an attack: it is under water because what it is after is, and it has the keys itself
-                if (!bot.pathfinder?.goal && !bot.targetDigBlock && !bot._miningBlock && agent.actions.currentActionLabel !== 'action:attack') {
+                if (!bot.pathfinder?.goal && !bot.targetDigBlock && agent.actions.currentActionLabel !== 'action:attack') {
                     bot.setControlState('jump', true);
                 }
             }
