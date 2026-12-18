@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, statSync, lstatSync, copyFileSync, utimesSync, rmSync, readFileSync, writeFileSync, renameSync, openSync, readSync, closeSync, appendFileSync, accessSync, constants as fsConstants } from 'fs';
 import { randomUUID } from 'crypto';
 import path from 'path';
+import { moveAside } from '../agent/scope/files.js';
 
 // Sessions: a set of agents and all they have on disk, saved under a name and loaded again later.
 //
@@ -13,6 +14,10 @@ import path from 'path';
 //     conversations.json what they sent each other
 //
 // The Minecraft world itself is not part of a session: session.json only says where it was.
+//
+// A load replaces the working folders of the session's agents, and only those. What a replaced folder held is
+// moved aside, whole, to bots/<agent>.replaced-<time>: a bot folder is never deleted, and is never read file by
+// file, so whatever an agent keeps in it travels with it.
 //
 // This file is the part that touches the disk. It starts and stops nothing: the MindServer does that around it.
 
@@ -304,8 +309,6 @@ export function validateSession(name) {
             throw new Error(`Session ${name} has no saved folder for agent ${agent.name}.`);
         }
         validateTree(saved);
-        const working = path.join(dirs.bots, agent.name);
-        if (lstatOrNull(working)) validateTree(working);
     }
     const conversations = path.join(dir, 'conversations.json');
     const convStat = lstatOrNull(conversations);
@@ -324,14 +327,7 @@ export function validateSession(name) {
         if (!firehoseStat.isFile()) throw new Error(`Session ${name} has an invalid firehose file.`);
         accessSync(firehose, fsConstants.R_OK);
     }
-    if (lstatOrNull(dirs.bots)) {
-        for (const entry of readdirSync(dirs.bots)) {
-            const full = path.join(dirs.bots, entry);
-            const stat = lstatOrNull(full);
-            if (stat?.isSymbolicLink() && validAgentName(entry))
-                throw new Error(`Refusing to follow symbolic link: ${full}`);
-        }
-    }
+    for (const agent of session.agents) agentDir(dirs.bots, agent.name); // a working folder that is a link is refused
     return session;
 }
 
@@ -394,32 +390,33 @@ export function copySession(from, to) {
 }
 
 /**
- * Puts a session's agents back in the working copy: each one's folder becomes what was saved, and what it held
- * that the save does not is gone. Working bot folders that are not part of this session are cleared, so their
- * memory cannot leak into an agent created later. Nothing may be running in them.
- * Returns {session, conversations}.
+ * Moves the working folders of these agents aside, whole (see moveAside), so that what they held is kept and
+ * the names are free. Returns [{name, aside}] for each one there was.
+ */
+export function setAsideAgents(names, label) {
+    const set_aside = [];
+    for (const name of names) {
+        const working = agentDir(dirs.bots, name);
+        if (lstatOrNull(working)) set_aside.push({ name, aside: moveAside(working, label) });
+    }
+    return set_aside;
+}
+
+/**
+ * Puts a session's agents back in the working copy: each one's folder becomes a copy of what was saved. What a
+ * folder held before is set aside, not deleted. The working folders of agents that are not in the session are
+ * not touched. Nothing may be running in the session's folders.
+ * Returns {session, conversations, set_aside}: set_aside is [{name, aside}], where each replaced folder went.
  */
 export function restoreSession(name) {
     const session = validateSession(name);
     const dir = sessionDir(name);
-    const kept = new Set();
+    const set_aside = setAsideAgents(session.agents.map(agent => agent.name), 'replaced');
     for (const agent of session.agents) {
-        kept.add(agent.name);
-        const saved = agentDir(path.join(dir, 'bots'), agent.name), working = agentDir(dirs.bots, agent.name);
-        if (lstatOrNull(saved)) syncDir(saved, working);
-    }
-    // clear stale working bot folders left from another session; files (firehose logs, notes) stay
-    const botsStat = lstatOrNull(dirs.bots);
-    if (botsStat?.isDirectory()) {
-        for (const entry of readdirSync(dirs.bots)) {
-            if (kept.has(entry) || !validAgentName(entry)) continue;
-            const full = path.join(dirs.bots, entry);
-            const stat = lstatOrNull(full);
-            if (stat?.isDirectory()) rmSync(full, { recursive: true, force: true });
-        }
+        syncDir(agentDir(path.join(dir, 'bots'), agent.name), agentDir(dirs.bots, agent.name));
     }
     let conversations = {};
     const convFile = path.join(dir, 'conversations.json');
     if (lstatOrNull(convFile)) conversations = JSON.parse(readFileSync(convFile, 'utf8'));
-    return { session, conversations };
+    return { session, conversations, set_aside };
 }

@@ -37,10 +37,21 @@ export function writeJsonFile(file, build, { timing = null, clock = () => perfor
     return file;
 }
 
+/**
+ * Moves a file or a folder out of the way, whole, to a name beside it: `<name>.<label>-<time>`. Nothing is
+ * deleted, and a rename stays on the same disk, so it costs the same however big it is. Throws if it can't be
+ * moved. Returns where it is now.
+ */
+export function moveAside(file, label) {
+    const aside = `${file}.${label}-${Date.now()}`;
+    renameSync(file, aside);
+    return aside;
+}
+
 /** Moves a file that can't be used out of the way, keeping it for inspection. */
 export function setAside(file, reason, warn = console.warn) {
-    const aside = `${file}.damaged-${Date.now()}`;
-    try { renameSync(file, aside); } catch { /* leave it; the caller starts empty either way */ }
+    let aside = `${file}.damaged-${Date.now()}`;
+    try { aside = moveAside(file, 'damaged'); } catch { /* leave it; the caller starts empty either way */ }
     warn(`Memory file ${path.basename(file)} could not be used (${reason}); kept as ${path.basename(aside)}.`);
 }
 

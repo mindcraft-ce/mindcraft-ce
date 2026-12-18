@@ -82,38 +82,45 @@ test('bot history ignores symlinked folders and files instead of reading outside
     assert.deepEqual(historyPage(linkedFolder).turns, []);
 });
 
-test('restoring a session clears stale working bot folders but keeps non-bot files and the session store', () => {
+test('restoring a session replaces only its own agents\' folders, and sets the old ones aside whole', () => {
     const dir = path.join(root, 'stale-test');
     const workBots = path.join(dir, 'bots');
     const store = path.join(dir, 'sessions');
     sessions.setDirs({ bots: workBots, sessions: store });
-    write(path.join(workBots, 'keeper', 'memory.json'), JSON.stringify({ memory: 'new' }));
-    write(path.join(workBots, 'stale_bot', 'memory.json'), JSON.stringify({ memory: 'old from A' }));
+    write(path.join(workBots, 'keeper', 'memory.json'), JSON.stringify({ memory: 'in B' }));
+    write(path.join(workBots, 'other_bot', 'memory.json'), JSON.stringify({ memory: 'never saved anywhere' }));
     write(path.join(workBots, 'notes.txt'), 'unrelated file');
     write(path.join(workBots, 'firehose.jsonl'), '{"from":"a","text":"x"}\n');
     write(path.join(workBots, 'not a bot', 'memory.json'), '{}');
-
     sessions.saveSession({
         name: 'B',
         agents: [{ name: 'keeper', settings: settingsFor('keeper'), connected: true }],
         world: null,
     });
-    write(path.join(workBots, 'keeper', 'memory.json'), JSON.stringify({ memory: 'in B' }));
-    sessions.saveSession({
-        name: 'B',
-        agents: [{ name: 'keeper', settings: settingsFor('keeper'), connected: true }],
-        world: null,
-    });
-    write(path.join(workBots, 'keeper', 'memory.json'), JSON.stringify({ memory: 'working overwritten' }));
-    write(path.join(workBots, 'stale_bot', 'memory.json'), JSON.stringify({ memory: 'old from A' }));
+    write(path.join(workBots, 'keeper', 'memory.json'), JSON.stringify({ memory: 'written since the save' }));
+    write(path.join(workBots, 'keeper', 'kept_by_a_module', 'book.json'), '{"pages":1}');
 
-    sessions.restoreSession('B');
-    assert.equal(existsSync(path.join(workBots, 'stale_bot')), false);
+    const { set_aside } = sessions.restoreSession('B');
+    // the session's agent gets its saved folder as it was saved, and nothing else
     assert.equal(read(path.join(workBots, 'keeper', 'memory.json')), JSON.stringify({ memory: 'in B' }));
+    assert.equal(existsSync(path.join(workBots, 'keeper', 'kept_by_a_module')), false);
+    // what it had is set aside beside it, all of it
+    assert.equal(set_aside.length, 1);
+    assert.equal(set_aside[0].name, 'keeper');
+    assert.match(path.basename(set_aside[0].aside), /^keeper\.replaced-\d+$/);
+    assert.equal(read(path.join(set_aside[0].aside, 'memory.json')), JSON.stringify({ memory: 'written since the save' }));
+    assert.equal(read(path.join(set_aside[0].aside, 'kept_by_a_module', 'book.json')), '{"pages":1}');
+    // folders of agents the session does not name are not touched
+    assert.equal(read(path.join(workBots, 'other_bot', 'memory.json')), JSON.stringify({ memory: 'never saved anywhere' }));
     assert.equal(read(path.join(workBots, 'notes.txt')), 'unrelated file');
     assert.equal(read(path.join(workBots, 'firehose.jsonl')), '{"from":"a","text":"x"}\n');
     assert.equal(existsSync(path.join(workBots, 'not a bot', 'memory.json')), true);
     assert.equal(existsSync(path.join(store, 'B', 'session.json')), true);
+
+    // an agent with no working folder yet is restored without anything to set aside
+    rmSync(path.join(workBots, 'keeper'), { recursive: true });
+    assert.deepEqual(sessions.restoreSession('B').set_aside, []);
+    assert.equal(read(path.join(workBots, 'keeper', 'memory.json')), JSON.stringify({ memory: 'in B' }));
     sessions.setDirs({ bots, sessions: saves });
 });
 
