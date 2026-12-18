@@ -8,28 +8,41 @@ export function isHuntable(mob) {
 }
 
 // ---- neutral mobs ----
-// A neutral mob is no enemy until it turns on the bot: a zombified piglin that is struck brings its whole group,
-// an enderman attacks when looked at, a piglin attacks a bot with no gold on. Striking one that is calm is how
-// most bots died in the nether. What the server tells the client, tried on a server:
-//   - who hurt the bot ("entityHurt" with its source): exact, and the surest sign
-//   - the "aggressive" bit of a mob's flags (metadata 15, bit 4): on while it runs at its target, but off again
-//     between its swings, so it is remembered for a while when seen
-//   - an enderman's "creepy" field (metadata 17): on for as long as it is angry
-// Never sent: whom a mob is after. An angry one near the bot is taken to be after the bot.
+// A neutral mob is no enemy until this bot has given it cause: a zombified piglin that is struck brings its whole
+// group, a wolf bites back, a piglin attacks a bot with no gold on. Striking one that is calm is how most bots
+// died in the nether, and striking one that is busy with something else (a tame wolf fighting a skeleton, a
+// zombified piglin chasing another player) starts a fight that was never the bot's. What the server tells the
+// client:
+//   - who hurt whom ("entityHurt" with its source, on 1.20 and later): exact. A mob that hurt the bot, and a mob
+//     the bot hurt, have turned on the bot
+//   - the "aggressive" bit of a mob's flags: on while it goes at its target, off again between its swings
+//   - never whom a mob is after
+// So a neutral mob counts as the bot's enemy when it hurt the bot, when the bot hit it or set out to fight it, or
+// when it turned aggressive soon after the bot hit one of its kind: the group a struck zombified piglin or bee
+// calls in. Angry at anything else, it is left alone.
 const NEUTRAL = new Set(['zombified_piglin', 'enderman', 'piglin', 'wolf', 'bee', 'polar_bear', 'llama', 'trader_llama', 'panda', 'dolphin', 'goat']);
-const angry_until = new Map(); // entity id -> the time until which it counts as angry
+const angry_until = new Map(); // entity id -> the time until which it counts as after the bot
+const kind_angered_until = new Map(); // mob name -> the time until which that kind's angry ones count as after the bot
 let wearing_gold = false; // piglins leave a bot with gold on alone
 
-/** Marks a mob as after the bot for a while: it hurt the bot, was seen charging, or the bot struck it. */
+/**
+ * Marks a mob as after the bot for a while: it hurt the bot, the bot hit it, or the bot set out to fight it. A
+ * passive mob is never marked: hitting a cow does not make it fight back.
+ */
 export function noteAggro(entity, ms = 45000) {
-    if (entity?.id === undefined) return;
+    if (entity?.id === undefined || isHarmless(entity)) return;
     angry_until.set(entity.id, Math.max(angry_until.get(entity.id) ?? 0, Date.now() + ms));
 }
 
-function isAngry(mob) {
-    if ((angry_until.get(mob.id) ?? 0) > Date.now()) return true;
-    if ((Number(mob.metadata?.[15] ?? 0) & 4) !== 0) return true;
-    return mob.name === 'enderman' && mob.metadata?.[17] === true;
+function provoked(mob) {
+    return (angry_until.get(mob.id) ?? 0) > Date.now();
+}
+
+/** A field of an entity's metadata, by the name the game data gives it, or undefined. */
+function metadataField(bot, entity, name) {
+    const keys = bot.registry?.entitiesByName?.[entity.name]?.metadataKeys;
+    const index = keys ? keys.indexOf(name) : -1;
+    return index < 0 ? undefined : entity.metadata?.[index];
 }
 
 /** True for a mob that only fights when provoked. A piglin is one for a bot that wears gold. */
@@ -41,10 +54,16 @@ export function isNeutral(mob) {
 /** Keeps track of which mobs have turned on the bot. Called once, right after initBot. */
 export function watchAggro(bot) {
     bot.on?.('entityHurt', (entity, source) => {
-        if (entity === bot.entity && source && source !== bot.entity && source.type !== 'player') noteAggro(source);
+        if (!source || !entity) return;
+        if (entity === bot.entity && source !== bot.entity && source.type !== 'player') noteAggro(source);
+        else if (source === bot.entity && entity !== bot.entity && entity.type !== 'player') {
+            noteAggro(entity);
+            if (NEUTRAL.has(entity.name)) kind_angered_until.set(entity.name, Date.now() + 30000);
+        }
     });
     bot.on?.('entityUpdate', (entity) => {
-        if (NEUTRAL.has(entity?.name) && (Number(entity.metadata?.[15] ?? 0) & 4) !== 0) noteAggro(entity, 15000);
+        if (!NEUTRAL.has(entity?.name) || (kind_angered_until.get(entity.name) ?? 0) <= Date.now()) return;
+        if ((Number(metadataField(bot, entity, 'mob_flags') ?? 0) & 4) !== 0) noteAggro(entity, 15000);
     });
     bot.on?.('entityGone', (entity) => angry_until.delete(entity?.id));
     const gold = setInterval(() => {
@@ -57,8 +76,7 @@ export function watchAggro(bot) {
 
 /**
  * True for a mob that can do the bot no harm whatever is done to it: the animals that run when hit, and the
- * like. Not the neutral ones (a wolf, a bee, a llama), and not what was marked as an enemy only because the bot
- * was told to attack it.
+ * like. Not the neutral ones (a wolf, a bee, a llama).
  */
 const HARMLESS_TYPES = new Set(['animal', 'passive', 'water_creature', 'ambient']);
 const HARMFUL_ANIMALS = new Set(['hoglin', 'pufferfish']);
@@ -78,15 +96,15 @@ export function isBabyPiglin(mob) {
 const NOT_HOSTILE = new Set(['iron_golem', 'snow_golem', 'copper_golem', 'allay',
     'cod', 'salmon', 'pufferfish', 'tropical_fish', 'tadpole']);
 
+/**
+ * True for a mob the bot treats as an enemy: one that attacks on sight, or one that has turned on this bot (see
+ * watchAggro). A passive mob never is, whatever was done to it.
+ */
 export function isHostile(mob) {
-    if (!mob || !mob.name) return false;
-    if (isBabyPiglin(mob)) return false; // it does no harm, whatever was done to it
-    // whatever has hurt the bot is an enemy, a wolf or a llama too. not a golem: that fight is not won
-    const provoked = (angry_until.get(mob.id) ?? 0) > Date.now();
-    if (provoked && mob.type !== 'player' && mob.name !== 'iron_golem') return true;
-    if (NOT_HOSTILE.has(mob.name)) return false;
-    if (!((mob.type === 'mob' || mob.type === 'hostile') && mob.name !== 'iron_golem' && mob.name !== 'snow_golem')) return false;
-    // a neutral mob is one only once it has turned on the bot
-    if (isNeutral(mob)) return isAngry(mob);
-    return true;
+    if (!mob || !mob.name || mob.type === 'player') return false;
+    if (isBabyPiglin(mob) || isHarmless(mob)) return false; // they do no harm, whatever was done to them
+    // whatever has turned on the bot is an enemy, a wolf, a llama or a hoglin too. not a golem: that fight is not won
+    if (provoked(mob) && mob.name !== 'iron_golem') return true;
+    if (NOT_HOSTILE.has(mob.name) || isNeutral(mob)) return false;
+    return mob.type === 'mob' || mob.type === 'hostile';
 }
