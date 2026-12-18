@@ -1433,8 +1433,17 @@
             });
         }
 
+        // A load, or an end that removes the bots, moves the bots' folders that were there aside, whole: nothing is
+        // deleted. The MindServer names where each went, and the dialog says so once, in place of closing. Null when
+        // nothing was set aside
+        function setAsideNote(set_aside, what) {
+            if (!Array.isArray(set_aside) || !set_aside.length) return null;
+            return `${what} The bot folders that were there were moved aside, not deleted. They are in the bots folder as ${set_aside.join(', ')}.`;
+        }
+
         function openEndDialog() {
             if (!sessionState.name) return;
+            byId('endGo').hidden = false;
             byId('endTitle').textContent = `End ${sessionState.name}`;
             byId('endSave').checked = true;
             byId('endRemove').checked = false;
@@ -1450,11 +1459,15 @@
             socket.emit('end-session', { save: byId('endSave').checked, remove: byId('endRemove').checked }, (res) => {
                 byId('endGo').disabled = false;
                 if (!res?.success) { status.textContent = res?.error || 'Not ended.'; status.classList.add('error'); return; }
-                endDialog.close();
+                const note = setAsideNote(res.set_aside, `Ended ${res.ended}.`);
+                if (!note) return endDialog.close();
+                status.textContent = note;
+                byId('endGo').hidden = true;
             });
         }
 
         function openLoadDialog() {
+            byId('loadGo').hidden = false;
             byId('loadStatus').textContent = '';
             byId('loadStatus').classList.remove('error');
             byId('loadName').innerHTML = '';
@@ -1499,7 +1512,10 @@
                 if (!res?.success) { status.textContent = res?.error || 'Not loaded.'; status.classList.add('error'); return; }
                 if (res.failed?.length) { status.textContent = `Not started: ${res.failed.join('; ')}`; status.classList.add('error'); return; }
                 byId('loadNote').value = '';
-                loadDialog.close();
+                const note = setAsideNote(res.set_aside, `Loaded ${res.name}.`);
+                if (!note) return loadDialog.close();
+                status.textContent = note;
+                byId('loadGo').hidden = true;
             });
         }
 
