@@ -587,7 +587,7 @@ export async function smeltItem(bot, itemName, num=1, furnace_block=null) {
         if (other_input) {
             const lit = queryBlock(bot, furnaceBlock.position)?.getProperties?.().lit;
             if (lit === true || lit === 'true') {
-                log(bot, `The furnace is currently smelting ${mc.getItemName(input_item.type)}. Wait for it, use another furnace, or empty this one with clearFurnace.`);
+                log(bot, `The furnace is currently smelting ${mc.getItemName(input_item.type)}. Wait for it, use another furnace, or empty this one with !clearFurnace (skills.clearNearestFurnace in code).`);
                 return false;
             }
         }

@@ -69,6 +69,11 @@ test('a lit furnace smelting another kind of item is left alone, its output too'
     });
     assert.equal(await smeltItem(bot, 'raw_iron', 1, furnaceBlock), false);
     assert.match(bot.output, /The furnace is currently smelting raw_gold/);
+    // The way to empty it is named as the model can call it: the command, and the skill in generated code.
+    assert.match(bot.output, /empty this one with !clearFurnace \(skills\.clearNearestFurnace in code\)/);
+    const { getCommand } = await import('../src/agent/commands/index.js');
+    assert.ok(getCommand('!clearFurnace'), 'the command it names exists');
+    assert.equal(typeof (await import('../src/agent/library/skills.js')).clearNearestFurnace, 'function', 'and the skill');
     assert.deepEqual(taken, [], 'nothing was taken out of the furnace');
     assert.deepEqual(closed, [window], 'and its window was closed');
 });
