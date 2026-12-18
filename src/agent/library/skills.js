@@ -1283,6 +1283,7 @@ export async function fightArchers(bot, stay = false) {
     /**
      * Fight the skeletons that have the bot in sight, with the bow and from behind the shield if there is one.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @param {boolean} stay, whether to fight only from where the bot stands, never stepping to a spot with a clearer shot. Defaults to false.
      * @returns {Promise<boolean>} true if no archer is left in sight.
      **/
     pauseMode(bot, 'self_defense');
@@ -3106,9 +3107,7 @@ const DEATH_MEMORY_MS = 2 * 60 * 1000;
 const DEATH_RADIUS = 10;
 
 export function rememberDeaths(bot) {
-    /**
-     * Start keeping the places of the bot's deaths. Called once, by the self_preservation mode.
-     **/
+    // Start keeping the places of the bot's deaths. Called once, by the self_preservation mode.
     if (bot.deathPlaces) return;
     bot.deathPlaces = [];
     bot.on?.('death', () => {
@@ -3129,23 +3128,19 @@ export function rememberDeaths(bot) {
 }
 
 export function nearRecentDeath(bot, position) {
-    /**
-     * Whether a position is near where the bot died a short while ago, or near what it was after when it died.
-     * @param {MinecraftBot} bot, reference to the minecraft bot.
-     * @param {Vec3} position, the position to ask about.
-     * @returns {boolean} true if it is.
-     **/
+    // Whether a position is near where the bot died a short while ago, or near what it was after when it died.
+    // @param {MinecraftBot} bot, reference to the minecraft bot.
+    // @param {Vec3} position, the position to ask about.
+    // @returns {boolean} true if it is.
     if (!bot.deathPlaces || bot.deathPlaces.length === 0 || !position) return false;
     const now = Date.now();
     return bot.deathPlaces.some(place => now < place.until && place.position.distanceTo(position) <= (place.radius || DEATH_RADIUS));
 }
 
 export function nearlyDrowned(bot) {
-    /**
-     * Called by the self_preservation mode when it has to end an action to get the bot to air. The second time
-     * that happens near the same block (within 1.5 blocks of it, while the bot is within 12 blocks of that target),
-     * that block is given up for 1 minute with a narrow radius (1.5) so reachable veins aren't locked out.
-     **/
+    // Called by the self_preservation mode when it has to end an action to get the bot to air. The second time
+    // that happens near the same block (within 1.5 blocks of it, while the bot is within 12 blocks of that target),
+    // that block is given up for 1 minute with a narrow radius (1.5) so reachable veins aren't locked out.
     const now = Date.now();
     if (!bot.deathPlaces || !bot.lastTarget || now - bot.lastTarget.time > 60000) return;
     const position = bot.lastTarget.position.clone();
@@ -3163,12 +3158,10 @@ function headFor(bot, position) {
 }
 
 export function ownAir(bot) {
-    /**
-     * Make bot.oxygenLevel the bot's own air. mineflayer sets it from the metadata of ANY entity that reports an
-     * air supply (lib/plugins/entities.js: no test that the entity is the bot), so beside another bot, or a mob
-     * in water, a drowning bot reads 20 and does nothing, and a dry one reads 0 and stops what it is doing.
-     * The bot's own value is kept with its entity, so read it from there. Called once, by the self_preservation mode.
-     **/
+    // Make bot.oxygenLevel the bot's own air. mineflayer sets it from the metadata of ANY entity that reports an
+    // air supply (lib/plugins/entities.js: no test that the entity is the bot), so beside another bot, or a mob
+    // in water, a drowning bot reads 20 and does nothing, and a dry one reads 0 and stops what it is doing.
+    // The bot's own value is kept with its entity, so read it from there. Called once, by the self_preservation mode.
     if (bot.ownAirSet) return;
     bot.ownAirSet = true;
     const keys = bot.registry.entitiesByName?.player?.metadataKeys;
@@ -3207,10 +3200,8 @@ export function ownAir(bot) {
 }
 
 export function isWaterBlock(block) {
-    /**
-     * Whether a block has water in it: water itself, the plants that only grow in it, and any waterlogged block.
-     * A flooded cave is full of waterlogged glow lichen, and a head in one of those is a head under water.
-     **/
+    // Whether a block has water in it: water itself, the plants that only grow in it, and any waterlogged block.
+    // A flooded cave is full of waterlogged glow lichen, and a head in one of those is a head under water.
     if (!block) return false;
     if (block.name === 'water' || block.name === 'bubble_column' || /seagrass|kelp/.test(block.name)) return true;
     if (block.boundingBox === 'block' || block.name === 'air' || block.name === 'cave_air') return false;
@@ -3339,9 +3330,7 @@ async function surface(bot, max_seconds, headInWater) {
 }
 
 export function waterOpensAbove(bot) {
-    /**
-     * Whether the water above the bot leads straight up to air, so swimming up reaches the surface.
-     **/
+    // Whether the water above the bot leads straight up to air, so swimming up reaches the surface.
     const feet = bot.entity.position.floored();
     for (let dy = 1; dy <= 20; dy++) {
         const block = queryBlock(bot, feet.offset(0, dy, 0));
@@ -3352,10 +3341,8 @@ export function waterOpensAbove(bot) {
 }
 
 export function waterDepthAbove(bot) {
-    /**
-     * (z1) How many blocks of water are over the bot's head when it leads straight up to air, as far as 40 up.
-     * -1 when it does not: something solid is in the way, or it is deeper than that.
-     **/
+    // (z1) How many blocks of water are over the bot's head when it leads straight up to air, as far as 40 up.
+    // -1 when it does not: something solid is in the way, or it is deeper than that.
     const feet = bot.entity.position.floored();
     for (let dy = 1; dy <= 40; dy++) {
         const block = queryBlock(bot, feet.offset(0, dy, 0));
@@ -5656,7 +5643,7 @@ export async function useToolOn(bot, toolName, targetName, found=null, outcome=n
      * @param {{block: Block} | {entity: Entity}} found - the one block or entity to use it on. Defaults to the nearest of targetName.
      * @param {{progressed?: boolean} | null} outcome - optional object marked when the action changed the world or inventory.
      * @returns {Promise<boolean>} true if action succeeded
-     */
+     **/
     toolName = String(toolName ?? '').trim();
     if (/_pickaxe$/.test(toolName)) {
         log(bot, `Right-clicking with ${toolName} does not mine or break blocks. Use collectBlocks or breakBlockAt to mine it.`);
@@ -5870,7 +5857,7 @@ export async function useToolOnBlock(bot, toolName, block, outcome=null) {
      * @param {Block} block - the block reference to use the tool on.
      * @param {{progressed?: boolean} | null} outcome - optional object marked when the action changed the world or inventory.
      * @returns {Promise<boolean>} true if action succeeded
-     */
+     **/
     toolName = String(toolName ?? '').trim();
     if (/_pickaxe$/.test(toolName)) {
         log(bot, `Right-clicking with ${toolName} does not mine or break ${block.name}. Use collectBlocks or breakBlockAt to mine it.`);
