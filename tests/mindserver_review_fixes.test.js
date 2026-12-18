@@ -193,6 +193,39 @@ test('saved world fields are restricted and cannot replace every agent profile',
     assert.equal(sessions.readSession('saved_world_fields').world.profile, undefined);
 });
 
+test('a save keeps only world values of the right type, and none that are empty', async () => {
+    botFiles('typed', 'typed data');
+    assert.equal((await ask('end-session', { save: false, remove: true })).success, true);
+    assert.equal((await ask('create-agent', settingsFor('typed'))).success, true);
+    const saved = await ask('save-session', {
+        name: 'typed_world', world: { host: '', port: { at: 1 }, minecraft_version: true, auth: 'nonsense' },
+    });
+    assert.equal(saved.success, true, saved.error);
+    // what was sent is dropped, and the agent's own world is kept in its place
+    assert.deepEqual(sessions.readSession('typed_world').world, WORLD);
+    assert.equal((await ask('load-session', { name: 'typed_world' })).success, true);
+
+    // a save written before these checks, or by hand, still loads: its bad values are not used
+    const file = path.join(saves, 'typed_world', 'session.json');
+    write(file, JSON.stringify({ ...JSON.parse(read(file)), world: { host: false, port: '', auth: { x: 1 } } }));
+    state.created.length = 0;
+    const loaded = await ask('load-session', { name: 'typed_world', world: { port: 'not a number', host: '' } });
+    assert.equal(loaded.success, true, loaded.error);
+    assert.deepEqual(state.created.map(entry => [entry.settings.host, entry.settings.port, entry.settings.auth]),
+        [['127.0.0.1', 25565, 'offline']]);
+});
+
+test('every save works the world out from the agents, so a later settings edit is kept', async () => {
+    const edited = settingsFor('typed', { port: 25599 });
+    assert.equal((await ask('set-agent-settings', 'typed', edited, {})).success, true);
+    await sleep(60); // an autosave
+    assert.equal(sessions.readSession('typed_world').world.port, 25599);
+    // and a load without a world of its own starts each agent where its settings say
+    state.created.length = 0;
+    assert.equal((await ask('load-session', { name: 'typed_world' })).success, true);
+    assert.deepEqual(state.created.map(entry => entry.settings.port), [25599]);
+});
+
 test('destroying the last agent is persisted by autosave instead of resurrecting it on load', async () => {
     assert.equal((await ask('end-session', { save: false, remove: true })).success, true);
     botFiles('solo', 'solo memory');

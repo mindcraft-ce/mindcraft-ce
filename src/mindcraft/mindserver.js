@@ -41,7 +41,8 @@ const settings_spec = JSON.parse(readFileSync(path.join(__dirname, 'public/setti
 const bot_messages = Object.create(null);
 
 // The session: the agents and all they have on disk, saved under a name (see sessions.js). `name` is the save the
-// work in progress belongs to, null until it is saved or one is loaded.
+// work in progress belongs to, null until it is saved or one is loaded. `world` is the one it was last saved or
+// loaded with, kept for a save of a session that has no agents to work it out from.
 const session = { name: null, saved: null, world: null, autosave: false, busy: false, loading: false };
 const WAKE_MESSAGE = 'Your session was loaded from a save. Carry on from where you left off.';
 const LOADED_NOTE = 'Your session was loaded from a save. Time has passed since your last turn, and the world may have changed.';
@@ -57,16 +58,6 @@ let autosave_timer = null;
 let agent_control = mindcraft;
 let restore_session = sessions.restoreSession; // a test can inject a restore failure here
 const pending_agent_ops = new Set(); // names with an in-flight create/destroy
-const WORLD_KEYS = ['host', 'port', 'minecraft_version', 'auth'];
-const worldOf = (settings) => cleanWorld(settings);
-function cleanWorld(world) {
-    if (!world || typeof world !== 'object' || Array.isArray(world)) return {};
-    const clean = {};
-    for (const key of WORLD_KEYS) {
-        if (world[key] !== undefined) clean[key] = world[key];
-    }
-    return clean;
-}
 const sessionStatus = () => ({ name: session.name, saved: session.saved, autosave: session.autosave, busy: session.busy });
 
 const BASE_PROFILES = ['survival', 'assistant', 'creative', 'god_mode'];
@@ -109,7 +100,11 @@ function emitToControl(event, ...args) {
     if (io) io.to(CONTROL_ROOM).emit(event, ...args);
 }
 
-/** Saves all the agents as the session of this name. `world` is where they are, the first agent's server if not given. */
+/**
+ * Saves all the agents as the session of this name. The session's world is worked out from the agents' settings
+ * on every save, the first agent's server, so that it follows their settings as they are edited. A `world` given
+ * with a save from the page is put over it for that save.
+ */
 function saveSessionNow(name, world = null) {
     if (pending_agent_ops.size > 0) throw new Error('An agent operation is in progress.');
     // connected: not stopped by hand. Not whether it is in the game this moment, which a restart or the MindServer
@@ -119,7 +114,7 @@ function saveSessionNow(name, world = null) {
         settings: agent_connections[agent].settings,
         connected: !agent_connections[agent].stopped,
     }));
-    world = cleanWorld(world ?? (agents.length ? worldOf(agents[0].settings) : session.world));
+    world = { ...(agents.length ? sessions.cleanWorld(agents[0].settings) : session.world), ...sessions.cleanWorld(world) };
     const firehose = firehoseInfo();
     // a session that was not the one in use autosaves from here on, unless it was saved with autosave off
     const taken_up = name !== session.name;
@@ -238,11 +233,9 @@ Note from the user: ${note}` : LOADED_NOTE;
         backup.firehose_replaced = true;
         resumeFirehose(firehoseInfo().file, sessions.sessionFirehose(loaded), restored.session.firehose_id);
         emitToControl('firehose-reset');
-        const where = cleanWorld(restored.session.world);
-        for (const key of WORLD_KEYS) {
-            if (world?.[key] !== undefined && world[key] !== null && world[key] !== '') where[key] = world[key];
-        }
-        Object.assign(session, { name: loaded, saved: restored.session.saved, world: where });
+        // each agent connects where its own saved settings say, unless the load names a world for them all
+        const where = sessions.cleanWorld(world);
+        Object.assign(session, { name: loaded, saved: restored.session.saved, world: { ...sessions.cleanWorld(restored.session.world), ...where } });
         runAutosave(restored.session.autosave ?? true); // on, unless the session was saved with it off
         const failed = [];
         for (const agent of restored.session.agents) {
@@ -339,7 +332,7 @@ async function restorePreviousSession(previous) {
 async function endSessionNow(save = true, remove = false) {
     const ended = session.name;
     if (!ended) throw new Error('There is no session to end.');
-    if (save) saveSessionNow(ended, session.world);
+    if (save) saveSessionNow(ended);
     runAutosave(false); // stopped, not switched off: the session keeps the choice it was saved with
     const set_aside = [];
     if (remove) {
@@ -368,7 +361,7 @@ async function endSessionNow(save = true, remove = false) {
 function setAutosave(on) {
     runAutosave(on);
     if (!session.name || session.busy || session.loading || pending_agent_ops.size > 0) return;
-    try { saveSessionNow(session.name, session.world); }
+    try { saveSessionNow(session.name); }
     catch (err) { console.error(`Saving ${session.name} failed: ${err.message}`); }
 }
 
@@ -382,7 +375,7 @@ function runAutosave(on) {
             // Skip while a load/rollback or an agent create/destroy is in progress: saving a changing live set
             // could drop saved agents. An intentionally empty session (last agent destroyed) still saves.
             if (session.busy || session.loading || pending_agent_ops.size > 0 || !session.name) return;
-            try { saveSessionNow(session.name, session.world); }
+            try { saveSessionNow(session.name); }
             catch (err) { console.error(`Autosave of ${session.name} failed: ${err.message}`); }
         }, autosave_ms);
         autosave_timer.unref?.();

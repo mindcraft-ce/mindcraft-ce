@@ -30,6 +30,36 @@ export function setDirs({ bots, sessions } = {}) {
 
 export const MAX_SESSION_NAME_LENGTH = 64;
 
+const settings_spec = JSON.parse(readFileSync(new URL('./public/settings_spec.json', import.meta.url), 'utf8'));
+
+/**
+ * The agent settings that say which Minecraft server a session is in. Each is an agent setting, with the type
+ * (and, where it has them, the options) settings_spec.json gives it.
+ */
+export const WORLD_KEYS = ['host', 'port', 'minecraft_version', 'auth'];
+
+/** Whether a value is one a world key can have: of its setting's type, one of its options, and not empty. */
+function worldValueOk(key, value) {
+    const spec = settings_spec[key];
+    if (!spec || typeof value !== spec.type) return false;
+    if (typeof value === 'number' && !Number.isFinite(value)) return false;
+    if (typeof value === 'string' && !value.trim()) return false;
+    return !Array.isArray(spec.options) || spec.options.includes(value);
+}
+
+/**
+ * The world keys of an object (a session's world, or an agent's settings) that have a usable value. Anything
+ * else is left out: a value of the wrong type, or an empty one, would otherwise be put on every agent at a load.
+ */
+export function cleanWorld(world) {
+    const clean = {};
+    if (!world || typeof world !== 'object' || Array.isArray(world)) return clean;
+    for (const key of WORLD_KEYS) {
+        if (worldValueOk(key, world[key])) clean[key] = world[key];
+    }
+    return clean;
+}
+
 /** A session's name is also its folder's: letters, digits, and _ . - inside it. */
 export const validName = (name) => typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(name) && !name.endsWith('.');
 const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -199,7 +229,7 @@ function writeJson(file, value) {
  * Saves a session, over the one of that name if there is one.
  *   agents         [{name, settings, connected}]: every agent, the settings the MindServer holds for it, and
  *                  whether it is connected, which is anything but false
- *   world          {host, port, minecraft_version, auth}: the Minecraft server the session is in
+ *   world          {host, port, minecraft_version, auth}: the Minecraft server the session is in (see cleanWorld)
  *   conversations  the bot messages, as the MindServer keeps them
  *   firehose       {file, id}: the working firehose log, and the id of the log it is
  *   meta           anything else to keep in session.json, like {autosave}: whether the session saves itself
@@ -242,7 +272,7 @@ export function saveSession({ name, agents = [], world = null, conversations = {
         ...meta,
         name,
         saved: Date.now(),
-        world,
+        world: cleanWorld(world),
         firehose_id: firehose?.id ?? null,
         agents: agents.map(agent => ({ name: agent.name, settings: agent.settings, connected: agent.connected !== false })),
     };
@@ -273,15 +303,10 @@ export function validateSession(name) {
         throw new Error(`Session ${name} is not valid.`);
     if (!Array.isArray(session.agents))
         throw new Error(`Session ${name} has no agent list.`);
-    if (session.world !== null && session.world !== undefined) {
-        if (typeof session.world !== 'object' || Array.isArray(session.world))
-            throw new Error(`Session ${name} has an invalid world.`);
-        for (const key of ['host', 'port', 'minecraft_version', 'auth']) {
-            const value = session.world[key];
-            if (value !== undefined && value !== null && !['string', 'number'].includes(typeof value))
-                throw new Error(`Session ${name} has an invalid world ${key}.`);
-        }
-    }
+    // values in it that can't be used are left out where it is read (cleanWorld), and do not stop a load
+    if (session.world !== null && session.world !== undefined
+        && (typeof session.world !== 'object' || Array.isArray(session.world)))
+        throw new Error(`Session ${name} has an invalid world.`);
     const dir = sessionDir(name);
     const savedBots = path.join(dir, 'bots');
     const savedBotsStat = assertNotSymlink(savedBots, `session bots folder ${name}`);
