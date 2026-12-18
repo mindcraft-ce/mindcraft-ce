@@ -5,6 +5,8 @@ import { collectBlocks, blockTypes, timedDig } from './mining.js';
 import { opening } from './windows.js';
 import { assertActionOwner, actionContext, onActionCleanup, cancellable, withoutAction } from '../action_context.js';
 import { holdHand } from '../hand.js';
+import { reportSkillProgress, withCraftProgress } from '../skill_progress.js';
+export { reportSkillProgress };
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
 import settings from "../../../settings.js";
@@ -13,12 +15,6 @@ import settings from "../../../settings.js";
 const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_place_delay;
 const useDelay = blockPlaceDelay > 0;
 
-/** Report a real skill checkpoint to the action watchdog. */
-export function reportSkillProgress(bot, message) {
-    if (actionContext(bot)?.signal.aborted) return false;
-    bot.emit?.('skill_progress', { message });
-    return true;
-}
 
 // below this health, out of 20, the bot gets away from mobs instead of fighting them
 export const RETREAT_HEALTH = 8;
@@ -147,7 +143,7 @@ async function craftOwnTable(bot, recipes) {
         if (!enough) continue;
         try {
             reportSkillProgress(bot, 'Crafting a crafting table.');
-            await bot.craft(table_recipe, 1, null);
+            await withCraftProgress(bot, 'Crafting a crafting table', () => bot.craft(table_recipe, 1, null));
         } catch (err) {
             await syncInventory(bot);
             return false;
@@ -271,14 +267,14 @@ export async function craftRecipe(bot, itemName, num=1) {
                 for (let i = 0; i < step.num; i++) {
                     if (bot.interrupt_code) break;
                     reportSkillProgress(bot, `Crafting ${itemName} (${i + 1}/${step.num}).`);
-                    await opening(bot, () => bot.craft(recipes[step.recipe], 1, craftingTable));
+                    await opening(bot, () => withCraftProgress(bot, `Crafting ${itemName} (${i + 1}/${step.num})`, () => bot.craft(recipes[step.recipe], 1, craftingTable)));
                     crafted++;
                     reportSkillProgress(bot, `Crafted ${itemName} (${i + 1}/${step.num}).`);
                     if (i < step.num - 1) await syncInventory(bot);
                 }
             } else {
                 reportSkillProgress(bot, `Crafting ${step.num} ${itemName}.`);
-                await bot.craft(recipes[step.recipe], step.num, craftingTable);
+                await withCraftProgress(bot, `Crafting ${step.num} ${itemName}`, () => bot.craft(recipes[step.recipe], step.num, craftingTable));
                 crafted += step.num;
                 reportSkillProgress(bot, `Crafted ${step.num} ${itemName}.`);
             }
