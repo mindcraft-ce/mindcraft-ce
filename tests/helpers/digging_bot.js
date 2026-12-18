@@ -125,7 +125,8 @@ export function diggingBot(world, { position = [0.5, 1, 0.5], items = [], onSear
             setGoal() {},
             stop() {},
             isMining: () => false,
-            bestHarvestTool: () => null,
+            // the first tool in the inventory that harvests the block, as the pathfinder picks one
+            bestHarvestTool: block => bot.inventory.items().find(item => block.harvestTools?.[item.type]) ?? null,
             goto(goal) {
                 if (onGoto) return onGoto(bot, goal);
                 return Promise.reject(Object.assign(new Error('No path to the goal!'), { name: 'NoPath' }));

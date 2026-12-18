@@ -3740,7 +3740,7 @@ async function drainFallingColumn(bot) {
         const base = feet.offset(dx, 0, dz);
         if (!solid(queryBlock(bot, base.offset(0, -1, 0)))) continue;
         const first = lowest(base);
-        if (!first || !first.diggable) continue;
+        if (!first || !first.diggable || walkStopsAt(bot, first)) continue;
         const over = queryBlock(bot, first.position.offset(0, 1, 0));
         if (!FALLING_BLOCKS.has(first.name) && !FALLING_BLOCKS.has(over?.name)) continue;
         let top = first.position.offset(0, 1, 0);
@@ -3763,13 +3763,16 @@ async function drainFallingColumn(bot) {
             continue;
         }
         empty_since = 0;
-        if (!block.diggable) break;
+        // the first dig takes what holds the column up, which may be any block. after it only sand and gravel come
+        // down to the foot of the column: anything else there was over the column, and stays
+        if (digs > 0 && !FALLING_BLOCKS.has(block.name)) break;
+        if (!block.diggable || walkStopsAt(bot, block)) break;
         try {
             await bot.tool.equipForBlock(block);
             await bot.dig(block, true);
         } catch (err) {
-            if (bot.interrupt_code) return false;
-            await new Promise(resolve => setTimeout(resolve, 150));
+            // a dig that fails or is refused ends the drain: trying the same block again gets no further
+            break;
         }
         digs++;
     }
