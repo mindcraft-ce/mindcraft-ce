@@ -85,18 +85,19 @@ export function pathfinderBot({ blocks, position, items = [] }) {
     bot.equip = item => { bot.heldItem = item; return Promise.resolve(); };
     bot.activateBlock = () => Promise.resolve();
 
-    // A request the test answers: finish() as the server doing it, fail() as the server refusing it.
+    // A request the test answers: finish() as the server doing it, fail() as the server refusing it. A dig's
+    // finish() can name what is left in the block's place: water, where ice is broken.
     const request = (kind, block, face, done) => new Promise((resolve, reject) => {
         const entry = { kind, block, face, settled: false };
-        entry.finish = () => { if (entry.settled) return; entry.settled = true; done(); resolve(); };
+        entry.finish = result => { if (entry.settled) return; entry.settled = true; done(result); resolve(); };
         entry.fail = (error = new Error(`${kind} refused`)) => { if (entry.settled) return; entry.settled = true; reject(error); };
         bot.requests.push(entry);
     });
     bot.dig = block => {
         bot.targetDigBlock = block;
-        return request('dig', block, null, () => {
+        return request('dig', block, null, (result = 'air') => {
             bot.targetDigBlock = null;
-            bot.setBlock(block.position, 'air');
+            bot.setBlock(block.position, result);
             bot.emit('diggingCompleted', bot.blockAt(block.position));
         });
     };

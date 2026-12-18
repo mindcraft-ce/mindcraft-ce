@@ -63,8 +63,10 @@ ownership of the bot.
 
 Digging waits for the server's block update after sending finish-digging. It no
 longer writes speculative air locally, which could resolve collection before the
-server broke the block. A missing confirmation rejects after five seconds;
-interruption removes the block listener and settles the pending dig.
+server broke the block. The update that ends a dig is air, or any other block
+with no collision box in place of the one dug: broken ice over water, and a
+broken waterlogged block, leave water. A missing confirmation rejects after five
+seconds; interruption removes the block listener and settles the pending dig.
 
 ## Prismarine-block 1.23.0
 
