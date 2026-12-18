@@ -52,8 +52,8 @@ const ALLOWED = [
     },
     {
         file: 'src/agent/library/skills.js',
-        line: 'if (!bot.interrupt_code) rememberUnreached(bot, [...attempts.keys()].filter(id => bot.entities[id]));',
-        why: 'Notes which of the items the pickup tried, all found through world.*, are still lying there, so they are not tried again at once. Only "is it gone" again.',
+        line: 'if (!bot.interrupt_code) rememberUnreached(bot, [...attempts].filter(([id, tries]) => tries >= TRIES && bot.entities[id]).map(([id]) => id));',
+        why: 'Notes which of the items the pickup had all its tries at, all found through world.*, are still lying there, so they are not tried again at once. Only "is it gone" again.',
     },
     {
         file: 'src/agent/library/skills.js',

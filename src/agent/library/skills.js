@@ -2145,12 +2145,13 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         // The block update can arrive before the drop entity; do not leave immediately.
         await new Promise(resolve => setTimeout(resolve, 350));
         const deadline = Date.now() + 7000;
+        const TRIES = 2; // a walk, then (with allowDig) a walk that may dig and place
         const attempts = new Map();
         const approaches = new Map();
         while (Date.now() < deadline && !bot.interrupt_code) {
             assertActionOwner(bot);
             const nearest = world.getNearestEntityWhere(bot, entity => entity.name === 'item' &&
-                (attempts.get(entity.id) || 0) < 2 && !gaveUpOn(bot, entity), 8);
+                (attempts.get(entity.id) || 0) < TRIES && !gaveUpOn(bot, entity), 8);
             if (!nearest) break;
             const tries = attempts.get(nearest.id) || 0;
             attempts.set(nearest.id, tries + 1);
@@ -2169,9 +2170,9 @@ export async function pickupNearbyItems(bot, allowDig=false) {
                 if (bot.interrupt_code) break;
             }
         }
-        // What was tried and is still lying there could not be reached. An item whose try was cut short by an
-        // interrupt may yet be reachable.
-        if (!bot.interrupt_code) rememberUnreached(bot, [...attempts.keys()].filter(id => bot.entities[id]));
+        // What had all its tries and is still lying there could not be reached. An item with a try left, which
+        // the time ran out for, or whose try was cut short by an interrupt, may yet be reachable.
+        if (!bot.interrupt_code) rememberUnreached(bot, [...attempts].filter(([id, tries]) => tries >= TRIES && bot.entities[id]).map(([id]) => id));
     } finally {
         unregister();
         if (!actionContext(bot)?.signal.aborted) restore();

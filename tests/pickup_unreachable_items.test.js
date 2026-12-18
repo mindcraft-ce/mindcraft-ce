@@ -70,3 +70,19 @@ test('the item-collecting rule passes over the item given up on, to the next one
     bot.entities[other.id] = other;
     assert.equal(await noticed(bot, {}), other);
 });
+
+// Only an item that had its tries and is still lying there is given up on. One the pickup ran out of time for,
+// after a single try, may be in reach: the next pickup tries it again.
+test('an item the pickup ran out of time for after one try is not given up on', async t => {
+    const { bot, item } = botBesideAStuckItem();
+    const realNow = Date.now;
+    let ahead = 0;
+    Date.now = () => realNow() + ahead;
+    t.after(() => { Date.now = realNow; });
+    // the one walk takes the whole of the pickup's time, and doesn't get there
+    bot.pathfinder.goto = () => { bot.walks++; ahead += 8000; return Promise.reject(new Error('Took too long to reach the goal')); };
+    await pickupNearbyItems(bot);
+    assert.equal(bot.walks, 1);
+    assert.ok(bot.entities[item.id]);
+    assert.equal(await noticed(bot, {}), item);
+});
