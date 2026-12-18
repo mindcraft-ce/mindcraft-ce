@@ -87,10 +87,14 @@ export class ClaudeCode {
         if (this.model_name) args.push('--model', this.model_name);
         if (this.params.effort) args.push('--effort', this.params.effort);
 
-        // with an API key in the environment the CLI would bill that instead of the plan
-        const env = { ...process.env };
-        delete env.ANTHROPIC_API_KEY;
-        delete env.ANTHROPIC_AUTH_TOKEN;
+        // with an API key in the environment the CLI would bill that instead of the plan, and MindServer
+        // tokens or other provider keys must never reach the external CLI process.
+        const env = {};
+        for (const [key, value] of Object.entries(process.env)) {
+            if (value === undefined) continue;
+            if (/^MINDCRAFT_/i.test(key) || /^ANDY_/i.test(key) || /(?:_API_KEY|_API_TOKEN|_AUTH_TOKEN)$/i.test(key)) continue;
+            env[key] = value;
+        }
         // none of the CLI's own background requests and extras
         Object.assign(env, {
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',

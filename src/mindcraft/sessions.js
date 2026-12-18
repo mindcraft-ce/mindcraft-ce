@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, statSync, copyFileSync, utimesSync, rmSync, readFileSync, writeFileSync, renameSync, openSync, readSync, closeSync, appendFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, statSync, lstatSync, copyFileSync, utimesSync, rmSync, readFileSync, writeFileSync, renameSync, openSync, readSync, closeSync, appendFileSync, accessSync, constants as fsConstants } from 'fs';
+import { randomUUID } from 'crypto';
 import path from 'path';
 
 // Sessions: a set of agents and all they have on disk, saved under a name and loaded again later.
@@ -22,26 +23,57 @@ export function setDirs({ bots, sessions } = {}) {
     if (sessions) dirs.sessions = sessions;
 }
 
+export const MAX_SESSION_NAME_LENGTH = 64;
+
 /** A session's name is also its folder's: letters, digits, and _ . - inside it. */
 export const validName = (name) => typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(name) && !name.endsWith('.');
+const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function lstatOrNull(file) {
+    try { return lstatSync(file); } catch { return null; }
+}
+function assertNotSymlink(file, label = file) {
+    const stat = lstatOrNull(file);
+    if (stat?.isSymbolicLink()) throw new Error(`Refusing to follow symbolic link: ${label}`);
+    return stat;
+}
 const sessionDir = (name) => {
     if (!validName(name)) throw new Error('A name is letters, digits, _ . and -, starting with a letter or digit.');
-    return path.join(dirs.sessions, name);
+    const dir = path.join(dirs.sessions, name);
+    assertNotSymlink(dir, `session folder ${name}`);
+    return dir;
 };
 
-/** An agent's name is its folder under bots/: never a path of its own. */
-export const validAgentName = (name) => typeof name === 'string' && name.length > 0 && name !== '.' && name !== '..'
-    && !/[\\/\0]/.test(name) && !name.includes('..');
+/** An agent's name is its folder under bots/: never a path of its own, and never a prototype key. */
+export const validAgentName = (name) => typeof name === 'string'
+    && /^[A-Za-z0-9_-]{1,64}$/.test(name) && !PROTOTYPE_KEYS.has(name);
 function agentDir(base, name) {
     if (!validAgentName(name)) throw new Error(`Invalid agent name: ${String(name ?? '')}`);
     const root = path.resolve(base);
     const target = path.resolve(root, name);
     if (target !== root && !target.startsWith(root + path.sep)) throw new Error(`Invalid agent name: ${name}`);
+    assertNotSymlink(target, `agent folder ${name}`);
     return target;
 }
-export const sessionExists = (name) => validName(name) && existsSync(path.join(sessionDir(name), 'session.json'));
-export const sessionFirehose = (name) => path.join(sessionDir(name), 'firehose.jsonl');
-export const sessionBots = (name) => path.join(sessionDir(name), 'bots');
+export const sessionExists = (name) => {
+    try {
+        if (!validName(name)) return false;
+        const dir = path.join(dirs.sessions, name);
+        assertNotSymlink(dir, `session folder ${name}`);
+        const file = path.join(dir, 'session.json');
+        const stat = lstatOrNull(file);
+        return !!stat && !stat.isSymbolicLink();
+    } catch { return false; }
+};
+export const sessionFirehose = (name) => {
+    const file = path.join(sessionDir(name), 'firehose.jsonl');
+    assertNotSymlink(file, `session firehose ${name}`);
+    return file;
+};
+export const sessionBots = (name) => {
+    const bots_dir = path.join(sessionDir(name), 'bots');
+    assertNotSymlink(bots_dir, `session bots folder ${name}`);
+    return bots_dir;
+};
 
 /**
  * Makes to the same as from, touching only what differs: a file is copied when its size or the time it was last
@@ -49,19 +81,24 @@ export const sessionBots = (name) => path.join(sessionDir(name), 'bots');
  * Returns how many files were copied.
  */
 export function syncDir(from, to) {
+    const fromStat = assertNotSymlink(from, from);
+    if (!fromStat?.isDirectory()) throw new Error(`Not a directory: ${from}`);
+    const toStat = assertNotSymlink(to, to);
+    if (toStat && !toStat.isDirectory()) throw new Error(`Not a directory: ${to}`);
     mkdirSync(to, { recursive: true });
     let copied = 0;
     const names = new Set(readdirSync(from));
     for (const name of names) {
         const source = path.join(from, name), target = path.join(to, name);
-        const stat = statSync(source);
+        const stat = assertNotSymlink(source, source);
         if (stat.isDirectory()) {
-            if (existsSync(target) && !statSync(target).isDirectory()) rmSync(target, { force: true });
+            const targetStat = assertNotSymlink(target, target);
+            if (targetStat && !targetStat.isDirectory()) rmSync(target, { force: true });
             copied += syncDir(source, target);
             continue;
         }
-        let have = null;
-        try { have = statSync(target); } catch { /* not there yet */ }
+        if (!stat.isFile()) continue; // sockets, pipes and devices are not part of a save
+        let have = assertNotSymlink(target, target);
         if (have?.isDirectory()) { rmSync(target, { recursive: true, force: true }); have = null; }
         if (have && have.size === stat.size && Math.abs(have.mtimeMs - stat.mtimeMs) < 2) continue;
         // a log that only grows is brought up to date by adding what is new, where the copy is its beginning
@@ -74,6 +111,18 @@ export function syncDir(from, to) {
         if (!names.has(name)) rmSync(path.join(to, name), { recursive: true, force: true });
     }
     return copied;
+}
+
+/** Refuses a tree containing symlinks that would escape the working/saved folder. */
+function validateTree(root) {
+    const stat = assertNotSymlink(root, root);
+    if (!stat) return;
+    if (stat.isDirectory()) {
+        accessSync(root, fsConstants.R_OK | fsConstants.X_OK);
+        for (const name of readdirSync(root)) validateTree(path.join(root, name));
+        return;
+    }
+    if (stat.isFile()) accessSync(root, fsConstants.R_OK);
 }
 
 /** Files in an agent's folder that are only ever added to. */
@@ -97,9 +146,19 @@ function continues(file, copy, copy_size, file_size) {
  * log, an earlier and shorter state of it: if it is not, the whole file is copied.
  */
 function copyGrown(from, to, same) {
-    const size = statSync(from).size;
-    const have = existsSync(to) ? statSync(to).size : -1;
-    if (!same || have < 0 || have > size) { copyFileSync(from, to); return; }
+    const fromStat = assertNotSymlink(from, from);
+    if (!fromStat?.isFile()) throw new Error(`Not a file: ${from}`);
+    const size = fromStat.size;
+    let have = -1;
+    const toStat = assertNotSymlink(to, to);
+    if (toStat?.isDirectory()) { rmSync(to, { recursive: true, force: true }); }
+    else if (toStat) have = toStat.size;
+    // The save must really be a shorter copy of this very log before appending to it: a diverged log
+    // (different events with the same id) is replaced whole instead of being corrupted.
+    if (!same || have < 0 || have > size || (have > 0 && !continues(from, to, have, size))) {
+        copyFileSync(from, to);
+        return;
+    }
     if (have === size) return;
     const fd = openSync(from, 'r');
     try {
@@ -130,11 +189,16 @@ function writeJson(file, value) {
  */
 export function saveSession({ name, agents = [], world = null, conversations = {}, firehose = null, meta = {} }) {
     const dir = sessionDir(name);
-    mkdirSync(path.join(dir, 'bots'), { recursive: true });
+    const savedBots = path.join(dir, 'bots');
+    const savedBotsStat = assertNotSymlink(savedBots, `session bots folder ${name}`);
+    if (savedBotsStat && !savedBotsStat.isDirectory())
+        throw new Error(`Session ${name} has an invalid bots folder.`);
+    mkdirSync(savedBots, { recursive: true });
     const before = readSession(name, false);
     for (const agent of agents) {
         const working = agentDir(dirs.bots, agent.name), saved = agentDir(path.join(dir, 'bots'), agent.name);
-        if (existsSync(working)) syncDir(working, saved);
+        const working_stat = lstatOrNull(working);
+        if (working_stat) syncDir(working, saved);
         else mkdirSync(saved, { recursive: true });
     }
     // an agent that is no longer in the session is no longer in its save
@@ -142,7 +206,15 @@ export function saveSession({ name, agents = [], world = null, conversations = {
     for (const folder of readdirSync(path.join(dir, 'bots'))) {
         if (!kept.has(folder)) rmSync(path.join(dir, 'bots', folder), { recursive: true, force: true });
     }
-    if (firehose?.file && existsSync(firehose.file)) copyGrown(firehose.file, path.join(dir, 'firehose.jsonl'), !!firehose.id && before?.firehose_id === firehose.id);
+    if (firehose?.file) {
+        const workingStat = lstatOrNull(firehose.file);
+        if (workingStat?.isSymbolicLink()) throw new Error(`Refusing to follow symbolic link: ${firehose.file}`);
+        if (workingStat) {
+            const target = path.join(dir, 'firehose.jsonl');
+            assertNotSymlink(target, target);
+            copyGrown(firehose.file, target, !!firehose.id && before?.firehose_id === firehose.id);
+        }
+    }
     writeJson(path.join(dir, 'conversations.json'), conversations);
     const session = {
         ...meta,
@@ -158,18 +230,93 @@ export function saveSession({ name, agents = [], world = null, conversations = {
 
 /** A session's session.json, or with must_exist false, null when there is none. */
 export function readSession(name, must_exist = true) {
-    const file = path.join(sessionDir(name), 'session.json');
-    if (!existsSync(file)) {
+    const dir = sessionDir(name);
+    const file = path.join(dir, 'session.json');
+    const stat = lstatOrNull(file);
+    if (stat?.isSymbolicLink()) throw new Error(`Refusing to follow symbolic link: ${file}`);
+    if (!stat) {
         if (must_exist) throw new Error(`There is no session named ${name}.`);
         return null;
     }
     return JSON.parse(readFileSync(file, 'utf8'));
 }
 
+/**
+ * Checks a session can be read and restored before anything running is touched: its schema, its agents'
+ * names and settings, its conversations and every file tree that will be copied.
+ */
+export function validateSession(name) {
+    const session = readSession(name);
+    if (!session || typeof session !== 'object' || Array.isArray(session))
+        throw new Error(`Session ${name} is not valid.`);
+    if (!Array.isArray(session.agents))
+        throw new Error(`Session ${name} has no agent list.`);
+    if (session.world !== null && session.world !== undefined
+        && (typeof session.world !== 'object' || Array.isArray(session.world)))
+        throw new Error(`Session ${name} has an invalid world.`);
+    const dir = sessionDir(name);
+    const savedBots = path.join(dir, 'bots');
+    const savedBotsStat = assertNotSymlink(savedBots, `session bots folder ${name}`);
+    if (savedBotsStat && !savedBotsStat.isDirectory())
+        throw new Error(`Session ${name} has an invalid bots folder.`);
+    if (savedBotsStat) validateTree(savedBots);
+    const seen = new Set();
+    for (const agent of session.agents) {
+        if (!agent || typeof agent !== 'object' || Array.isArray(agent))
+            throw new Error(`Session ${name} has an invalid agent entry.`);
+        if (!validAgentName(agent.name))
+            throw new Error(`Session ${name} has an invalid agent name: ${String(agent.name ?? '?')}`);
+        if (seen.has(agent.name))
+            throw new Error(`Session ${name} lists agent ${agent.name} more than once.`);
+        seen.add(agent.name);
+        if (!agent.settings || typeof agent.settings !== 'object' || Array.isArray(agent.settings))
+            throw new Error(`Session ${name} has invalid settings for agent ${agent.name}.`);
+        if (!agent.settings.profile || typeof agent.settings.profile !== 'object' || Array.isArray(agent.settings.profile))
+            throw new Error(`Session ${name} has an invalid profile for agent ${agent.name}.`);
+        if (!validAgentName(agent.settings.profile.name) || agent.settings.profile.name !== agent.name)
+            throw new Error(`Session ${name} has a profile name that does not match agent ${agent.name}.`);
+        const saved = path.join(dir, 'bots', agent.name);
+        const savedStat = lstatOrNull(saved);
+        if (savedStat) {
+            if (!savedStat.isDirectory()) throw new Error(`Session ${name} has an invalid folder for agent ${agent.name}.`);
+        }
+        const working = path.join(dirs.bots, agent.name);
+        if (lstatOrNull(working)) validateTree(working);
+    }
+    const conversations = path.join(dir, 'conversations.json');
+    const convStat = lstatOrNull(conversations);
+    if (convStat) {
+        if (convStat.isSymbolicLink()) throw new Error(`Refusing to follow symbolic link: ${conversations}`);
+        if (!convStat.isFile()) throw new Error(`Session ${name} has an invalid conversations file.`);
+        accessSync(conversations, fsConstants.R_OK);
+        const parsed = JSON.parse(readFileSync(conversations, 'utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+            throw new Error(`Session ${name} has an invalid conversations file.`);
+    }
+    const firehose = path.join(dir, 'firehose.jsonl');
+    const firehoseStat = lstatOrNull(firehose);
+    if (firehoseStat) {
+        if (firehoseStat.isSymbolicLink()) throw new Error(`Refusing to follow symbolic link: ${firehose}`);
+        if (!firehoseStat.isFile()) throw new Error(`Session ${name} has an invalid firehose file.`);
+        accessSync(firehose, fsConstants.R_OK);
+    }
+    if (lstatOrNull(dirs.bots)) {
+        for (const entry of readdirSync(dirs.bots)) {
+            const full = path.join(dirs.bots, entry);
+            const stat = lstatOrNull(full);
+            if (stat?.isSymbolicLink() && validAgentName(entry))
+                throw new Error(`Refusing to follow symbolic link: ${full}`);
+        }
+    }
+    return session;
+}
+
 /** The conversations a session was saved with, without loading it: {group: [messages]}. */
 export function readConversations(name) {
     readSession(name);
-    try { return JSON.parse(readFileSync(path.join(sessionDir(name), 'conversations.json'), 'utf8')); } catch { return {}; }
+    const file = path.join(sessionDir(name), 'conversations.json');
+    if (lstatOrNull(file)?.isSymbolicLink()) throw new Error(`Refusing to follow symbolic link: ${file}`);
+    try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return {}; }
 }
 
 /** Every session, newest first: [{name, saved, world, agents: [names]}]. */
@@ -179,7 +326,9 @@ export function listSessions() {
     for (const name of readdirSync(dirs.sessions)) {
         try {
             const session = readSession(name, false);
-            if (session) sessions.push({ name, saved: session.saved, world: session.world, agents: session.agents.map(agent => agent.name) });
+            if (session && Array.isArray(session.agents)) {
+                sessions.push({ name, saved: session.saved, world: session.world, agents: session.agents.map(agent => agent?.name) });
+            }
         } catch { /* not a session, or one that can not be read */ }
     }
     return sessions.sort((a, b) => b.saved - a.saved);
@@ -187,35 +336,54 @@ export function listSessions() {
 
 /** The name a copy of a session gets: the name with a count after it, the first that is free. run, run_2, run_3. */
 export function nextCopyName(name) {
-    const base = name.replace(/_\d+$/, '');
+    const stem = name.replace(/_\d+$/, '');
     for (let count = 2; ; count++) {
-        const copy = `${base}_${count}`;
-        if (!existsSync(path.join(dirs.sessions, copy))) return copy;
+        const suffix = `_${count}`;
+        const copy = `${stem.slice(0, Math.max(0, MAX_SESSION_NAME_LENGTH - suffix.length))}${suffix}`;
+        if (!validName(copy)) continue;
+        if (!lstatOrNull(path.join(dirs.sessions, copy))) return copy;
     }
 }
 
-/** Copies a whole session under another name. */
+/** Copies a whole session under another name. The copy gets a fresh firehose id: its log can diverge from the source. */
 export function copySession(from, to) {
-    readSession(from);
+    validateSession(from);
+    if (!validName(to)) throw new Error('A name is letters, digits, _ . and -, starting with a letter or digit.');
+    if (lstatOrNull(sessionDir(to))) throw new Error(`Session ${to} already exists.`);
     syncDir(sessionDir(from), sessionDir(to));
     const file = path.join(sessionDir(to), 'session.json');
-    writeJson(file, { ...JSON.parse(readFileSync(file, 'utf8')), name: to, copied_from: from });
+    const copied = JSON.parse(readFileSync(file, 'utf8'));
+    writeJson(file, { ...copied, name: to, copied_from: from, firehose_id: randomUUID() });
     return to;
 }
 
 /**
  * Puts a session's agents back in the working copy: each one's folder becomes what was saved, and what it held
- * that the save does not is gone. The folders of other agents are left alone. Nothing may be running in them.
+ * that the save does not is gone. Working bot folders that are not part of this session are cleared, so their
+ * memory cannot leak into an agent created later. Nothing may be running in them.
  * Returns {session, conversations}.
  */
 export function restoreSession(name) {
-    const session = readSession(name);
+    const session = validateSession(name);
     const dir = sessionDir(name);
+    const kept = new Set();
     for (const agent of session.agents) {
+        kept.add(agent.name);
         const saved = agentDir(path.join(dir, 'bots'), agent.name), working = agentDir(dirs.bots, agent.name);
-        if (existsSync(saved)) syncDir(saved, working);
+        if (lstatOrNull(saved)) syncDir(saved, working);
+    }
+    // clear stale working bot folders left from another session; files (firehose logs, notes) stay
+    const botsStat = lstatOrNull(dirs.bots);
+    if (botsStat?.isDirectory()) {
+        for (const entry of readdirSync(dirs.bots)) {
+            if (kept.has(entry) || !validAgentName(entry)) continue;
+            const full = path.join(dirs.bots, entry);
+            const stat = lstatOrNull(full);
+            if (stat?.isDirectory()) rmSync(full, { recursive: true, force: true });
+        }
     }
     let conversations = {};
-    try { conversations = JSON.parse(readFileSync(path.join(dir, 'conversations.json'), 'utf8')); } catch { /* none were saved */ }
+    const convFile = path.join(dir, 'conversations.json');
+    if (lstatOrNull(convFile)) conversations = JSON.parse(readFileSync(convFile, 'utf8'));
     return { session, conversations };
 }

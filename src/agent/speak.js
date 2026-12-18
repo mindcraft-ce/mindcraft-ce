@@ -12,6 +12,18 @@ const ttsConfigs = {
 let speakingQueue = []; // each item: {text, model, audioData, ready}
 let isSpeaking = false;
 
+// Speech/audio players do not need MindServer credentials or provider API keys: strip them from the
+// inherited environment. Windows system TTS adds its own MINDCRAFT_TTS_TEXT through `extra`.
+export function speechEnvironment(extra = {}, source = process.env) {
+    const env = {};
+    for (const [key, value] of Object.entries(source)) {
+        if (value === undefined) continue;
+        if (/^MINDCRAFT_/i.test(key) || /^ANDY_/i.test(key) || /(?:_API_KEY|_API_TOKEN|_AUTH_TOKEN)$/i.test(key)) continue;
+        env[key] = value;
+    }
+    return { ...env, ...extra };
+}
+
 export function speak(text, speak_model) {
     const model = speak_model || 'system';
 
@@ -82,15 +94,15 @@ function spawnSystemTts(txt) {
         return spawn('powershell', ['-NoProfile', '-Command', script], {
             stdio: 'ignore',
             windowsHide: true,
-            env: { ...process.env, MINDCRAFT_TTS_TEXT: cleanText }
+            env: speechEnvironment({ MINDCRAFT_TTS_TEXT: cleanText })
         });
     }
 
     if (isMac) {
-        return spawn('say', ['--', cleanText], { stdio: 'ignore' });
+        return spawn('say', ['--', cleanText], { stdio: 'ignore', env: speechEnvironment() });
     }
 
-    return spawn('espeak', ['--', cleanText], { stdio: 'ignore' });
+    return spawn('espeak', ['--', cleanText], { stdio: 'ignore', env: speechEnvironment() });
 }
 
 async function processQueue() {
@@ -155,7 +167,7 @@ async function processQueue() {
             await fs.writeFile(tmpPath, Buffer.from(audioData, 'base64'));
 
             const player = spawn('ffplay', ['-nodisp', '-autoexit', '-loglevel', 'quiet', tmpPath], {
-                stdio: 'ignore', windowsHide: true
+                stdio: 'ignore', windowsHide: true, env: speechEnvironment()
             });
             let finished = false;
             const finish = async () => {
@@ -175,7 +187,7 @@ async function processQueue() {
             player.on('exit', finish);
         } else {
             const player = spawn('ffplay', ['-nodisp', '-autoexit', 'pipe:0'], {
-                stdio: ['pipe', 'ignore', 'ignore']
+                stdio: ['pipe', 'ignore', 'ignore'], env: speechEnvironment()
             });
             let finished = false;
             const finish = () => {
