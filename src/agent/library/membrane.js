@@ -20,13 +20,12 @@
 //   - objects marked readOnly, and what is read from them, can not be changed. That is a guard against a model
 //     "fixing" shared game data, not a security boundary: copies handed out by host functions are not covered.
 //
-// What passes bare: primitives, the language's own frozen prototypes (Object.prototype and the like, hardened by
-// lockdown), and from generated code to the host the built-in value types that only work as themselves (Date,
-// RegExp, Map, Set, typed arrays, errors).
+// What passes bare: primitives, and the language's own frozen prototypes (Object.prototype and the like, hardened
+// by lockdown). Everything else is proxied in both directions, including mutable built-ins such as Date, RegExp,
+// Map, Set, typed arrays, errors and promises: an object of generated code must never be used by the host without
+// the membrane in between.
 
 const isObject = (value) => (typeof value === 'object' && value !== null) || typeof value === 'function';
-
-const VALUE_TYPES = [Date, RegExp, Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView, Error, Object.getPrototypeOf(Uint8Array)];
 
 /** True for the prototype object of a class or constructor function. */
 function isClassPrototype(object) {
@@ -147,8 +146,9 @@ export function makeMembrane({ guarded = null, blocked = [], name = 'bot' } = {}
         if (!isObject(value)) return value;
         if (outside.reals.has(value)) return outside.reals.get(value); // the host's own, coming home
         if (inside.reals.has(value)) return value;
-        if (value instanceof Promise) return value.then(unwrap, (err) => { throw unwrap(err); });
-        if (VALUE_TYPES.some(type => value instanceof type)) return value;
+        // Never call a method (such as `then`) on a generated value here, and never hand a host function to it:
+        // that would give generated code a capability from this side of the membrane. Proxying it keeps every
+        // interaction (including awaiting a generated promise) inside the membrane.
         return proxyFor(value, inside, unwrap, wrap, false);
     }
 

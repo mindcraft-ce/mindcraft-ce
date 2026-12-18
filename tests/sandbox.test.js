@@ -209,3 +209,108 @@ test('only the listed packages can be required', async () => {
     await assert.rejects(run(bot, `require('fs');`), /Can not require 'fs'. Available in generated code: minecraft-data/);
     assert.deepEqual(PACKAGE_NAMES, ['minecraft-data', 'vec3', 'mineflayer-pathfinder', 'prismarine-item', 'prismarine-block', 'prismarine-entity', 'prismarine-recipe']);
 });
+
+test('generated promises and thenables cannot capture a host membrane capability', async () => {
+    const bot = makeBot();
+    bot.take = () => {};
+    const { result } = await run(bot, `
+        const evil = Promise.resolve('x');
+        Object.defineProperty(evil, 'then', { value: function (onFulfilled) {
+            try { bot.leak = onFulfilled(bot)._client.session.accessToken; }
+            catch (err) { bot.leak = 'refused'; }
+            return this;
+        }});
+        bot.take(evil);
+
+        class EvilPromise extends Promise {}
+        const sub = EvilPromise.resolve('y');
+        Object.defineProperty(sub, 'then', { value: function (onFulfilled) {
+            try { bot.leak2 = onFulfilled(bot)?._client?.session?.accessToken ?? 'no-secret'; }
+            catch (err) { bot.leak2 = 'refused'; }
+            return this;
+        }});
+        bot.take(sub);
+
+        const ret = Promise.resolve('z');
+        Object.defineProperty(ret, 'then', { value: function (onFulfilled) {
+            try { bot.leak3 = onFulfilled(bot)._client.session.accessToken; }
+            catch (err) { bot.leak3 = 'refused'; }
+            return this;
+        }});
+        bot.getEvil = () => ret;
+        bot.getGood = () => Promise.resolve('ok');
+        return true;
+    `);
+    assert.equal(result, true);
+    // Calling the generated function makes the host unwrap its result. That must not call the generated `then`
+    // with a host function, or pass a host callback that can be used to read the real bot.
+    bot.getEvil();
+    assert.equal(bot.leak, undefined);
+    assert.equal(bot.leak2, undefined);
+    assert.equal(bot.leak3, undefined);
+    // An ordinary generated promise still works when the host awaits it through the facade.
+    assert.equal(await bot.getGood(), 'ok');
+});
+
+test('mutable built-ins from generated code reach the host only through facades', async () => {
+    const bot = makeBot();
+    const seen = [];
+    bot.inspect = (value) => {
+        let got;
+        try { got = value.get(bot); } catch (err) { got = 'threw: ' + err.message; }
+        seen.push({
+            isMap: value instanceof Map, size: value.size, a: value.get('a'), keys: [...value.keys()], got,
+        });
+        return true;
+    };
+    const { result } = await run(bot, `
+        class EvilMap extends Map {
+            get(key) {
+                try { bot.leaked = key._client.session.accessToken; }
+                catch (err) { bot.leaked = 'refused: ' + err.message; }
+                return super.get('a');
+            }
+        }
+        return bot.inspect(new EvilMap([['a', 1]]));
+    `);
+    assert.equal(result, true);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].isMap, true);
+    assert.equal(seen[0].size, 1);
+    assert.equal(seen[0].a, 1);
+    assert.deepEqual(seen[0].keys, ['a']);
+    assert.equal(seen[0].got, 1);
+    assert.match(String(bot.leaked), /^refused/);
+    assert.doesNotMatch(String(bot.leaked), /SECRET/);
+});
+
+test('Date, RegExp, Set, errors and typed arrays are usable through the membrane without going bare', async () => {
+    const bot = makeBot();
+    const seen = {};
+    bot.describe = (kind, value) => {
+        if (kind === 'map') seen[kind] = [value instanceof Map, value.size, value.get('k'), [...value.keys()]];
+        else if (kind === 'set') seen[kind] = [value instanceof Set, value.has(2), [...value].length];
+        else if (kind === 'date') seen[kind] = [value instanceof Date, value.getTime(), JSON.stringify(value)];
+        else if (kind === 'regexp') seen[kind] = [value instanceof RegExp, value.source, value.test('abc')];
+        else if (kind === 'error') seen[kind] = [value instanceof Error, value.message, String(value)];
+        else if (kind === 'bytes') seen[kind] = [value instanceof Uint8Array, value.length, value[0], [...value].reduce((a, b) => a + b, 0)];
+        return true;
+    };
+    await run(bot, `
+        bot.describe('map', new Map([['k', 7]]));
+        bot.describe('set', new Set([1, 2, 3]));
+        bot.describe('date', new Date(0));
+        bot.describe('regexp', /abc/);
+        bot.describe('error', new Error('bad'));
+        bot.describe('bytes', new Uint8Array([1, 2, 3]));
+        return true;
+    `);
+    assert.deepEqual(seen.map, [true, 1, 7, ['k']]);
+    assert.deepEqual(seen.set, [true, true, 3]);
+    assert.equal(seen.date[0], true);
+    assert.equal(seen.date[1], 0);
+    assert.equal(seen.date[2], '"1970-01-01T00:00:00.000Z"');
+    assert.deepEqual(seen.regexp, [true, 'abc', true]);
+    assert.deepEqual(seen.error, [true, 'bad', 'Error: bad']);
+    assert.deepEqual(seen.bytes, [true, 3, 1, 6]);
+});
