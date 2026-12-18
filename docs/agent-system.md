@@ -217,9 +217,9 @@ node tests/live/agent_scenarios.js --live-model
 ```
 
 Use Node 22.13+ (tested: 22.23.3). Default tests use local stubs and no paid
-inference; discovery tests need loopback permission. Live tests need Java 21 and
-a Minecraft Java 1.21.11 jar at `server_data/local-test/server.jar`, or set
-`MC_TEST_SERVER_JAR`/`MC_TEST_JAVA`. Tests create separate worlds ignored by Git,
+inference; discovery tests need loopback permission. Live tests need Java 25 and
+a Minecraft Java 26.1.2 jar at `server_data/local-test/server.jar`, or set
+`MC_TEST_SERVER_JAR`/`MC_TEST_JAVA`, and `MC_TEST_VERSION` for a jar of another version. Tests create separate worlds ignored by Git,
 and each start clears away the worlds of runs over an hour old, keeping what the
 scripts wrote there (results, replies, the agent's log); `MC_TEST_KEEP_WORLDS=1`
 keeps them whole.

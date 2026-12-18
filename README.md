@@ -118,7 +118,7 @@ See [docs/cartography.md](docs/cartography.md) for per-bot settings and how rout
 # Getting Started
 ## Requirements
 
-- [Minecraft Java Edition](https://www.minecraft.net/en-us/store/minecraft-java-bedrock-edition-pc) (up to and including v1.21.11)
+- [Minecraft Java Edition](https://www.minecraft.net/en-us/store/minecraft-java-bedrock-edition-pc) (up to and including 26.1.2)
 - [Node.js Installed](https://nodejs.org/) (use Node 22, v22.13 or newer. `nvm use` selects the configured version)
 - An available model from a [supported provider](#model-customization). The default profile uses Andy API; local Ollama and LM Studio are also supported. Provider credentials are needed only when your chosen service requires them.
 

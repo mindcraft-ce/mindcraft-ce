@@ -198,6 +198,6 @@ npm test                                     # all unit tests; fair play's are i
 node tests/live/fairplay_scenarios.js        # the whole stack on a real server, no model calls
 ```
 
-The live test needs Java and `MC_TEST_SERVER_JAR` pointing at a Minecraft 1.21.11 server jar. It starts its
+The live test needs Java 25 and `MC_TEST_SERVER_JAR` pointing at a Minecraft 26.1.2 server jar. It starts its
 own throwaway server on the live stage (`tests/live/stage.js`), builds each scene from the server console, and
 makes no model calls.

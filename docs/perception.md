@@ -89,7 +89,7 @@ Edition, so a change in the game's data is met in that one file.
 Its unit tests are in `tests/perception/`, and the edition seam's in `tests/edition/`, on small worlds built by
 hand (`tests/helpers/fixture_world.js`); `perception_imports.test.js` fails when a file here imports anything but
 the edition seam. `npm test` runs every `tests/**/*.test.js`.
-`node tests/live/perception_smoke.js` runs perception on a real 1.21.11 server: it needs
+`node tests/live/perception_smoke.js` runs perception on a real 26.1.2 server: it needs
 `MC_TEST_SERVER_JAR`, and makes no model calls. It is written on the live stage (`tests/live/stage.js`), which
 starts the server and builds a scene from its console through methods that say what to build, not how an
 edition's console writes it. Today the stage has Java Edition; a stage for another edition gives the same

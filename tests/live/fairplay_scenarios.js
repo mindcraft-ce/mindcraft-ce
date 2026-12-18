@@ -1,6 +1,6 @@
 // Live fair-play scenarios against a real server (no model calls, free to run).
 //   node tests/live/fairplay_scenarios.js [--port=55922] [--mindserver-port=8093]
-// Needs a Minecraft Java server jar: set MC_TEST_SERVER_JAR, MC_TEST_VERSION when it isn't 1.21.11, and
+// Needs a Minecraft Java server jar: set MC_TEST_SERVER_JAR, MC_TEST_VERSION when it isn't 26.1.2, and
 // MC_TEST_JAVA when Java isn't where the fixture looks for it. It runs on the stage (stage.js).
 //
 // The unit tests check each rule on hand-built worlds. These check the whole thing put together the way
