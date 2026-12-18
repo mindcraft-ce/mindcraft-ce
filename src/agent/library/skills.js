@@ -3862,6 +3862,9 @@ export function startDoorInterval(bot) {
     return doorCheckInterval;
 }
 
+// How long a /tp is given to move the bot.
+const TELEPORT_WAIT_MS = 2000;
+
 export async function goToPosition(bot, x, y, z, min_distance=2) {
     assertActionOwner(bot);
     /**
@@ -3882,6 +3885,17 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
     }
     if (modeIsOn(bot, 'cheat')) {
         bot.chat('/tp @s ' + x + ' ' + y + ' ' + z);
+        // The bot stays where it is until the server moves it, a tick or more later. A teleport refused (no
+        // permission, a bad position) never moves it at all.
+        const target = new Vec3(x, y, z);
+        const there = () => bot.entity.position.distanceTo(target) <= Math.max(min_distance, 1);
+        const until = Date.now() + TELEPORT_WAIT_MS;
+        while (!there() && Date.now() < until && !bot.interrupt_code)
+            await new Promise(resolve => setTimeout(resolve, 50));
+        if (!there()) {
+            if (!bot.interrupt_code) log(bot, `Sent /tp to ${x}, ${y}, ${z}, but the bot did not move there.`);
+            return false;
+        }
         log(bot, `Teleported to ${x}, ${y}, ${z}.`);
         return true;
     }
