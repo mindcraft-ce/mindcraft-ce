@@ -4,6 +4,7 @@ import settings from '../settings.js';
 import convoManager from '../conversation.js';
 import { routeOrNull } from '../library/route_travel.js';
 import { serverProxy } from '../mindserver_proxy.js';
+import { toolResult } from '../tool_result.js';
 
 
 function runAsAction (actionFn, resume = false, timeout = -1) {
@@ -268,14 +269,26 @@ export const actionsList = [
     },
     {
         name: '!collectBlocks',
-        description: 'Collect the nearest blocks of a given type.',
+        description: 'Mine and collect the nearest blocks of a given type using the best available tool.',
         params: {
-            'type': { type: 'BlockName', description: 'The block type to collect.' },
+            'type': { type: 'BlockName', description: 'The block type to mine and collect.' },
             'num': { type: 'int', description: 'The number of blocks to collect.', domain: [1, Number.MAX_SAFE_INTEGER] }
         },
         perform: runAsAction(async (agent, type, num) => {
             return await skills.collectBlockResult(agent.bot, type, num);
         }, false, 10) // 10 minute timeout
+    },
+    {
+        name: '!breakBlockAt',
+        description: 'Mine/break the single block at the exact x, y, z coordinates, equipping the best available tool. Use this for a specific block; use collectBlocks to gather blocks of a type.',
+        params: {
+            'x': { type: 'int', description: 'x coordinate of the block to break', domain: [-30000000, 30000000] },
+            'y': { type: 'int', description: 'y coordinate of the block to break', domain: [-64, 320] },
+            'z': { type: 'int', description: 'z coordinate of the block to break', domain: [-30000000, 30000000] }
+        },
+        perform: runAsAction(async (agent, x, y, z) => {
+            return await skills.breakBlockAt(agent.bot, x, y, z);
+        }, false, 10)
     },
     {
         name: '!craftRecipe',
@@ -406,6 +419,9 @@ export const actionsList = [
             'selfPrompt': { type: 'string', description: 'The goal prompt.' },
         },
         perform: async function (agent, prompt) {
+            if (agent.prompter?.use_brain) {
+                return 'Self-prompting goals are not used in Brain mode; use Brain goals and tasks instead.';
+            }
             if (convoManager.inConversation()) {
                 agent.self_prompter.setPromptPaused(prompt);
             }
@@ -529,13 +545,16 @@ export const actionsList = [
     },
     {
         name: '!useOn',
-        description: 'Use (right click) the given tool on the nearest target of the given type.',
+        description: 'Right-click/interact with an item on the nearest target (for example: bucket on water, hoe on dirt, seeds on farmland, shears on a sheep, flint_and_steel on a block). This does NOT break or mine blocks; use collectBlocks or breakBlockAt to mine.',
         params: {
-            'tool_name': { type: 'string', description: 'Name of the tool to use, or "hand" for no tool.' },
+            'tool_name': { type: 'string', description: 'Name of the item to right-click with, or "hand" for no item.' },
             'target': { type: 'string', description: 'The target as an entity type, block type, or "nothing" for no target.' }
         },
         perform: runAsAction(async (agent, tool_name, target) => {
-            return await skills.useToolOn(agent.bot, tool_name, target);
+            const outcome = {};
+            const ok = await skills.useToolOn(agent.bot, tool_name, target, null, outcome);
+            if (!ok) return false;
+            return outcome.progressed ? toolResult('ok', '', null, { progressed: true }) : true;
         })
     },
 ];
