@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
-index b38bd30..cbf6a02 100644
+index b38bd30..f474f2d 100644
 --- a/node_modules/mineflayer-pathfinder/index.js
 +++ b/node_modules/mineflayer-pathfinder/index.js
 @@ -14,6 +14,7 @@ const interactableBlocks = require('./lib/interactable.json')
@@ -786,7 +786,7 @@ index b38bd30..cbf6a02 100644
              })
          }
  
-@@ -512,63 +1044,122 @@ function inject (bot) {
+@@ -512,21 +1044,43 @@ function inject (bot) {
      // Handle block placement
      // TODO: sneak when placing or make sure the block is not interactive
      if (placing || nextPoint.toPlace.length > 0) {
@@ -832,10 +832,7 @@ index b38bd30..cbf6a02 100644
          })
          return
        }
--      const block = stateMovements.getScaffoldingItem()
-+      const block = stateMovements.getScaffoldingItem(new Vec3(placingBlock.x + placingBlock.dx, placingBlock.y + placingBlock.dy, placingBlock.z + placingBlock.dz))
-       if (!block) {
-         resetPath('no_scaffolding_blocks')
+@@ -536,39 +1090,76 @@ function inject (bot) {
          return
        }
        if (bot.pathfinder.LOSWhenPlacingBlocks && placingBlock.y === bot.entity.position.floored().y - 1 && placingBlock.dy === 0) {
@@ -1300,7 +1297,7 @@ index 0b8b9de..c3c1775 100644
        // otherwise chaining waypoints does not work properly.
        setTimeout(() => {
 diff --git a/node_modules/mineflayer-pathfinder/lib/movements.js b/node_modules/mineflayer-pathfinder/lib/movements.js
-index a7e3505..3ba0f12 100644
+index a7e3505..77f2d0f 100644
 --- a/node_modules/mineflayer-pathfinder/lib/movements.js
 +++ b/node_modules/mineflayer-pathfinder/lib/movements.js
 @@ -23,11 +23,20 @@ class Movements {
@@ -1376,35 +1373,37 @@ index a7e3505..3ba0f12 100644
      this.emptyBlocks = new Set()
  
      this.replaceables = new Set()
-@@ -71,10 +109,23 @@ class Movements {
+@@ -71,10 +109,29 @@ class Movements {
      if (registry.blocksByName.void_air) this.replaceables.add(registry.blocksByName.void_air.id)
      this.replaceables.add(registry.blocksByName.water.id)
      this.replaceables.add(registry.blocksByName.lava.id)
--
--    this.scafoldingBlocks = []
--    this.scafoldingBlocks.push(registry.itemsByName.dirt.id)
--    this.scafoldingBlocks.push(registry.itemsByName.cobblestone.id)
 +    this.lavaId = registry.blocksByName.lava.id
-+
-+    // Plain full blocks, cheapest first. A bot rarely has a stack of one kind, so it takes whatever common
-+    // building block it carries. Blocks that fall (sand, gravel) are only placed where something holds them up.
-+    const scaffoldNames = ['dirt', 'cobblestone', 'cobbled_deepslate', 'netherrack', 'coarse_dirt', 'rooted_dirt',
-+      'stone', 'deepslate', 'andesite', 'diorite', 'granite', 'tuff', 'calcite', 'blackstone', 'basalt',
-+      'end_stone', 'mud', 'packed_mud', 'moss_block', 'sandstone', 'red_sandstone', 'stone_bricks', 'bricks',
-+      'sand', 'red_sand', 'gravel']
+ 
++    // What the bot builds bridges and pillars with: dirt and cobblestone, which it gathers by the stack and needs
++    // for nothing else. An empty list means no building at all.
+     this.scafoldingBlocks = []
+     this.scafoldingBlocks.push(registry.itemsByName.dirt.id)
+     this.scafoldingBlocks.push(registry.itemsByName.cobblestone.id)
++    // With scaffoldWithBuildingBlocks on, also the other common full blocks after them, cheapest first, for a
++    // bot that has no stack of either. Off by default: these are what crafting and building take (planks for a
++    // crafting table, logs, glass), and a bridge would spend them without a word. No blocks that fall (sand,
++    // gravel): one can only be placed where something holds it up, which the search can't count on.
++    this.scaffoldWithBuildingBlocks = false
++    const buildingNames = ['cobbled_deepslate', 'netherrack', 'coarse_dirt', 'rooted_dirt', 'stone', 'deepslate',
++      'andesite', 'diorite', 'granite', 'tuff', 'calcite', 'blackstone', 'basalt', 'end_stone', 'mud', 'packed_mud',
++      'moss_block', 'sandstone', 'red_sandstone', 'stone_bricks', 'bricks']
 +    for (const item of registry.itemsArray) {
-+      if (item.name.endsWith('_planks')) scaffoldNames.push(item.name)
++      if (item.name.endsWith('_planks')) buildingNames.push(item.name)
 +    }
-+    scaffoldNames.push('glass')
++    buildingNames.push('glass')
 +    for (const item of registry.itemsArray) {
-+      if (/_(log|stem)$/.test(item.name) && !item.name.startsWith('stripped_')) scaffoldNames.push(item.name)
++      if (/_(log|stem)$/.test(item.name) && !item.name.startsWith('stripped_')) buildingNames.push(item.name)
 +    }
-+    this.scafoldingBlocks = scaffoldNames.filter(name => registry.itemsByName[name]).map(name => registry.itemsByName[name].id)
-+    this.fallingItems = new Set(['sand', 'red_sand', 'gravel'].filter(n => registry.itemsByName[n]).map(n => registry.itemsByName[n].id))
++    this.buildingBlocks = buildingNames.filter(name => registry.itemsByName[name]).map(name => registry.itemsByName[name].id)
  
      const Block = require('prismarine-block')(bot.registry)
      this.fences = new Set()
-@@ -92,13 +143,15 @@ class Movements {
+@@ -92,13 +149,15 @@ class Movements {
        }
      })
      registry.blocksArray.forEach(block => {
@@ -1422,7 +1421,7 @@ index a7e3505..3ba0f12 100644
  
      this.exclusionAreasStep = []
      this.exclusionAreasBreak = []
-@@ -107,6 +160,16 @@ class Movements {
+@@ -107,6 +166,16 @@ class Movements {
      this.maxDropDown = 4
      this.infiniteLiquidDropdownDistance = true
  
@@ -1439,7 +1438,7 @@ index a7e3505..3ba0f12 100644
      this.entityIntersections = {}
    }
  
-@@ -137,10 +200,29 @@ class Movements {
+@@ -137,10 +206,37 @@ class Movements {
      return weight
    }
  
@@ -1461,30 +1460,34 @@ index a7e3505..3ba0f12 100644
 +    return !!item && reserved.get(item.name) > Date.now()
 +  }
 +
++  // The kinds of item to build with, in the order they are used. The search counts them (countScaffoldingItems)
++  // and the executor places them (getScaffoldingItem) from this one list, so it never plans a bridge out of
++  // blocks it then won't place.
++  scaffoldingItemIds () {
++    if (!this.scaffoldWithBuildingBlocks || this.scafoldingBlocks.length === 0) return this.scafoldingBlocks
++    return [...this.scafoldingBlocks, ...this.buildingBlocks.filter(id => !this.scafoldingBlocks.includes(id))]
++  }
++
    countScaffoldingItems () {
      let count = 0
      const items = this.bot.inventory.items()
-     for (const id of this.scafoldingBlocks) {
+-    for (const id of this.scafoldingBlocks) {
++    for (const id of this.scaffoldingItemIds()) {
 +      if (this.reservedItem(id)) continue
        for (const j in items) {
          const item = items[j]
          if (item.type === id) count += item.count
-@@ -149,9 +231,13 @@ class Movements {
-     return count
-   }
+@@ -151,7 +247,8 @@ class Movements {
  
--  getScaffoldingItem () {
-+  // pos: where the block will go. A falling block is only picked when the block under pos is solid.
-+  getScaffoldingItem (pos) {
-+    const supported = !pos || this.getBlock(pos, 0, -1, 0).physical
+   getScaffoldingItem () {
      const items = this.bot.inventory.items()
-     for (const id of this.scafoldingBlocks) {
-+      if (!supported && this.fallingItems.has(id)) continue
+-    for (const id of this.scafoldingBlocks) {
++    for (const id of this.scaffoldingItemIds()) {
 +      if (this.reservedItem(id)) continue
        for (const j in items) {
          const item = items[j]
          if (item.type === id) return item
-@@ -215,8 +301,27 @@ class Movements {
+@@ -215,8 +312,27 @@ class Movements {
      return this.entityIntersections[`${x},${y},${z}`] ?? 0
    }
  
@@ -1512,7 +1515,7 @@ index a7e3505..3ba0f12 100644
      if (!b) {
        return {
          replaceable: false,
-@@ -230,31 +335,119 @@ class Movements {
+@@ -230,31 +346,119 @@ class Movements {
        }
      }
      b.climbable = this.climbables.has(b.type)
@@ -1637,7 +1640,7 @@ index a7e3505..3ba0f12 100644
        // false if next to liquid
        if (this.getBlock(block.position, 0, 1, 0).liquid) return false
        if (this.getBlock(block.position, -1, 0, 0).liquid) return false
-@@ -265,7 +458,8 @@ class Movements {
+@@ -265,7 +469,8 @@ class Movements {
  
      if (this.dontMineUnderFallingBlock) {
        // TODO: Determine if there are other blocks holding the entity up
@@ -1647,7 +1650,7 @@ index a7e3505..3ba0f12 100644
          return false
        }
      }
-@@ -279,12 +473,30 @@ class Movements {
+@@ -279,12 +484,30 @@ class Movements {
     * @param {[]} toBreak
     * @returns {number}
     */
@@ -1680,7 +1683,7 @@ index a7e3505..3ba0f12 100644
      toBreak.push(block.position)
  
      if (block.physical) cost += this.getNumEntitiesAt(block.position, 0, 1, 0) * this.entityCost // Add entity cost if there is an entity above (a breakable block) that will fall
-@@ -330,7 +542,7 @@ class Movements {
+@@ -330,7 +553,7 @@ class Movements {
          }
          cost += this.exclusionPlace(blockD)
          toPlace.push({ x: node.x, y: node.y - 1, z: node.z, dx: dir.x, dy: 0, dz: dir.z, returnPos: new Vec3(node.x, node.y, node.z) })
@@ -1689,7 +1692,7 @@ index a7e3505..3ba0f12 100644
        }
  
        if (!blockC.replaceable) {
-@@ -340,15 +552,14 @@ class Movements {
+@@ -340,15 +563,14 @@ class Movements {
        }
        cost += this.exclusionPlace(blockC)
        toPlace.push({ x: node.x + dir.x, y: node.y - 1, z: node.z + dir.z, dx: 0, dy: 1, dz: 0 })
@@ -1709,7 +1712,7 @@ index a7e3505..3ba0f12 100644
      if (cost > 100) return
      cost += this.safeOrBreak(blockH, toBreak)
      if (cost > 100) return
-@@ -379,41 +590,83 @@ class Movements {
+@@ -379,41 +601,83 @@ class Movements {
          cost += this.exclusionBreak(blockD)
          toBreak.push(blockD.position)
        }
@@ -1798,7 +1801,7 @@ index a7e3505..3ba0f12 100644
      cost1 += this.safeOrBreak(blockB1, toBreak1)
      cost1 += this.safeOrBreak(blockC1, toBreak1)
      if (blockD1.height - block0.height > 1.2) cost1 += this.safeOrBreak(blockD1, toBreak1)
-@@ -423,10 +676,16 @@ class Movements {
+@@ -423,10 +687,16 @@ class Movements {
      const blockB2 = this.getBlock(node, dir.x, y + 1, 0)
      const blockC2 = this.getBlock(node, dir.x, y, 0)
      const blockD2 = this.getBlock(node, dir.x, y - 1, 0)
@@ -1815,7 +1818,7 @@ index a7e3505..3ba0f12 100644
      if (cost1 < cost2) {
        cost += cost1
        toBreak.push(...toBreak1)
-@@ -436,6 +695,19 @@ class Movements {
+@@ -436,6 +706,19 @@ class Movements {
      }
      if (cost > 100) return
  
@@ -1835,7 +1838,7 @@ index a7e3505..3ba0f12 100644
      cost += this.safeOrBreak(this.getBlock(node, dir.x, y, dir.z), toBreak)
      if (cost > 100) return
      cost += this.safeOrBreak(this.getBlock(node, dir.x, y + 1, dir.z), toBreak)
-@@ -445,21 +717,30 @@ class Movements {
+@@ -445,21 +728,30 @@ class Movements {
  
      const blockD = this.getBlock(node, dir.x, -1, dir.z)
      if (y === 1) { // Case jump up by 1
@@ -1868,7 +1871,7 @@ index a7e3505..3ba0f12 100644
      let blockLand = this.getBlock(node, dir.x, -2, dir.z)
      while (blockLand.position && blockLand.position.y > this.bot.game.minY) {
        if (blockLand.liquid && blockLand.safe) return blockLand
-@@ -530,7 +811,7 @@ class Movements {
+@@ -530,7 +822,7 @@ class Movements {
      let cost = 1 // move cost
      const toBreak = []
      const toPlace = []
@@ -1877,7 +1880,7 @@ index a7e3505..3ba0f12 100644
      if (cost > 100) return
  
      if (!block1.climbable) {
-@@ -546,7 +827,7 @@ class Movements {
+@@ -546,7 +838,7 @@ class Movements {
  
        cost += this.exclusionPlace(block1)
        toPlace.push({ x: node.x, y: node.y - 1, z: node.z, dx: 0, dy: 1, dz: 0, jump: true })
@@ -1886,7 +1889,7 @@ index a7e3505..3ba0f12 100644
      }
  
      if (cost > 100) return
-@@ -554,6 +835,46 @@ class Movements {
+@@ -554,6 +846,46 @@ class Movements {
      neighbors.push(new Move(node.x, node.y + 1, node.z, node.remainingBlocks - toPlace.length, cost, toBreak, toPlace))
    }
  
@@ -1933,7 +1936,7 @@ index a7e3505..3ba0f12 100644
    // Jump up, down or forward over a 1 block gap
    getMoveParkourForward (node, dir, neighbors) {
      const block0 = this.getBlock(node, 0, -1, 0)
-@@ -562,6 +883,7 @@ class Movements {
+@@ -562,6 +894,7 @@ class Movements {
        !this.getBlock(node, dir.x, 0, dir.z).safe ||
        !this.getBlock(node, dir.x, 1, dir.z).safe) return
      if (this.getBlock(node, 0, 0, 0).liquid) return // cant jump from water
@@ -1941,7 +1944,7 @@ index a7e3505..3ba0f12 100644
  
      let cost = 1
  
-@@ -576,7 +898,21 @@ class Movements {
+@@ -576,7 +909,21 @@ class Movements {
  
      const maxD = this.allowSprinting ? 4 : 2
  
@@ -1963,7 +1966,7 @@ index a7e3505..3ba0f12 100644
        const dx = dir.x * d
        const dz = dir.z * d
        const blockA = this.getBlock(node, dx, 2, dz)
-@@ -587,17 +923,19 @@ class Movements {
+@@ -587,17 +934,19 @@ class Movements {
        if (blockC.safe) cost += this.getNumEntitiesAt(blockC.position, 0, 0, 0) * this.entityCost
  
        if (ceilingClear && blockB.safe && blockC.safe && blockD.physical) {
@@ -1985,7 +1988,7 @@ index a7e3505..3ba0f12 100644
            break
          }
        } else if ((ceilingClear || d === 2) && blockB.safe && blockC.safe && blockD.safe && floorCleared) {
-@@ -606,7 +944,7 @@ class Movements {
+@@ -606,7 +955,7 @@ class Movements {
          if (blockE.physical) {
            cost += this.exclusionStep(blockD)
            cost += this.getNumEntitiesAt(blockD.position, 0, 0, 0) * this.entityCost
@@ -1994,7 +1997,7 @@ index a7e3505..3ba0f12 100644
          }
          floorCleared = floorCleared && !blockE.physical
        } else if (!blockB.safe || !blockC.safe) {
-@@ -655,9 +993,68 @@ class Movements {
+@@ -655,9 +1004,68 @@ class Movements {
  
      this.getMoveDown(node, neighbors)
      this.getMoveUp(node, neighbors)
