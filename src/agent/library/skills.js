@@ -1884,13 +1884,14 @@ export async function attackEntity(bot, entity, kill=true) {
     return true;
 }
 
-export async function defendSelf(bot, range=9, retreat_health=0) {
+export async function defendSelf(bot, range=9, retreat_health=0, target=null) {
     assertActionOwner(bot);
     /**
      * Defend yourself from all nearby hostile mobs until there are no more.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {number} range, the range to look for mobs. Defaults to 8.
      * @param {number} retreat_health, stop fighting if health, out of 20, drops below this. Defaults to 0, which fights to the end.
+     * @param {Entity} target, an enemy to fight first, even beyond the range. Defaults to null: the nearest within range.
      * @returns {Promise<boolean>} true if the bot found any enemies and has killed them, false if no entities were found.
      * @example
      * await skills.defendSelf(bot);
@@ -1901,7 +1902,14 @@ export async function defendSelf(bot, range=9, retreat_health=0) {
     let attacked = false;
     // CE leaves creepers to the self-defense reflex's retreat; far cubes are ignored unless they hurt the bot.
     const shouldFight = entity => mc.isHostile(entity) && entity.name !== 'creeper' && !farCube(bot, entity) && mayAttack(bot, entity);
-    let enemy = world.getNearestEntityWhere(bot, shouldFight, range);
+    // the target it was given, for as long as it is alive, known and within a fight's reach; then the nearest in range
+    const nextEnemy = () => {
+        if (target && entityAlive(bot, target) && shouldFight(target)
+            && bot.entity.position.distanceTo(target.position) <= Math.max(range, attackRange(bot))) return target;
+        target = null;
+        return world.getNearestEntityWhere(bot, shouldFight, range);
+    };
+    let enemy = nextEnemy();
     while (enemy) {
         if (retreat_health && bot.health < retreat_health) {
             await bot.pvp.stop();
@@ -1925,7 +1933,7 @@ export async function defendSelf(bot, range=9, retreat_health=0) {
         bot.pvp.attack(enemy);
         attacked = true;
         await new Promise(resolve => setTimeout(resolve, 500));
-        enemy = world.getNearestEntityWhere(bot, shouldFight, range);
+        enemy = nextEnemy();
         if (bot.interrupt_code) {
             await bot.pvp.stop();
             return false;

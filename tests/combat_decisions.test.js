@@ -75,3 +75,31 @@ test('with self_preservation off, self_defense backs away from a creeper, whiche
         }
     }
 });
+
+// The bot's pvp plugin, standing in for a fight: the mob it is told to attack dies at once.
+function fights(bot, mobs) {
+    const fought = [];
+    bot.pvp = {
+        target: undefined,
+        attack(entity) {
+            fought.push(entity.name);
+            entity.isValid = false;
+            mobs.splice(mobs.indexOf(entity), 1);
+            delete bot.entities[entity.id];
+        },
+        stop() { this.target = undefined; return Promise.resolve(); },
+    };
+    bot.pathfinder.goto = () => Promise.resolve();
+    return fought;
+}
+
+test('with aggression on, an archer 12 blocks off with an easy way to it is the one fought', async () => {
+    const mobs = [mob(1, 'skeleton', 12)];
+    const { agent, bot } = scene({ mobs, on: ['self_preservation', 'self_defense', 'aggression'] });
+    const fought = fights(bot, mobs);
+    const plan = await combat.decide(agent);
+    assert.equal(plan?.owner, 'aggression');
+    await plan.run();
+    assert.deepEqual(fought, ['skeleton']);
+    assert.match(bot.output, /Successfully defended self/);
+});

@@ -242,11 +242,13 @@ export const combat = {
             }
             return null;
         }
-        if (clear) {
+        // the enemy chosen here is the one fought, wherever it is: defendSelf takes it as its target, and after it
+        // what else is within reach. Only by a way that is a walk (path_clear): what has no such way to it is got
+        // away from, or left
+        if (path_clear) {
             const cornered = Date.now() <= combat.cornered_until;
             return { owner: 'aggression', message: `Fighting ${enemy.name}!`, run: async () => {
-                // (y2e) as far as the one there is a way to, and no further: the next is looked at when this is done
-                await skills.defendSelf(agent.bot, Math.max(8, Math.min(seek, Math.ceil(bot.entity.position.distanceTo(enemy.position)) + 1)), cornered ? 0 : skills.RETREAT_HEALTH);
+                await skills.defendSelf(agent.bot, seek, cornered ? 0 : skills.RETREAT_HEALTH, enemy);
                 combat.action = null; // whatever runs next is new, even the same action given again
             } };
         }
