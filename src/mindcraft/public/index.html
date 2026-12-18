@@ -758,7 +758,8 @@
             <div id="settingsFields"></div>
         </div>
         <div class="dialog-foot">
-            <button id="saveProfileBtn" style="margin-right: auto" title="Download file with agent's name, model, and prompts">Save profile</button>
+            <button id="saveProfileBtn" title="Download file with agent's name, model, and prompts">Save profile</button>
+            <span class="status" id="settingsStatus"></span>
             <button id="discardSettingsBtn">Discard changes</button>
             <button id="applyOnlyBtn" disabled hidden title="Keep the changes for when it is next connected">Apply</button>
             <button class="primary" id="applySettingsBtn" disabled>Apply and restart</button>
@@ -1005,13 +1006,18 @@
         function toggleView(n) {
             const agent = currentAgents.find(a => a.name === n);
             if (!agent) return;
-            agent.view_on = !agent.view_on;
-            if (!agent.view_on) {
+            const on = agent.view_on = !agent.view_on;
+            if (!on) {
                 if (views[n]?.url) URL.revokeObjectURL(views[n].url);
                 delete views[n];
             }
-            socket.emit('set-view', n, agent.view_on);
             applyView(n);
+            agentRequest('set-view', n, on).then(res => {
+                if (res?.success !== false) return;
+                // turned down: the view goes back to how the MindServer still has it
+                const now = currentAgents.find(a => a.name === n);
+                if (now?.view_on === on) { now.view_on = !on; applyView(n); }
+            });
         }
 
         function cardHTML(agent) {
@@ -1217,12 +1223,12 @@
         // every shown agent in the game stops what it is doing and stands still, as the hand on its card does
         function stayAllAgents() { shownAgents().filter(a => a.in_game).forEach(a => stayAgent(a.name)); }
         function restartAllAgents() { shownAgents().filter(a => a.in_game || a.socket_connected).forEach(a => restartAgent(a.name)); }
-        function disconnectAllAgents() { shownAgents().forEach(a => socket.emit('stop-agent', a.name)); }
+        function disconnectAllAgents() { shownAgents().forEach(a => disconnectAgent(a.name)); }
         function removeAllAgents() {
             const agents = shownAgents();
             if (!agents.length) return;
             const what = filterText() ? `${agents.length} agent${agents.length === 1 ? '' : 's'} (${agents.map(a => a.name).join(', ')})` : `all ${agents.length} agents`;
-            if (confirm(`Remove ${what}? Their processes stop and they leave this page.`)) agents.forEach(a => socket.emit('destroy-agent', a.name));
+            if (confirm(`Remove ${what}? Their processes stop and they leave this page.`)) agents.forEach(a => agentRequest('destroy-agent', a.name));
         }
         // one message to every agent in the game that the filter leaves
         function sendToAll() {
@@ -1410,7 +1416,14 @@
 
         function toggleAutosave(box) {
             if (!sessionState.name) { box.checked = false; return; }
-            socket.emit('set-autosave', box.checked);
+            socket.emit('set-autosave', box.checked, (res) => {
+                if (res?.success !== false) return; // the MindServer sends the new session status
+                // turned down: the box goes back to how the session is, and says why beside it
+                drawSession();
+                const saved = byId('savedText');
+                saved.textContent = saved.title = res.error || 'Autosave was not changed.';
+                saved.classList.add('error');
+            });
         }
 
         function openEndDialog() {
@@ -1836,19 +1849,28 @@
             el.textContent = el.title = error || 'The MindServer turned this down.';
             el.classList.add('error');
         }
-        function restartAgent(n) { socket.emit('restart-agent', n); }
-        function disconnectAgent(n) { socket.emit('stop-agent', n); }
+        // a request about one agent, answered with {success} or {success: false, error}. The MindServer turns one
+        // down while a session is saved or loaded, or while that agent is being made or removed
+        function agentRequest(event, n, ...args) {
+            return new Promise(resolve => socket.emit(event, n, ...args, (res) => {
+                if (res?.success === false) showRefusal(n, res.error);
+                resolve(res);
+            }));
+        }
+        function restartAgent(n) { agentRequest('restart-agent', n); }
+        function disconnectAgent(n) { agentRequest('stop-agent', n); }
         function startAgent(n, btn) {
             if (btn) { btn.disabled = true; btn.title = 'Joining…'; }
-            socket.emit('start-agent', n);
+            const tryAgain = () => { if (btn?.isConnected) { btn.disabled = false; btn.title = 'Connect'; } };
+            agentRequest('start-agent', n).then(res => { if (res?.success === false) tryAgain(); });
             // the card is redrawn when it joins. if it never does, let it be tried again
             setTimeout(() => {
                 const a = currentAgents.find(x => x.name === n);
-                if (btn?.isConnected && a && !a.in_game && !a.socket_connected) { btn.disabled = false; btn.title = 'Connect'; }
+                if (a && !a.in_game && !a.socket_connected) tryAgain();
             }, 10000);
         }
         function removeAgent(n) {
-            if (confirm(`Remove ${n}? Its process stops and it leaves this page.`)) socket.emit('destroy-agent', n);
+            if (confirm(`Remove ${n}? Its process stops and it leaves this page.`)) agentRequest('destroy-agent', n);
         }
         function confirmShutdown() {
             if (confirm('Shut down? This stops all agents and the mindserver.')) socket.emit('shutdown');
@@ -2501,6 +2523,8 @@
             const offline = settingsAgentOffline();
             byId('applyOnlyBtn').hidden = !offline;
             byId('applySettingsBtn').textContent = offline ? 'Apply and start' : 'Apply and restart';
+            byId('settingsStatus').textContent = '';
+            byId('settingsStatus').classList.remove('error');
             settingsDialog.showModal();
         }
         byId('discardSettingsBtn').addEventListener('click', () => {
@@ -2510,8 +2534,17 @@
         function applySettings(start) {
             if (!settingsAgent) return;
             const edited = { profile: readProfileForm(), load_memory: originalSettings?.load_memory ?? settingsSpec.load_memory.default, ...readForm('agent-') };
-            socket.emit('set-agent-settings', settingsAgent, edited, { start });
-            settingsDialog.close();
+            const status = byId('settingsStatus');
+            status.textContent = 'Applying…';
+            status.classList.remove('error');
+            byId('applySettingsBtn').disabled = byId('applyOnlyBtn').disabled = true;
+            // closed only once the MindServer has taken the settings. Turned down, the dialog stays as it was, with why
+            socket.emit('set-agent-settings', settingsAgent, edited, { start }, (res) => {
+                if (res?.success) { status.textContent = ''; settingsDialog.close(); return; }
+                status.textContent = res?.error || 'Not applied.';
+                status.classList.add('error');
+                onSettingsInput();
+            });
         }
         // the profile as it is in the dialog, changes not yet applied included, as a file that Upload profile reads
         byId('saveProfileBtn').addEventListener('click', () => {
