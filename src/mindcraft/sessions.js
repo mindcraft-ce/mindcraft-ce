@@ -199,7 +199,11 @@ export function saveSession({ name, agents = [], world = null, conversations = {
         const working = agentDir(dirs.bots, agent.name), saved = agentDir(path.join(dir, 'bots'), agent.name);
         const working_stat = lstatOrNull(working);
         if (working_stat) syncDir(working, saved);
-        else mkdirSync(saved, { recursive: true });
+        else {
+            // A missing working folder must not leave stale files from an earlier save behind.
+            rmSync(saved, { recursive: true, force: true });
+            mkdirSync(saved, { recursive: true });
+        }
     }
     // an agent that is no longer in the session is no longer in its save
     const kept = new Set(agents.map(agent => agent.name));
@@ -277,9 +281,10 @@ export function validateSession(name) {
             throw new Error(`Session ${name} has a profile name that does not match agent ${agent.name}.`);
         const saved = path.join(dir, 'bots', agent.name);
         const savedStat = lstatOrNull(saved);
-        if (savedStat) {
-            if (!savedStat.isDirectory()) throw new Error(`Session ${name} has an invalid folder for agent ${agent.name}.`);
+        if (!savedStat || !savedStat.isDirectory()) {
+            throw new Error(`Session ${name} has no saved folder for agent ${agent.name}.`);
         }
+        validateTree(saved);
         const working = path.join(dirs.bots, agent.name);
         if (lstatOrNull(working)) validateTree(working);
     }

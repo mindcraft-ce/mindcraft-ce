@@ -38,10 +38,12 @@ const state = {
     destroyed: [],
     destroyHook: null,
     restoreFailure: null,
+    failCreateName: null,
 };
 const control = {
     async createAgent(settings, options = {}) {
         const name = settings.profile.name;
+        if (state.failCreateName === name) throw new Error('create exploded');
         state.created.push({ name, options, settings: JSON.parse(JSON.stringify(settings)) });
         const token = tokens.get(name) ?? `hardening-token-${name}-${++tokenCounter}`;
         tokens.set(name, token);
@@ -88,7 +90,8 @@ after(async () => {
 test('protected HTML routes reject encoded and double-slash bypasses; item assets are gated and traversal-safe', async () => {
     mindserver.registerAgent(settingsFor('AssetBot'), 3301, 'asset-token');
     for (const route of ['/history%2Ehtml', '/firehose%2Ehtml', '/%68istory.html', '/./history.html',
-        '/%2e/history.html', '//history.html', '//firehose.html']) {
+        '/%2e/history.html', '//history.html', '//firehose.html',
+        '/.%5chistory.html', '/%2e%5chistory.html', '/history.html.', '/history.html%20', '/history.html::$DATA']) {
         const res = await fetch(ORIGIN + route, { redirect: 'manual' });
         assert.equal(res.status, 401, `${route} without auth must be refused`);
     }
@@ -136,9 +139,10 @@ test('create-agent, registerAgent and socket payloads reject traversal, prototyp
         const destroy = await ask('destroy-agent', name);
         assert.ok(destroy.error, `destroy-agent ${name}`);
     }
-    for (const bad of [null, 'not an object', [], 42]) {
+    for (const bad of [null, 'not an object', [], 42, {}, { profile: {} },
+        { ...settingsFor('Other'), profile: { name: 'Other', model: 'test-model' } }]) {
         const result = await ask('set-agent-settings', 'PayloadBot', bad);
-        assert.ok(result.error, `set-agent-settings ${String(bad)}`);
+        assert.ok(result.error, `set-agent-settings ${JSON.stringify(bad)}`);
     }
     assert.equal(Object.hasOwn(Object.prototype, 'view_on'), false);
     assert.equal(Object.hasOwn(Object.prototype, 'stopped'), false);
@@ -166,7 +170,9 @@ test('agent mutations are refused while a session is busy, and destroy waits bef
         assert.ok((await ask('stop-agent', 'BusyBot')).error);
         assert.ok((await ask('start-agent', 'BusyBot')).error);
         assert.ok((await ask('destroy-agent', 'BusyBot')).error);
-        assert.ok(existsSync(path.join(bots, 'BusyBot')) === false || true);
+        assert.ok((await ask('set-autosave', false)).error);
+        assert.equal(state.destroyed.includes('BusyBot'), false);
+        assert.equal((await ask('get-settings', 'BusyBot')).settings.profile.name, 'BusyBot');
     } finally {
         state.destroyHook = null;
         release();
@@ -281,7 +287,8 @@ test('viewer-status from an agent is reflected in agents-status and is refused f
     agent.emit('login-agent', 'ViewBot');
     await sleep(20);
     let agents = [];
-    controlSocket.on('agents-status', value => { agents = value; });
+    let statusUpdates = 0;
+    controlSocket.on('agents-status', value => { agents = value; statusUpdates++; });
     agent.emit('viewer-status', { available: false, error: 'prismarine-viewer is not installed' });
     await sleep(40);
     const viewBot = agents.find(a => a.name === 'ViewBot');
@@ -292,7 +299,41 @@ test('viewer-status from an agent is reflected in agents-status and is refused f
 
     const anon = connect(ORIGIN, { transports: ['websocket'], reconnection: false });
     await once(anon, 'connect');
-    anon.emit('viewer-status', { available: true });
     await sleep(20);
+    const updatesBefore = statusUpdates;
+    anon.emit('viewer-status', { available: true });
+    await sleep(30);
+    assert.equal(statusUpdates, updatesBefore, 'unauthenticated viewer-status must not update agent status');
     anon.close();
+});
+
+test('rollback restores working folders and agents when a later restore step throws', async () => {
+    botFiles('keeper2', 'saved memory');
+    await control.createAgent(settingsFor('keeper2'));
+    assert.equal((await ask('save-session', { name: 'rollback_live' })).success, true);
+    sessions.saveSession({
+        name: 'rollback_target',
+        agents: [
+            { name: 'keeper2', settings: settingsFor('keeper2'), connected: true },
+            { name: 'intruder', settings: settingsFor('intruder'), connected: true },
+        ],
+        world: WORLD,
+    });
+    write(path.join(bots, 'keeper2', 'memory.json'), JSON.stringify({ memory: 'working state preserved on rollback' }));
+    // rollback_target's saved copy says "saved memory"; loading it would overwrite the working folder unless
+    // the failed load restores the backup.
+    state.failCreateName = 'intruder';
+    let failed;
+    try {
+        failed = await ask('load-session', { name: 'rollback_target' });
+    } finally {
+        state.failCreateName = null;
+    }
+    assert.equal(failed.success, false);
+    assert.match(failed.error, /create exploded/);
+    assert.match(read(path.join(bots, 'keeper2', 'memory.json')), /working state preserved on rollback/);
+    assert.equal(existsSync(path.join(bots, 'intruder')), false);
+    assert.equal(status.name, 'rollback_live');
+    assert.equal(status.autosave, true);
+    assert.equal((await ask('get-settings', 'keeper2')).settings.profile.name, 'keeper2');
 });

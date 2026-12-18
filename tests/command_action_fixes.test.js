@@ -139,11 +139,15 @@ test('!fillBlocks in cheat mode runs /fill and verifies the corners', async () =
     });
     const agent = {
         bot,
-        actions: { runAction: async (_label, fn) => { const value = await fn(); return { message: value?.message ?? bot.output, interrupted: false, timedout: false }; } },
+        actions: { runAction: async (_label, fn) => { const value = await fn(); return { value, message: value?.message ?? bot.output, interrupted: false, timedout: false }; } },
     };
     const result = await getCommand('!fillBlocks').perform(agent, 'stone', 0, 64, 0, 1, 64, 1);
     assert.deepEqual(bot.chatting, ['/fill 0 64 0 1 64 1 stone']);
     assert.match(result, /Filled \(0, 64, 0\) to \(1, 64, 1\) with stone/);
+
+    const failed = await getCommand('!fillBlocks').perform.structured(agent, 'not_a_block', 0, 64, 0, 1, 64, 1);
+    assert.equal(failed.value, false, 'a failed fill must report failure, not success');
+    assert.match(failed.message, /not a block type/);
 });
 
 test('!rememberHere persists saved places through history.save', async () => {

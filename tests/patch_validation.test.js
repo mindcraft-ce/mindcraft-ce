@@ -2,7 +2,7 @@
 // viewer/physics patches dry-run cleanly against pristine package files.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -100,4 +100,24 @@ test('viewer and physics patches dry-run against pristine package files', t => {
             'if (block.type === ladderId || block.type === vineId) { return true }');
     writeFileSync(path.join(physicsDir, 'index.js'), physicsSource);
     runDryRun(path.join(patchDir, 'prismarine-physics+1.11.1.patch'), dir);
+});
+
+test('pathfinder patch dry-runs against pristine package files', t => {
+    const old = spawnSync('git', ['show', '0192aeb:patches/mineflayer-pathfinder+2.4.5.patch'], { encoding: 'utf8' });
+    if (old.error?.code === 'ENOENT' || old.status !== 0 || !old.stdout.trim()) {
+        t.skip('git baseline patch unavailable');
+        return;
+    }
+    const dir = mkdtempSync(path.join(tmpdir(), 'ce-pathfinder-dry-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    cpSync('node_modules/mineflayer-pathfinder', path.join(dir, 'mineflayer-pathfinder'), { recursive: true });
+    const oldPatch = path.join(dir, 'old-pathfinder.patch');
+    writeFileSync(oldPatch, old.stdout);
+    const reverted = spawnSync('patch', ['-p2', '-R', '-i', oldPatch], { cwd: dir, encoding: 'utf8' });
+    if (reverted.error?.code === 'ENOENT') {
+        t.skip('patch tool unavailable');
+        return;
+    }
+    assert.equal(reverted.status, 0, `could not reconstruct pristine pathfinder:\n${reverted.stdout}\n${reverted.stderr}`);
+    runDryRun(path.join(patchDir, 'mineflayer-pathfinder+2.4.5.patch'), dir);
 });

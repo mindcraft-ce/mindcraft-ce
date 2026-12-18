@@ -474,7 +474,7 @@ export class Agent {
         // a long message goes out in pieces, and a piece starting with '/' would run as a command.
         // mineflayer cuts chat every 256 characters, or 100 on versions before 1.11.
         message = keepChatPiecesPlain(message, this.bot.supportFeature?.('lessCharsInChat') ? 100 : 256);
-        const limit = settings.max_ingame_chat_chars;
+        const limit = settings.max_ingame_chat_chars ?? 1000;
         const inGameMessage = message.length > limit && limit > 0
             ? message.substring(0, limit - 3) + '...' : message;
 

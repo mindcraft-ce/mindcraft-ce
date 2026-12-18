@@ -233,16 +233,16 @@ export function initBot(username) {
         bot.acceptResourcePack();
     });
 
-bot.on('login', () => {
-    matchServerHitbox(bot);
-    if (!settings.minecraft_version || settings.minecraft_version === 'auto') {
-        mc_version = bot.version;
-    } else {
-        mc_version = settings.minecraft_version;
-    }
-    mcdata = minecraftData(mc_version);
-    Item = prismarine_items(mc_version);
-});
+    bot.on('login', () => {
+        matchServerHitbox(bot);
+        if (!settings.minecraft_version || settings.minecraft_version === 'auto') {
+            mc_version = bot.version;
+        } else {
+            mc_version = settings.minecraft_version;
+        }
+        mcdata = minecraftData(mc_version);
+        Item = prismarine_items(mc_version);
+    });
     bot.on('spawn', () => matchServerHitbox(bot));
 
     return bot;

@@ -2,9 +2,10 @@ import { Server } from 'socket.io';
 import express from 'express';
 import http from 'http';
 import path from 'path';
+import os from 'os';
 import { fileURLToPath } from 'url';
 import * as mindcraft from './mindcraft.js';
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, mkdtempSync, cpSync, rmSync, mkdirSync } from 'fs';
 import {
     isAuthorizedControlRequest,
     resolveControlToken,
@@ -49,6 +50,7 @@ let autosave_ms = 30000;
 let autosave_timer = null;
 let agent_control = mindcraft; // what starts and stops agent processes. A test puts a stand-in here
 let restore_session = sessions.restoreSession; // a test can inject a restore failure here
+const pending_agent_ops = new Set(); // names with an in-flight create/destroy
 const worldOf = (settings) => ({ host: settings?.host, port: settings?.port, minecraft_version: settings?.minecraft_version, auth: settings?.auth });
 const sessionStatus = () => ({ name: session.name, saved: session.saved, autosave: session.autosave, busy: session.busy });
 
@@ -118,6 +120,37 @@ function savedAutosave(name) {
     try { return sessions.readSession(name, false)?.autosave ?? true; } catch { return true; }
 }
 
+/** Snapshots the working bots folder and firehose so a failed load can put them back. */
+function backupWorkingState() {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-load-'));
+    const botsBackup = path.join(dir, 'bots');
+    const hasBots = existsSync(sessions.dirs.bots);
+    if (hasBots) cpSync(sessions.dirs.bots, botsBackup, { recursive: true, verbatimSymlinks: true });
+    const info = firehoseInfo();
+    let firehoseBackup = null;
+    if (info.file && existsSync(info.file)) {
+        firehoseBackup = path.join(dir, 'firehose.jsonl');
+        cpSync(info.file, firehoseBackup);
+    }
+    return { dir, botsBackup, hasBots, firehose: { ...info, backup: firehoseBackup } };
+}
+
+function restoreWorkingState(backup) {
+    if (!backup) return;
+    const bots = sessions.dirs.bots;
+    if (existsSync(bots)) rmSync(bots, { recursive: true, force: true });
+    if (backup.hasBots) cpSync(backup.botsBackup, bots, { recursive: true, verbatimSymlinks: true });
+    else mkdirSync(bots, { recursive: true });
+    if (backup.firehose?.file) {
+        if (backup.firehose.backup && existsSync(backup.firehose.backup)) {
+            resumeFirehose(backup.firehose.file, backup.firehose.backup, backup.firehose.id);
+        } else {
+            startFirehose(backup.firehose.file);
+        }
+        emitToControl('firehose-reset');
+    }
+}
+
 /**
  * Loads a session in place of the agents there are: they are stopped, the saved folders, firehose and conversations
  * take the place of the working ones, and the session's agents are started from their saved settings and memory.
@@ -138,7 +171,9 @@ Note from the user: ${note}` : LOADED_NOTE;
     const clone = (value) => {
         try { return JSON.parse(JSON.stringify(value)); } catch { return value; }
     };
+    const working_backup = backupWorkingState();
     const previous = {
+        working_backup,
         name: session.name,
         saved: session.saved,
         world: session.world,
@@ -198,6 +233,8 @@ Note from the user: ${note}` : LOADED_NOTE;
     } catch (error) {
         await restorePreviousSession(previous);
         throw error;
+    } finally {
+        rmSync(working_backup.dir, { recursive: true, force: true });
     }
 }
 
@@ -212,6 +249,7 @@ async function restorePreviousSession(previous) {
     for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
     Object.assign(session, { name: previous.name, saved: previous.saved, world: previous.world });
     runAutosave(false);
+    restoreWorkingState(previous.working_backup);
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
     Object.assign(bot_messages, previous.bot_messages || {});
     for (const agent of previous.agents) {
@@ -504,8 +542,15 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (decoded === current) break;
             current = decoded;
         }
+        // Windows treats backslashes as separators, and strips trailing dots/spaces and
+        // alternate-data-stream suffixes from filenames; normalize those before matching.
+        current = current.replace(/\\/g, '/');
         current = path.posix.normalize(current.startsWith('/') ? current : `/${current}`);
         current = current.replace(/^\/+/, '/');
+        current = current.split('/').map(segment =>
+            segment.replace(/:.*$/, '').replace(/[. ]+$/, '')
+        ).join('/');
+        if (!current.startsWith('/')) current = `/${current}`;
         return current.toLowerCase();
     };
     app.use((req, res, next) => {
@@ -652,6 +697,11 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             rejectError(callback, 'A session is being saved or loaded.');
             return true;
         };
+        const rejectIfAgentBusy = (agentName, callback) => {
+            if (!pending_agent_ops.has(agentName)) return false;
+            rejectError(callback, `Agent '${agentName}' has an operation in progress.`);
+            return true;
+        };
         const agentConnection = (agentName) => typeof agentName === 'string'
             && sessions.validAgentName(agentName) && Object.hasOwn(agent_connections, agentName)
             ? agent_connections[agentName] : null;
@@ -690,6 +740,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (!requireControl(callback)) return;
             const { name, world, copy = false, wake = false, note = '' } = options ?? {};
             if (session.busy) return callback?.({ success: false, error: 'A session is being saved or loaded.' });
+            if (pending_agent_ops.size > 0) return callback?.({ success: false, error: 'An agent operation is in progress.' });
             session.busy = true;
             try {
                 const loaded = await loadSessionNow(name, world, copy, wake, note);
@@ -707,6 +758,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (!requireControl(callback)) return;
             const { save = true, remove = false } = options ?? {};
             if (session.busy) return callback?.({ success: false, error: 'A session is being saved or loaded.' });
+            if (pending_agent_ops.size > 0) return callback?.({ success: false, error: 'An agent operation is in progress.' });
             session.busy = true;
             try {
                 callback?.({ success: true, ...await endSessionNow(save, remove) });
@@ -720,6 +772,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
 
         socket.on('set-autosave', (on, callback) => {
             if (!requireControl(callback)) return;
+            if (rejectIfBusy(callback)) return;
             setAutosave(!!on);
             callback?.(sessionStatus());
         });
@@ -763,14 +816,21 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 callback?.({ success: false, error: 'Agent already exists' });
                 return;
             }
-            const returned = await agent_control.createAgent(settings);
-            if (!returned?.success && Object.hasOwn(agent_connections, name)) {
-                try {
-                    if (typeof agent_control.destroyAgentAndWait === 'function') await agent_control.destroyAgentAndWait(name);
-                    else if (agent_control.destroyAgent) agent_control.destroyAgent(name);
-                    else mindcraft.destroyAgent(name);
-                } catch { /* best effort cleanup of a failed create */ }
-                delete agent_connections[name];
+            if (rejectIfAgentBusy(name, callback)) return;
+            pending_agent_ops.add(name);
+            let returned;
+            try {
+                returned = await agent_control.createAgent(settings);
+                if (!returned?.success && Object.hasOwn(agent_connections, name)) {
+                    try {
+                        if (typeof agent_control.destroyAgentAndWait === 'function') await agent_control.destroyAgentAndWait(name);
+                        else if (agent_control.destroyAgent) agent_control.destroyAgent(name);
+                        else mindcraft.destroyAgent(name);
+                    } catch { /* best effort cleanup of a failed create */ }
+                    delete agent_connections[name];
+                }
+            } finally {
+                pending_agent_ops.delete(name);
             }
             callback?.({ success: !!returned?.success, error: returned?.error });
             agentsStatusUpdate();
@@ -841,6 +901,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (typeof options === 'function') [options, callback] = [{}, options];
             if (!requireControl(callback)) return;
             if (rejectIfBusy(callback)) return;
+            if (rejectIfAgentBusy(agentName, callback)) return;
             const agent = agentConnection(agentName);
             if (!agent) {
                 rejectError(callback, `Agent '${agentName}' not found.`);
@@ -850,19 +911,28 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 rejectError(callback, 'Settings must be an object.');
                 return;
             }
-            if (settings.profile !== undefined) {
-                if (!settings.profile || typeof settings.profile !== 'object' || Array.isArray(settings.profile)) {
-                    rejectError(callback, 'Profile must be an object.');
-                    return;
-                }
-                if (settings.profile.name !== undefined
-                    && (!sessions.validAgentName(settings.profile.name) || settings.profile.name !== agentName)) {
-                    rejectError(callback, `Invalid agent name: ${String(settings.profile.name)}`);
-                    return;
-                }
+            if (!settings.profile || typeof settings.profile !== 'object' || Array.isArray(settings.profile)) {
+                rejectError(callback, 'Profile must be an object.');
+                return;
+            }
+            if (!sessions.validAgentName(settings.profile.name) || settings.profile.name !== agentName) {
+                rejectError(callback, `Invalid agent name: ${String(settings.profile.name)}`);
+                return;
             }
             agent.setSettings(settings);
             const first = typeof settings.init_message === 'string' && settings.init_message.trim() ? settings.init_message : null;
+            const agentProcess = (typeof agent_control.getAgentProcess === 'function'
+                ? agent_control.getAgentProcess(agentName)
+                : mindcraft.getAgentProcess(agentName));
+            if (!agent.socket && agentProcess?.setInitialOptions) {
+                // Apply only to a stopped agent: keep the edited first message for its first start.
+                const current = agentProcess.initial_options || {};
+                agentProcess.setInitialOptions({
+                    load_memory: settings.load_memory ?? current.load_memory ?? agent.settings.load_memory ?? false,
+                    init_message: first,
+                    note: current.note ?? null,
+                });
+            }
             if (agent.socket) {
                 mindcraft.setRestartMessage(agentName, first);
                 agent.socket.emit('restart-agent');
@@ -878,6 +948,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         socket.on('restart-agent', (agentName, callback) => {
             if (!requireControl(callback)) return;
             if (rejectIfBusy(callback)) return;
+            if (rejectIfAgentBusy(agentName, callback)) return;
             const agent = agentConnection(agentName);
             if (!agent) {
                 rejectError(callback, `Agent '${agentName}' not found.`);
@@ -892,6 +963,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         socket.on('stop-agent', (agentName, callback) => {
             if (!requireControl(callback)) return;
             if (rejectIfBusy(callback)) return;
+            if (rejectIfAgentBusy(agentName, callback)) return;
             const agent = agentConnection(agentName);
             if (!agent) {
                 rejectError(callback, `Agent '${agentName}' not found.`);
@@ -905,6 +977,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         socket.on('start-agent', (agentName, callback) => {
             if (!requireControl(callback)) return;
             if (rejectIfBusy(callback)) return;
+            if (rejectIfAgentBusy(agentName, callback)) return;
             const agent = agentConnection(agentName);
             if (!agent) {
                 rejectError(callback, `Agent '${agentName}' not found.`);
@@ -918,11 +991,13 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         socket.on('destroy-agent', async (agentName, callback) => {
             if (!requireControl(callback)) return;
             if (rejectIfBusy(callback)) return;
+            if (rejectIfAgentBusy(agentName, callback)) return;
             const agent = agentConnection(agentName);
             if (!agent) {
                 rejectError(callback, `Agent '${agentName}' not found.`);
                 return;
             }
+            pending_agent_ops.add(agentName);
             clearAgentWatchdog(agentName);
             try {
                 if (typeof agent_control.destroyAgentAndWait === 'function') await agent_control.destroyAgentAndWait(agentName);
@@ -932,6 +1007,8 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 callback?.({ success: true });
             } catch (err) {
                 rejectError(callback, err.message);
+            } finally {
+                pending_agent_ops.delete(agentName);
             }
         });
 

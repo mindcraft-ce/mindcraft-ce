@@ -177,8 +177,13 @@ export function destroyAgent(agentName) {
 export async function destroyAgentAndWait(agentName) {
     const agentProcess = getAgentProcess(agentName);
     if (!agentProcess) return;
-    delete agent_processes[agentName];
-    await agentProcess.stopAndWait();
+    // Keep the process entry until it has really stopped: a concurrent destroy returns the
+    // same wait, and a create with the same name cannot start while it is still dying.
+    try {
+        await agentProcess.stopAndWait();
+    } finally {
+        if (agent_processes[agentName] === agentProcess) delete agent_processes[agentName];
+    }
 }
 
 export function shutdown() {

@@ -329,7 +329,7 @@ export const actionsList = [
             'z2': { type: 'int', description: 'z coordinate of the opposite corner' }
         },
         perform: runAsAction(async (agent, type, x1, y1, z1, x2, y2, z2) => {
-            await skills.fillBlocks(agent.bot, type, x1, y1, z1, x2, y2, z2);
+            return await skills.fillBlocks(agent.bot, type, x1, y1, z1, x2, y2, z2);
         })
     },
     {

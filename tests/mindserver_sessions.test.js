@@ -39,6 +39,8 @@ let tokenCounter = 0;
 const tokens = new Map();
 const control = {
     created: [], destroyed: [],
+    processes: new Map(),
+    getAgentProcess(name) { return this.processes.get(name); },
     async createAgent(settings, options) {
         this.created.push({ ...JSON.parse(JSON.stringify(settings)), options });
         const name = settings.profile.name;
@@ -279,12 +281,24 @@ test('ending a session removes agents and resets the firehose when asked, and au
 
 test('settings applied to a stopped agent are kept and can start it', async () => {
     registerWithToken(settingsFor('hal'));
-    const edited = { ...settingsFor('hal'), init_message: 'Changed.' };
-    socket.emit('set-agent-settings', 'hal', edited, { start: false });
-    await sleep(30);
-    const kept = await ask('get-settings', 'hal');
-    assert.equal(kept.settings.init_message, 'Changed.');
-    socket.emit('set-agent-settings', 'hal', { ...edited, init_message: 'Again.' }, { start: true });
-    await sleep(30);
-    assert.equal((await ask('get-settings', 'hal')).settings.init_message, 'Again.');
+    const process = {
+        initial_options: { load_memory: true, init_message: 'Old.', note: 'session note' },
+        setInitialOptions(options) { this.initial_options = options; },
+    };
+    control.processes.set('hal', process);
+    try {
+        const edited = { ...settingsFor('hal'), init_message: 'Changed.' };
+        socket.emit('set-agent-settings', 'hal', edited, { start: false });
+        await sleep(30);
+        const kept = await ask('get-settings', 'hal');
+        assert.equal(kept.settings.init_message, 'Changed.');
+        assert.equal(process.initial_options.init_message, 'Changed.');
+        assert.equal(process.initial_options.load_memory, true, JSON.stringify({ opts: process.initial_options, keptLoad: kept.settings.load_memory }));
+        assert.equal(process.initial_options.note, 'session note');
+        socket.emit('set-agent-settings', 'hal', { ...edited, init_message: 'Again.' }, { start: true });
+        await sleep(30);
+        assert.equal((await ask('get-settings', 'hal')).settings.init_message, 'Again.');
+    } finally {
+        control.processes.delete('hal');
+    }
 });
