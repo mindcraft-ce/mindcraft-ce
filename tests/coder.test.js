@@ -119,6 +119,21 @@ test('class static blocks compile and still stop', async () => {
     assert.match(bot.output, /Code interrupted/);
 });
 
+test('an interrupt stops switch case statements and fallthrough', async () => {
+    const bot = { steps: [] };
+    await run(`
+        switch (1) {
+            case 1:
+                bot.steps.push(1);
+                bot.interrupt_code = true;
+                bot.steps.push(2);
+            case 2:
+                bot.steps.push(3);
+        }
+    `, bot);
+    assert.deepEqual(bot.steps, [1]);
+});
+
 test('code that does not parse throws a SyntaxError', () => {
     assert.throws(() => addInterruptChecks(template.replace('/* CODE HERE */', 'let x = ;')), SyntaxError);
 });

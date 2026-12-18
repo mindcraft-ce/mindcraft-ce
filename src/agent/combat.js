@@ -64,8 +64,9 @@ export const combat = {
         const paused = name => typeof modes.isPaused === 'function' ? modes.isPaused(name) : false;
         if (paused('self_defense') || paused('aggression')) return null;
         const defends = modes.isOn('self_defense'), goes = modes.isOn('aggression'), flees = modes.isOn('self_preservation');
-        if (!defends && !goes) return null;
+        if (!defends && !goes && !flees) return null;
         const shooter = defends ? 'self_defense' : 'aggression';
+        const can_attack = defends || goes;
         const bot = agent.bot;
         const now = Date.now();
         combat.seen_at = combat.seen_at.filter(seen => now - seen.time < 1500);
@@ -75,7 +76,7 @@ export const combat = {
 
         // (from m5c) an archer need not be near or have a way to the bot to hurt it. with a bow, and nothing in
         // its face, an idle bot answers every archer that has it in sight
-        if (agent.isIdle() && skills.canShoot(bot) && !world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 5)
+        if (can_attack && agent.isIdle() && skills.canShoot(bot) && !world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 5)
             && !world.getNearestEntityWhere(bot, entity => entity.name === 'creeper', 7)
             && skills.archersInSight(bot, 32).length > 0 && !skills.walkerArrives(bot) && !skills.creeperComing(bot)) { // (y2e) not with a walker about to arrive, and a creeper on its way is shot first
             return { owner: shooter, message: 'Archers! Shooting back.', run: async () => {
@@ -87,9 +88,9 @@ export const combat = {
         // an idle bot answers any within range, a busy one when it is hit or the thing is near
         // (y2e) and an idle bot with a bow does not wait for what walks at it to arrive: it shoots it on its way,
         // a creeper first, and has the sword out when it is a few steps off
-        const flyers = skills.canShoot(bot) ? skills.flyersInSight(bot, 48) : [];
-        const walkers = skills.canShoot(bot) && agent.isIdle() ? skills.walkersToShoot(bot) : [];
-        if ((walkers.length || (flyers.length && (agent.isIdle() || now - bot.lastDamageTime < 5000 || flyers[0].position.distanceTo(bot.entity.position) < 24)))
+        const flyers = can_attack && skills.canShoot(bot) ? skills.flyersInSight(bot, 48) : [];
+        const walkers = can_attack && skills.canShoot(bot) && agent.isIdle() ? skills.walkersToShoot(bot) : [];
+        if (can_attack && (walkers.length || (flyers.length && (agent.isIdle() || now - bot.lastDamageTime < 5000 || flyers[0].position.distanceTo(bot.entity.position) < 24)))
             && !world.getNearestEntityWhere(bot, entity => mc.isHostile(entity) && !skills.isFlyer(entity), 5)
             && !world.getNearestEntityWhere(bot, entity => entity.name === 'creeper', 7)
             && !(agent.isIdle() && skills.canShoot(bot) && skills.walkerArrives(bot))) {
@@ -125,7 +126,7 @@ export const combat = {
         // a slime or a magma cube that is not an enemy (skills.farCube: with aggression off, one that has not hurt
         // the bot) is swiped at in reach where the bot stands, whatever it is doing, and not gone after
         const cube = world.getNearestEntityWhere(bot, entity => (entity.name === 'slime' || entity.name === 'magma_cube') && skills.farCube(bot, entity), 3.2);
-        if (cube && now - combat.strike_at >= 600) {
+        if (can_attack && cube && now - combat.strike_at >= 600) {
             combat.strike_at = now;
             await strike(bot, cube);
         }
@@ -236,7 +237,7 @@ export const combat = {
                 return { owner: 'self_defense', message: 'Backing away from a creeper!', run: async () => {
                     await skills.avoidEnemies(agent.bot, 8);
                 } };
-            if (enemy.name !== 'creeper' && distance < 3.4 && now - combat.strike_at >= 600) {
+            if (defends && enemy.name !== 'creeper' && distance < 3.4 && now - combat.strike_at >= 600) {
                 combat.strike_at = now;
                 await strike(bot, enemy);
             }

@@ -61,6 +61,39 @@ test('listen_cooldown gathers messages in a row into one prompt and puts earlier
     assert.deepEqual(calls.at(-1), ['Steve', '!stop']);
 });
 
+test('a typed command cancels older messages still waiting in listen_cooldown', async t => {
+    const { agent, bot } = await agentWithHandlers(t, { listen_cooldown: 50 });
+    const history = [], calls = [];
+    agent.history.add = async (source, message) => { history.push([source, message]); };
+    agent.handleMessage = async (source, message) => { calls.push([source, message]); };
+    bot.emit('whisper', 'Steve', 'do something');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    bot.emit('whisper', 'Steve', '!stop');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.deepEqual(calls, [['Steve', '!stop']], 'the older message never starts a request after !stop');
+    assert.deepEqual(history, [['Steve', 'do something']], 'what was queued is kept in history instead');
+});
+
+test('a stop during a batch history write still prevents the delayed model request', async t => {
+    const { agent, bot } = await agentWithHandlers(t, { listen_cooldown: 20 });
+    const gate = Promise.withResolvers();
+    const history = [], calls = [];
+    agent.history.add = async (source, message) => {
+        if (message === 'first') await gate.promise;
+        history.push([source, message]);
+    };
+    agent.handleMessage = async (source, message) => { calls.push([source, message]); };
+    bot.emit('whisper', 'Steve', 'first');
+    bot.emit('whisper', 'Steve', 'second');
+    await new Promise(resolve => setTimeout(resolve, 40));
+    bot.emit('whisper', 'Steve', 'third');
+    bot.emit('whisper', 'Steve', '!stop');
+    gate.resolve();
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.deepEqual(calls, [['Steve', '!stop']], 'the batch that was already flushing does not run after stop');
+    assert.ok(history.some(([source, message]) => source === 'Steve' && message === 'third'));
+});
+
 test('listen_cooldown of 0 answers at once and only_chat_with still filters speakers', async t => {
     const { agent, bot } = await agentWithHandlers(t, { listen_cooldown: 0, only_chat_with: ['Alice'] });
     const calls = [];

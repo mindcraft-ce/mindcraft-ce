@@ -39,6 +39,7 @@ export class Agent {
     // What players said within settings.listen_cooldown of each other, waiting to be answered together.
     player_messages = [];
     player_message_timer = null;
+    player_message_generation = 0;
 
     async start(load_mem=false, init_message=null, count_id=0, note=null) {
         this.last_sender = null;
@@ -46,6 +47,7 @@ export class Agent {
         this.prompting = 0;
         this._disconnectHandled = false;
         if (this.player_message_timer) clearTimeout(this.player_message_timer);
+        this.player_message_generation = (this.player_message_generation ?? 0) + 1;
         this.player_messages = [];
         this.player_message_timer = null;
 
@@ -430,8 +432,11 @@ export class Agent {
         }
         if (commandName === '!newAction') {
             // all user-initiated commands are ignored by the bot except for this one
-            // add the preceding message to the history to give context for newAction
-            await this.history.add(source, message ?? '');
+            // add the preceding message to the history to give context for newAction. A bare prompt (a
+            // caller that did not build the command text) is saved in command form so $CODE_DOCS finds it.
+            const text = typeof message === 'string' && containsCommand(message) === '!newAction'
+                ? message : `!newAction(${JSON.stringify(typeof message === 'string' ? message : '')})`;
+            await this.history.add(source, text);
         }
         const result = await run();
         if (result)
@@ -496,27 +501,50 @@ export class Agent {
     /**
      * Takes what a player said. The model is asked settings.listen_cooldown milliseconds after the first message,
      * with everything said in that time before it as one prompt, so several messages in a row cost one answer.
-     * A typed !command is not held back, and with a cooldown of 0 nothing is.
+     * A typed !command is not held back, and with a cooldown of 0 nothing is. An immediate command invalidates
+     * any older batch waiting on the timer (putting what was said into history), so a delay can never make an
+     * older message run after a newer command such as !stop.
      */
     async gatherMessage(source, message) {
         const cooldown = settings.listen_cooldown ?? 1000;
-        if (!(cooldown > 0) || containsCommand(message))
+        const command = containsCommand(message);
+        if (!(cooldown > 0) || command) {
+            if (command) {
+                const pending = this._invalidatePlayerMessages();
+                for (const m of pending) await this.history.add(m.source, m.message);
+            }
             return await this.handleMessage(source, message);
+        }
         this.player_messages ??= [];
         this.player_messages.push({ source, message });
+        const generation = this.player_message_generation;
         this.player_message_timer ??= setTimeout(async () => {
             this.player_message_timer = null;
             const messages = this.player_messages.splice(0);
             const last = messages.pop();
-            if (!last) return;
+            if (!last || generation !== this.player_message_generation) return;
             try {
                 // earlier messages go into history as they were said; the last one is what gets answered
-                for (const m of messages) await this.history.add(m.source, m.message);
+                for (const m of messages) {
+                    if (generation !== this.player_message_generation) return;
+                    await this.history.add(m.source, m.message);
+                }
+                if (generation !== this.player_message_generation) return;
                 await this.handleMessage(last.source, last.message);
             } catch (error) {
                 console.error('Error handling message:', error);
             }
         }, cooldown);
+    }
+
+    /** Drops any chat batch waiting on the cooldown timer and returns its messages. */
+    _invalidatePlayerMessages() {
+        this.player_message_generation = (this.player_message_generation ?? 0) + 1;
+        if (this.player_message_timer) {
+            clearTimeout(this.player_message_timer);
+            this.player_message_timer = null;
+        }
+        return (this.player_messages ?? []).splice(0);
     }
 
     startEvents() {

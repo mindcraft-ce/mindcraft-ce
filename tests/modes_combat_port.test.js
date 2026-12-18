@@ -93,6 +93,31 @@ test('combat sends self_preservation to get away from a creeper when self_preser
     await new Promise(resolve => setTimeout(resolve, 520));
 });
 
+test('self_preservation alone can retreat or flee a creeper with the other combat modes off', async t => {
+    t.mock.method(console, 'log', () => {});
+    const creeper = { id: 1, name: 'creeper', type: 'hostile', position: new Vec3(2, 64, 0) };
+    const bot = baseBot({
+        entities: { 1: creeper },
+        nearestEntity: match => (match(creeper) ? creeper : null),
+    });
+    const started = [];
+    const { agent } = baseAgent(bot, {
+        runAction: (label, action) => {
+            started.push(label);
+            return action().then(() => ({ message: '', interrupted: false }));
+        },
+    });
+    // Turn every mode off, then enable only self_preservation.
+    agent.bot.modes.loadJson(Object.fromEntries(Object.keys(agent.bot.modes.getJson()).map(name => [name, false])));
+    agent.bot.modes.setOn('self_preservation', true);
+    bot.health = 6;
+    bot.pathfinder.setGoal = () => { bot.interrupt_code = true; };
+    await bot.modes.update();
+    assert.deepEqual(started, ['mode:self_preservation']);
+    assert.match(bot.modes.behavior_log, /creeper/i);
+    await new Promise(resolve => setTimeout(resolve, 520));
+});
+
 test('a throwing mode is caught and later modes still update', async t => {
     const error = t.mock.method(console, 'error', () => {});
     let nearestCalls = 0;

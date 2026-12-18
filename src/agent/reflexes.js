@@ -39,19 +39,19 @@ function reflexOn(bot, mode) {
 // Whenever its feet are in one it jumps and walks out over the side that is open, whatever else is steering it.
 // Nearly always this returns at its first test: one block type looked up a tick.
 const HOLLOW = ['composter', 'cauldron', 'water_cauldron', 'lava_cauldron', 'powder_snow_cauldron', 'hopper'];
+const HOLLOW_SET = new Set(HOLLOW);
 function watchHollows(bot) {
-    let hollow_ids = null;
     let way_out = null; // { x, z } the cell it is leaving by, while it is getting out
     const cell = new Vec3(0, 0, 0);
     const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     onTick(bot, 'hollow blocks', () => {
         if (!reflexOn(bot, 'self_preservation')) return;
         const entity = bot.entity;
-        if (!entity || !bot.registry || !bot.world) return;
-        hollow_ids ??= new Set(HOLLOW.map(name => bot.registry.blocksByName[name]?.id).filter(id => id !== undefined));
+        if (!entity) return;
         const pos = entity.position;
         cell.set(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
-        if (!hollow_ids.has(bot.world.getBlockType(cell))) {
+        const here = localBlock(bot, cell);
+        if (!here || !HOLLOW_SET.has(here.name)) {
             if (way_out) { way_out = null; bot.setControlState('jump', false); bot.setControlState('forward', false); }
             return;
         }
@@ -389,21 +389,19 @@ function watchHazards(bot) {
     const lavaGuard = () => {
         const entity = bot.entity;
         if (!entity || entity.isInLava || bot.game?.gameMode === 'creative') return;
-        if (!bot.world?.getBlockType || !bot.registry) return;
         const hasGoal = !!(bot.pathfinder?.goal || bot.pathfinder?.isMoving?.());
         const dryPathing = !entity.isInWater && hasGoal;
         const pos = entity.position;
         const fx = Math.floor(pos.x), fy = Math.floor(pos.y + 0.5), fz = Math.floor(pos.z);
-        const typeAt = (x, y, z) => bot.world.getBlockType(new Vec3(x, y, z));
-        const lava = bot.registry.blocksByName?.lava?.id;
-        if (lava === undefined) return;
-        const open = (x, y, z) => { const block = localBlock(bot, new Vec3(x, y, z)); return !!block && block.boundingBox !== 'block'; };
+        // Every block read here goes through the fair-play provider, like the other local probes.
+        const blockAt = (x, y, z) => localBlock(bot, new Vec3(x, y, z));
+        const open = (x, y, z) => { const block = blockAt(x, y, z); return !!block && block.boundingBox !== 'block'; };
         const deadly = (x, z) => {
-            if (typeAt(x, fy, z) === lava || typeAt(x, fy + 1, z) === lava) return true;
+            if (blockAt(x, fy, z)?.name === 'lava' || blockAt(x, fy + 1, z)?.name === 'lava') return true;
             if (dryPathing) return false;
             if (!open(x, fy, z)) return false; // a wall
-            if (typeAt(x, fy - 1, z) === lava) return true;
-            return open(x, fy - 1, z) && typeAt(x, fy - 2, z) === lava;
+            if (blockAt(x, fy - 1, z)?.name === 'lava') return true;
+            return open(x, fy - 1, z) && blockAt(x, fy - 2, z)?.name === 'lava';
         };
         const safePushTo = (tx, tz) => {
             for (const dy of [-1, 0, 1]) {

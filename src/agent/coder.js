@@ -49,6 +49,13 @@ export function addInterruptChecks(src) {
                     inserts.push({ pos: statement.range[1], text: check });
             }
         }
+        else if (node.type === 'SwitchCase') {
+            const check = hereStatic ? INTERRUPT_CHECK_THROWS : INTERRUPT_CHECK;
+            for (const statement of node.consequent) {
+                if (!JUMP_TYPES.includes(statement.type))
+                    inserts.push({ pos: statement.range[1], text: check });
+            }
+        }
         else if (LOOP_TYPES.includes(node.type) && node.body.type !== 'BlockStatement') {
             const check = hereStatic ? INTERRUPT_CHECK_THROWS : INTERRUPT_CHECK;
             inserts.push({ pos: node.body.range[0], text: '{' });

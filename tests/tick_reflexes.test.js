@@ -116,12 +116,12 @@ test('reflexes are off with their mode off and follow the world query provider',
     }
 });
 
-test('the hollow-block reflex jumps out only while self_preservation is on', () => {
-    const registry = { blocksByName: { composter: { id: 5 }, lava: { id: 1 } }, entitiesByName: {} };
+test('the hollow-block reflex jumps out only while self_preservation is on and obeys the query provider', () => {
+    const composter = { name: 'composter', boundingBox: 'block' };
+    const air = { name: 'air', boundingBox: 'empty' };
     let preservation = true;
     const bot = reflexBot({
-        registry,
-        world: { getBlockType: () => 5 },
+        blockAt: pos => (pos.x === 0 && pos.y === 64 && pos.z === 0 ? composter : air),
         modes: { isOn: name => name === 'self_preservation' && preservation },
     });
     startTickPhase(bot, 'early');
@@ -130,6 +130,17 @@ test('the hollow-block reflex jumps out only while self_preservation is on', () 
     bot.emit('physicsTick');
     assert.equal(bot.getControlState('jump'), true);
     assert.equal(bot.getControlState('forward'), true);
+
+    // The provider hides the composter: no jump from a block the bot can not know about.
+    try {
+        setWorldQueries({ believedAt: () => air });
+        bot.controls.clear();
+        bot.emit('physicsTick');
+        assert.equal(bot.getControlState('jump'), false, 'a hidden hollow block does not trigger the reflex');
+        assert.equal(bot.getControlState('forward'), false);
+    } finally {
+        setWorldQueries(null);
+    }
 
     preservation = false;
     bot.controls.clear();
