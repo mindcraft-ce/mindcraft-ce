@@ -231,15 +231,17 @@ export class Agent {
             await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state);
         }
         if (note) this.bot.modes.behavior_log += note + '\n';
-        if (save_data?.last_sender) {
-            this.last_sender = save_data.last_sender;
-            if (convoManager.otherAgentInGame(this.last_sender)) {
-                const msg_package = {
-                    message: `You have restarted and this message is auto-generated. Continue the conversation with me.`,
-                    start: true
-                };
-                convoManager.receiveFromBot(this.last_sender, msg_package);
-            }
+        const last_sender = save_data?.last_sender;
+        if (last_sender) this.last_sender = last_sender;
+        // A bot it was talking to that is in the game picks the conversation up. Otherwise (no last sender, or
+        // one not in the game yet, as when agents of a session start one after another) the start-up message
+        // is used.
+        if (last_sender && convoManager.otherAgentInGame(last_sender)) {
+            const msg_package = {
+                message: `You have restarted and this message is auto-generated. Continue the conversation with me.`,
+                start: true
+            };
+            convoManager.receiveFromBot(last_sender, msg_package);
         }
         else if (init_message) {
             await this.handleMessage('system', init_message, 2);
