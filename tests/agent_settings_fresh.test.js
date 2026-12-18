@@ -113,23 +113,39 @@ test('settings that can\'t be read keep the dialog closed and say why on the car
     assert.deepEqual(page.refusals, [['gone', "Agent 'gone' not found."]]);
 });
 
-test('the Save dialog fills in the world from the first agent\'s settings as they are now', async () => {
+test('the Save dialog shows the world the save will have, the first agent\'s as it is now, with nothing to edit', async () => {
     const server_settings = { andy: { host: 'a.example', port: 25570, minecraft_version: '1.21.8', auth: 'offline', profile: { name: 'andy' } } };
-    const filled = [];
+    const els = new Proxy({}, { get: (all, id) => all[id] ??= { value: '', textContent: '', title: '', classList: { remove() {} }, focus() {} } });
     const scope = {
         socket: pageSocket(server_settings),
         currentAgents: [{ name: 'andy' }],
         sessionState: { name: null },
-        byId: () => ({ value: '', textContent: '', classList: { remove() {} }, focus() {} }),
-        fillWorld: (prefix, world) => filled.push([prefix, world]),
+        byId: (id) => els[id],
         drawSaveWarn() {}, saveDialog: { open: false, showModal() {} }, sessionList: [],
     };
     pageFunctions(html, ['askSettings', 'openSaveDialog'], scope);
     await scope.openSaveDialog();
-    assert.equal(filled[0][1].host, 'a.example');
+    assert.match(els.saveWorld.textContent, /a\.example:25570/);
+    assert.match(els.saveWorld.textContent, /1\.21\.8/);
     server_settings.andy.host = 'b.example';
     await scope.openSaveDialog();
-    assert.equal(filled[1][1].host, 'b.example');
+    assert.match(els.saveWorld.textContent, /b\.example:25570/);
+
+    // the session's world is worked out from the agents on every save, so the dialog offers no world to type
+    const dialog = html.slice(html.indexOf('<dialog id="saveDialog"'), html.indexOf('</dialog>', html.indexOf('<dialog id="saveDialog"')));
+    assert.doesNotMatch(dialog, /<input[^>]*id="save(Host|Port|Version)"/);
+    assert.doesNotMatch(dialog, /<select[^>]*id="saveAuth"/);
+});
+
+test('a save sends no world of its own', () => {
+    const sent = [];
+    const els = new Proxy({}, { get: (all, id) => all[id] ??= { value: '', textContent: '', disabled: false, classList: { add() {}, remove() {} } } });
+    els.saveName.value = 'run';
+    els.saveGo.textContent = 'Save';
+    const scope = { byId: (id) => els[id], socket: { emit: (...args) => sent.push(args) }, saveDialog: { close() {} }, sessionList: [], drawSaveWarn() {} };
+    pageFunctions(html, ['saveSession'], scope).saveSession();
+    assert.equal(sent[0][0], 'save-session');
+    assert.deepEqual(sent[0][1], { name: 'run', overwrite: false });
 });
 
 test('each agents-status is drawn at once, in the order it came, with nothing asked of the MindServer', () => {

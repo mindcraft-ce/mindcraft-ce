@@ -674,10 +674,7 @@
         <div class="dialog-body">
             <div class="form-rows">
                 <label for="saveName">Name</label><input type="text" id="saveName" maxlength="64" spellcheck="false" autocomplete="off">
-                <label for="saveHost">Host</label><input type="text" id="saveHost" spellcheck="false" autocomplete="off">
-                <label for="savePort">Port</label><input type="number" id="savePort">
-                <label for="saveVersion">Version</label><input type="text" id="saveVersion" spellcheck="false" autocomplete="off">
-                <label for="saveAuth">Auth</label><select id="saveAuth"><option>offline</option><option>microsoft</option></select>
+                <label title="The session's world is the first agent's server, worked out again on every save. To change it, change the agents' settings">World</label><span class="inline" id="saveWorld"></span>
             </div>
             <p class="warn" id="saveWarn"></p>
         </div>
@@ -1369,12 +1366,15 @@
             if (!byId(prefix + 'Auth').value) byId(prefix + 'Auth').value = 'offline';
         }
 
+        // The world a session is saved with is the MindServer's to work out: the first agent's server, again on every
+        // save and autosave. So the dialog shows it, as it is now, and has nothing to edit that the next save would undo
         async function openSaveDialog() {
-            // the world is the first agent's, as the MindServer has it now
             const first = currentAgents[0] ? (await askSettings(currentAgents[0].name)).settings : null;
             if (saveDialog.open) return; // clicked again while the first was asked for
             byId('saveName').value = sessionState.name ?? '';
-            fillWorld('save', first ?? {});
+            byId('saveWorld').textContent = first
+                ? [`${first.host ?? '?'}:${first.port ?? '?'}`, first.minecraft_version, first.auth].filter(Boolean).join(' · ')
+                : 'unknown';
             byId('saveStatus').textContent = '';
             byId('saveStatus').classList.remove('error');
             socket.emit('get-sessions', (res) => { sessionList = res?.sessions ?? []; drawSaveWarn(); });
@@ -1407,7 +1407,7 @@
             status.textContent = 'Saving…';
             // a save is only written over when this window said it would be: the button read Overwrite
             const overwrite = byId('saveGo').textContent === 'Overwrite';
-            socket.emit('save-session', { name, world: readWorld('save'), overwrite }, (res) => {
+            socket.emit('save-session', { name, overwrite }, (res) => {
                 if (res?.exists) {
                     // one this page had not heard of: say so, and let the button be pressed again
                     sessionList.push({ name, agents: [], saved: 0 });
