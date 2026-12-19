@@ -2699,6 +2699,22 @@ export async function equip(bot, itemName) {
     return true;
 }
 
+const armorDestinations = ['head', 'torso', 'legs', 'feet'];
+
+export function findInventoryOrEquipmentItem(bot, itemName) {
+    const inventoryItem = bot.inventory.findInventoryItem(itemName);
+    if (inventoryItem) return { item: inventoryItem, equipmentDestination: null };
+
+    const equipmentDestinations = [...armorDestinations];
+    if (!bot.supportFeature('doesntHaveOffHandSlot')) equipmentDestinations.push('off-hand');
+    for (const equipmentDestination of equipmentDestinations) {
+        const slot = bot.getEquipmentDestSlot(equipmentDestination);
+        const item = bot.inventory.slots[slot];
+        if (item && item.name === itemName) return { item, equipmentDestination };
+    }
+    return { item: null, equipmentDestination: null };
+}
+
 export async function discard(bot, itemName, num=-1) {
     assertActionOwner(bot);
     /**
@@ -2712,12 +2728,21 @@ export async function discard(bot, itemName, num=-1) {
      **/
     let discarded = 0;
     while (true) {
-        let item = bot.inventory.findInventoryItem(itemName);
+        const { item } = findInventoryOrEquipmentItem(bot, itemName);
         if (!item) {
             break;
         }
         let to_discard = num === -1 ? item.count : Math.min(num - discarded, item.count);
-        await bot.toss(item.type, null, to_discard);
+        await bot.transfer({
+            window: bot.inventory,
+            itemType: item.type,
+            metadata: item.metadata,
+            nbt: item.nbt,
+            count: to_discard,
+            sourceStart: item.slot,
+            sourceEnd: item.slot + 1,
+            destStart: -999
+        });
         discarded += to_discard;
         if (num !== -1 && discarded >= num) {
             break;
