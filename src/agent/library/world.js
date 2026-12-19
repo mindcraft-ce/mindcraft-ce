@@ -54,9 +54,9 @@ export function getBlockAtPosition(bot, x=0, y=0, z=0) {
      /**
      * Get a block from the bot's relative position 
      * @param {Bot} bot - The bot to get the block for.
-     * @param {number} x - The relative x offset to serach, default 0.
-     * @param {number} y - The relative y offset to serach, default 0.
-     * @param {number} y - The relative z offset to serach, default 0. 
+     * @param {number} x - The relative x offset to search, default 0.
+     * @param {number} y - The relative y offset to search, default 0.
+     * @param {number} z - The relative z offset to search, default 0. 
      * @returns {Block} - The block there, or one named 'unknown' when the bot has no block for that spot
      *   (its chunk isn't loaded), since calling that 'air' would tell the model it is open space.
      * @example
@@ -223,7 +223,7 @@ export function getNearestBlocks(bot, block_types=null, distance=8, count=10000)
      * Get a list of the nearest blocks of the given types.
      * @param {Bot} bot - The bot to get the nearest block for.
      * @param {string[]} block_types - The names of the blocks to search for.
-     * @param {number} distance - The maximum distance to search, default 16.
+     * @param {number} distance - The maximum distance to search, default 8.
      * @param {number} count - The maximum number of blocks to find, default 10000.
      * @returns {Block[]} - The nearest blocks of the given type.
      * @example
@@ -265,7 +265,7 @@ export function getNearestBlocksWhere(bot, predicate, distance=8, count=10000) {
      * Get a list of the nearest blocks that satisfy the given predicate.
      * @param {Bot} bot - The bot to get the nearest blocks for.
      * @param {function} predicate - The predicate to filter the blocks.
-     * @param {number} distance - The maximum distance to search, default 16.
+     * @param {number} distance - The maximum distance to search, default 8.
      * @param {number} count - The maximum number of blocks to find, default 10000.
      * @returns {Block[]} - The nearest blocks that satisfy the given predicate.
      * @example
