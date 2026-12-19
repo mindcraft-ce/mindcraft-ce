@@ -92,3 +92,14 @@ test('missing token counts and unpriced daily usage cannot bypass caps across re
         const restored=new UsageMeter({usd_per_day:1},{file});assert.throws(()=>restored.assertAvailable(),/pricing/);
     } finally {rmSync(dir,{recursive:true,force:true});}
 });
+
+test('openai decision responses missing an answers array throw instead of silently succeeding',async()=>{
+    assert.throws(()=>decodeDecision('openai',{},questions),/no answers/);
+    assert.throws(()=>decodeDecision('openai',{answers:{}},questions),/no answers/);
+    const service=new DecisionService({}, {enabled:true,provider:'openai',api_key:'fixture'}, {
+        fetcher:()=>Promise.resolve({ok:true,json:()=>Promise.resolve({})}),
+    });
+    assert.equal(await service.ask('test',{},questions),null);
+    assert.match(service.lastError,/no answers/);
+    assert.equal(service.calls,0);
+});

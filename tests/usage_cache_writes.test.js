@@ -27,3 +27,17 @@ test('each role counts the tokens it wrote to the cache', () => {
     assert.equal(meter.snapshot().roles.task.written, 200);
     assert.equal(meter.snapshot().roles.task.cached, 1600);
 });
+
+test('a vision request delegating to sendRequest is metered once', async () => {
+    const meter = new UsageMeter();
+    const model = {
+        sendRequest: async () => 'text',
+        async sendVisionRequest() { return await this.sendRequest(); },
+    };
+    meter.instrument(model);
+    await meter.run('vision', () => model.sendVisionRequest());
+    assert.equal(meter.calls, 1);
+    assert.equal(meter.events.length, 1);
+    assert.equal(meter.snapshot().unmetered_calls, 1);
+    assert.equal(meter.snapshot().roles.vision.calls, 1);
+});

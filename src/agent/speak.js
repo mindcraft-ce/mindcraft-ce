@@ -2,11 +2,27 @@ import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import { TTSConfig as gptTTSConfig } from '../models/gpt.js';
-import { TTSConfig as geminiTTSConfig } from '../models/gemini.js';
+
+// The providers' speech settings, loaded with their libraries only when a bot speaks through one.
+const ttsConfigs = {
+    openai: async () => (await import('../models/gpt.js')).TTSConfig,
+    google: async () => (await import('../models/gemini.js')).TTSConfig,
+};
 
 let speakingQueue = []; // each item: {text, model, audioData, ready}
 let isSpeaking = false;
+
+// Speech/audio players do not need MindServer credentials or provider API keys: strip them from the
+// inherited environment. Windows system TTS adds its own MINDCRAFT_TTS_TEXT through `extra`.
+export function speechEnvironment(extra = {}, source = process.env) {
+    const env = {};
+    for (const [key, value] of Object.entries(source)) {
+        if (value === undefined) continue;
+        if (/^MINDCRAFT_/i.test(key) || /^ANDY_/i.test(key) || /(?:_API_KEY|_API_TOKEN|_AUTH_TOKEN)$/i.test(key)) continue;
+        env[key] = value;
+    }
+    return { ...env, ...extra };
+}
 
 export function speak(text, speak_model) {
     const model = speak_model || 'system';
@@ -26,30 +42,25 @@ export function speak(text, speak_model) {
     if (!isSpeaking) void processQueue();
 }
 
-function fetchRemoteAudio(txt, model) {
-    function getModelUrl(prov) {
-        if (prov === 'openai') return gptTTSConfig.baseUrl;
-        if (prov === 'google') return geminiTTSConfig.baseUrl;
+async function fetchRemoteAudio(txt, model) {
+    async function getModelUrl(prov) {
+        if (ttsConfigs[prov]) return (await ttsConfigs[prov]()).baseUrl;
         return 'https://api.openai.com/v1';
     }
 
     let prov, mdl, voice, url;
     if (typeof model === 'string') {
         [prov, mdl, voice] = model.split('/');
-        url = getModelUrl(prov);
+        url = await getModelUrl(prov);
     } else {
         prov = model.api;
         mdl = model.model;
         voice = model.voice;
-        url = model.url || getModelUrl(prov);
+        url = model.url || await getModelUrl(prov);
     }
 
-    if (prov === 'openai') {
-        return gptTTSConfig.sendAudioRequest(txt, mdl, voice, url);
-    } else if (prov === 'google') {
-        return geminiTTSConfig.sendAudioRequest(txt, mdl, voice, url);
-    }
-    throw new Error(`TTS Provider ${prov} is not supported.`);
+    if (!ttsConfigs[prov]) throw new Error(`TTS Provider ${prov} is not supported.`);
+    return (await ttsConfigs[prov]()).sendAudioRequest(txt, mdl, voice, url);
 }
 
 function cleanSystemTtsText(txt) {
@@ -83,15 +94,15 @@ function spawnSystemTts(txt) {
         return spawn('powershell', ['-NoProfile', '-Command', script], {
             stdio: 'ignore',
             windowsHide: true,
-            env: { ...process.env, MINDCRAFT_TTS_TEXT: cleanText }
+            env: speechEnvironment({ MINDCRAFT_TTS_TEXT: cleanText })
         });
     }
 
     if (isMac) {
-        return spawn('say', ['--', cleanText], { stdio: 'ignore' });
+        return spawn('say', ['--', cleanText], { stdio: 'ignore', env: speechEnvironment() });
     }
 
-    return spawn('espeak', ['--', cleanText], { stdio: 'ignore' });
+    return spawn('espeak', ['--', cleanText], { stdio: 'ignore', env: speechEnvironment() });
 }
 
 async function processQueue() {
@@ -156,7 +167,7 @@ async function processQueue() {
             await fs.writeFile(tmpPath, Buffer.from(audioData, 'base64'));
 
             const player = spawn('ffplay', ['-nodisp', '-autoexit', '-loglevel', 'quiet', tmpPath], {
-                stdio: 'ignore', windowsHide: true
+                stdio: 'ignore', windowsHide: true, env: speechEnvironment()
             });
             let finished = false;
             const finish = async () => {
@@ -176,7 +187,7 @@ async function processQueue() {
             player.on('exit', finish);
         } else {
             const player = spawn('ffplay', ['-nodisp', '-autoexit', 'pipe:0'], {
-                stdio: ['pipe', 'ignore', 'ignore']
+                stdio: ['pipe', 'ignore', 'ignore'], env: speechEnvironment()
             });
             let finished = false;
             const finish = () => {

@@ -1,5 +1,5 @@
 const settings = {
-    "minecraft_version": "1.21.6", // or specific version like "1.21.6"
+    "minecraft_version": "26.1.2", // or specific version like "1.21.11", or "auto" to use the server's
     "host": "localhost", // or "localhost", "your.ip.address.here"
     "port": 55916, // set to -1 to automatically scan for open ports
     "auth": "offline", // or "microsoft"
@@ -13,6 +13,7 @@ const settings = {
         "./andy.json",
         // "./profiles/gpt.json",
         // "./profiles/claude.json",
+        // "./profiles/claude_code.json",
         // "./profiles/gemini.json",
         // "./profiles/llama.json",
         // "./profiles/qwen.json",
@@ -25,6 +26,9 @@ const settings = {
         // using more than 1 profile requires you to /msg each bot indivually
         // individual profiles override values from the base profile
     ],
+
+    // Share official Andy requests for training. Keyless requests are kept regardless of this setting.
+    "andy_data_sharing": false,
 
     // Individual bot profiles override these defaults. Restart the app after changing settings.
     // Native tools let the model mine, craft and build through predefined actions.
@@ -102,6 +106,11 @@ const settings = {
     // the input price, 2x for a one-hour cache); writes cost plain input without it.
     // Use your model's actual rates; roster entries and decisions can have separate pricing.
     "model_pricing": null,
+    // Claude reads the part of a request that repeats (tools, instructions, the conversation so far) from
+    // its prompt cache, at a tenth of the input price or less. "5m" keeps a cached start 5 minutes from its
+    // last use, "1h" an hour (twice the price to write, for a bot spoken to with long pauses), "off" sends no
+    // cache markers. Other providers cache a repeated start by themselves. See docs/prompt-caching.md.
+    "prompt_caching": "5m",
 
     // Bounds for one native conversation/task loop, preventing endless attempts.
     "agent_max_steps": 50, // model turns
@@ -123,29 +132,54 @@ const settings = {
 
     "chat_ingame": true, // bot responses are shown in minecraft chat
     "language": "en", // translate to/from this language. Supports these language names: https://cloud.google.com/translate/docs/languages
+    "max_ingame_chat_chars": 1000, // max number of characters allowed in a single in-game chat message (avoids being kicked for spam)
     "render_bot_view": false, // show bot's view in browser at localhost:3000, 3001...
+
+    // Fair play: the bot knows only what a survival player could see. With it on, block and mob searches
+    // find only what is in the bot's line of sight, nothing through walls.
+    // "strict" = every rule on; "off" = stock Mindcraft; "custom" = strict, loosened by fair_play_custom.
+    // Rules and defaults are listed in src/agent/fairplay/policy.js (STRICT_RULES) and docs/fair-play.md.
+    "fair_play": "off",
+    "fair_play_custom": {
+        // "ores_through_walls": true,   // example: ores are found through walls, everything else only in view
+    },
+    // World memory: the bot remembers every block it has seen, chests and their contents, places, and notices
+    // when a place has changed. Adds !recall, !places and !namePlace; with fair play on, searches find what it
+    // remembers as well as what it sees. It records only what was in view either way. See docs/world-memory.md.
+    "world_memory": false,
 
     // Allows generated executable code (newAction/executeCode/augments) with host access.
     // Ordinary mining, crafting and building tools work while this is false.
     "allow_insecure_coding": false,
     "allow_vision": false, // allows vision model to interpret screenshots as inputs
-    "blocked_actions" : ["!checkBlueprint", "!checkBlueprintLevel", "!getBlueprint", "!getBlueprintLevel"] , // commands to disable and remove from docs. Ex: ["!setMode"]
-    "code_timeout_mins": -1, // minutes code is allowed to run. -1 for no timeout
+    "building_tools": false, // enable building inspection, explicit block states and non-destructive walking
+    "native_vision": false, // enable native tool image input when vision is allowed
+    "max_context_building_inspections": 2, // full recent building snapshots attached per active tool request (0-20); profiles may override
+    "max_context_images": 4, // maximum recent images per tool conversation (0-8); also controls screenshot retention
+    "vision_image_width": 800, // screenshot width in pixels
+    "vision_image_height": 512, // screenshot height in pixels
+    "vision_image_quality": 85, // JPEG quality (1-100)
+    "blocked_actions" : [], // commands to disable and remove from docs. Ex: ["!setMode"]
+    "code_timeout_mins": 10, // minutes generated code is allowed to run. -1 for no timeout
     "relevant_docs_count": 5, // number of relevant code function docs to select for prompting. -1 for all
 
     "max_messages": 15, // max number of messages to keep in context
+    "max_memory_chars": 4000, // length the agent is asked to keep its memory summary under. it is cut off at 1.5 times this
     "num_examples": 2, // number of examples to give to the model
     "max_commands": -1, // max number of commands that can be used in consecutive responses. -1 for no limit
     "show_command_syntax": "full", // "full", "shortened", or "none"
     "narrate_behavior": true, // chat simple automatic actions ('Picking up item!')
     "chat_bot_messages": true, // publicly chat messages to other bots
 
+    "listen_cooldown": 1000, // ms to wait after a player's message before answering, so messages sent in a row are answered together. 0 to answer each at once
+    "bot_view_distance": 8, // chunks around a bot that it asks the server for (the server's view-distance caps it). 0 for mineflayer's default, 12
     "spawn_timeout": 30, // num seconds allowed for the bot to spawn before throwing error. Increase when spawning takes a while.
     "block_place_delay": 0, // delay between placing blocks (ms) if using newAction. helps avoid bot being kicked by anti-cheat mechanisms on servers.
 
     // Optional Cartography map service (https://github.com/milkucha/cartography-service).
     // Off by default. The bot forwards chunks it loads and can read a short terrain summary into
-    // its prompt; only the Overworld is mapped. Profiles can override every value below.
+    // its prompt; only the Overworld is mapped. Profiles can override every value below except those
+    // marked settings.js only.
     "cartography_enabled": false,
     "cartography_service_url": "", // empty uses CARTOGRAPHY_SERVICE_URL, then http://127.0.0.1:8090
     "cartography_token": "", // bearer token for the service, if it needs one
@@ -154,10 +188,12 @@ const settings = {
     "topography_feed": "bot", // "bot" forwards loaded chunks; "off" disables the feed
     "topography_debug": false,
     "topography_far_line": true,
-    "topography_max_chars": 1200,
-    "topography_render_chunks": 16,
-    "topography_perception_materials": false,
-    "topography_perception_timeout_ms": 1500,
+    "topography_routing": true, // route far go-to targets over the map (needs cartography_enabled)
+    "topography_handback": {}, // change when a routed trip hands back, e.g. { "lowHealth": 4, "playerNear": null }; null or false turns a check off
+    "topography_max_chars": 1200, // settings.js only
+    "topography_render_chunks": 16, // settings.js only
+    "topography_perception_materials": false, // settings.js only
+    "topography_perception_timeout_ms": 1500, // settings.js only
 
     "log_all_prompts": false, // log ALL prompts to file
 };

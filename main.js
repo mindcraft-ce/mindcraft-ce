@@ -1,3 +1,4 @@
+import './src/utils/project_dir.js'; // first: everything after it finds the project's folder as the working folder
 import * as Mindcraft from './src/mindcraft/mindcraft.js';
 import settings from './settings.js';
 import yargs from 'yargs';
@@ -12,14 +13,6 @@ function parseArguments() {
             type: 'array',
             describe: 'List of agent profile paths',
         })
-        .option('task_path', {
-            type: 'string',
-            describe: 'Path to task file to execute'
-        })
-        .option('task_id', {
-            type: 'string',
-            describe: 'Task ID to execute'
-        })
         .help()
         .alias('help', 'h')
         .parse();
@@ -27,16 +20,6 @@ function parseArguments() {
 const args = parseArguments();
 if (args.profiles) {
     settings.profiles = args.profiles;
-}
-if (args.task_path) {
-    let tasks = JSON.parse(readFileSync(args.task_path, 'utf8'));
-    if (args.task_id) {
-        settings.task = tasks[args.task_id];
-        settings.task.task_id = args.task_id;
-    }
-    else {
-        throw new Error('task_id is required when task_path is provided');
-    }
 }
 
 // Parse the individual environment overrides with explicit types. Apply them

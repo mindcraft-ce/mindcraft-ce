@@ -152,7 +152,7 @@ test('state saves atomically and restores durable goals, notes and same-world lo
     const {system,agent}=setup(t);const dir=mkdtempSync(path.join(tmpdir(),'ce-history-'));
     t.after(()=>rmSync(dir,{recursive:true,force:true}));
     agent.memory_bank={getJson:()=>({home:[1,64,2]}),loadJson:value=>{agent.restored=value;}};
-    agent.self_prompter={state:'stopped',isStopped:()=>true};agent.task={taskStartTime:1};
+    agent.self_prompter={state:'stopped',isStopped:()=>true};
     const history=new History(agent);history.memory_fp=path.join(dir,'memory.json');agent.history=history;
     system.brain.goals.addGoal('iron tools');system.rp.playerNotes.Player='Likes brief replies.';
     await history.save();const data=JSON.parse(readFileSync(history.memory_fp));
@@ -177,7 +177,6 @@ test('Brain receives recent conversation restored from memory before it has been
     const dir = mkdtempSync(path.join(tmpdir(), 'ce-brain-memory-'));
     t.after(() => rmSync(dir, {recursive: true, force: true}));
     agent.self_prompter = {state: 'stopped', isStopped: () => true};
-    agent.task = {taskStartTime: 1};
     const history = new History(agent);
     history.memory_fp = path.join(dir, 'memory.json');
     agent.history = history;

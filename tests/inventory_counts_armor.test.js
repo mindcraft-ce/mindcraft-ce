@@ -21,13 +21,3 @@ test('worn armor is not counted as carried; what is held in the other hand is', 
     const bot = { inventory: { slots } };
     assert.deepEqual(getInventoryCounts(bot), { oak_log: 2, stone: 3, iron_helmet: 1, torch: 5 });
 });
-
-test('an NPC goal for armor is met by armor the bot wears', async () => {
-    const { itemSatisfied, ownedCounts } = await import('../src/agent/npc/utils.js');
-    const slots = [];
-    slots[6] = item('iron_chestplate');    // crafting puts armor on at once
-    slots[9] = item('iron_ingot', 3);
-    const bot = { inventory: { slots } };
-    assert.equal(itemSatisfied(bot, 'iron_chestplate'), true);
-    assert.deepEqual(ownedCounts(bot), { iron_ingot: 3, iron_chestplate: 1 });
-});

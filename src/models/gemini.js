@@ -7,12 +7,9 @@ export class Gemini {
     static prefix = 'google';
     constructor(model_name, url, params) {
         this.model_name = model_name;
+        this.url = url;
         this.params = params;
         this.safetySettings = [
-            {
-                "category": "HARM_CATEGORY_DANGEROUS",
-                "threshold": "BLOCK_NONE",
-            },
             {
                 "category": "HARM_CATEGORY_HARASSMENT",
                 "threshold": "BLOCK_NONE",
@@ -31,7 +28,10 @@ export class Gemini {
             },
         ];
 
-        this.genAI = new GoogleGenAI({apiKey: getKey('GEMINI_API_KEY')});
+        this.genAI = new GoogleGenAI({
+            apiKey: getKey('GEMINI_API_KEY'),
+            ...(url ? { httpOptions: { baseUrl: url } } : {}),
+        });
     }
 
     async sendRequest(turns, systemMessage) {
@@ -49,9 +49,9 @@ export class Gemini {
         const result = await this.genAI.models.generateContent({
             model: this.model_name || "gemini-2.5-flash",
             contents: contents,
-            safetySettings: this.safetySettings,
             config: {
-                systemInstruction: systemMessage,
+                safetySettings: this.safetySettings,
+                ...(systemMessage ? { systemInstruction: systemMessage } : {}),
                 ...(this.params || {})
             }
         });
@@ -69,7 +69,7 @@ export class Gemini {
                 mimeType: 'image/jpeg'
             }
         };
-       
+
         turns = strictFormat(turns);
         let contents = [];
         for (let turn of turns) {
@@ -81,25 +81,26 @@ export class Gemini {
         contents.push({
             role: 'user',
             parts: [{ text: 'SYSTEM: Vision response' }, imagePart]
-        })
+        });
 
-        let res = null;
+        let res;
         try {
             console.log('Awaiting Google API vision response...');
             const result = await this.genAI.models.generateContent({
-                model: this.model_name,
+                model: this.model_name || "gemini-2.5-flash",
                 contents: contents,
-                safetySettings: this.safetySettings,
-                generationConfig: {
+                config: {
+                    safetySettings: this.safetySettings,
+                    ...(systemMessage ? { systemInstruction: systemMessage } : {}),
                     ...(this.params || {})
-                },
-                systemInstruction: systemMessage
+                }
             });
             res = await result.text;
             console.log('Received.');
         } catch (err) {
             console.log(err);
-            if (err.message.includes("Image input modality is not enabled for models/")) {
+            const message = err instanceof Error ? err.message : String(err ?? '');
+            if (message.includes("Image input modality is not enabled for models/")) {
                 res = "Vision is only supported by certain models.";
             } else {
                 res = "An unexpected error occurred, please try again.";
@@ -112,17 +113,24 @@ export class Gemini {
         const result = await this.genAI.models.embedContent({
             model: this.model_name || "gemini-embedding-001",
             contents: text,
-        })
+        });
 
-        return result.embeddings;
+        const embedding = result?.embeddings?.[0]?.values;
+        if (!Array.isArray(embedding)) {
+            throw new Error('Gemini returned no embedding.');
+        }
+        return embedding;
     }
 }
 
 const sendAudioRequest = async (text, model, voice, url) => {
-    const ai = new GoogleGenAI({apiKey: getKey('GEMINI_API_KEY')});
+    const ai = new GoogleGenAI({
+        apiKey: getKey('GEMINI_API_KEY'),
+        ...(url ? { httpOptions: { baseUrl: url } } : {}),
+    });
 
     const response = await ai.models.generateContent({
-        model: model,
+        model: model || "gemini-2.5-flash-preview-tts",
         contents: [{ parts: [{text: text}] }],
         config: {
             responseModalities: ['AUDIO'],
@@ -132,7 +140,7 @@ const sendAudioRequest = async (text, model, voice, url) => {
                 },
             },
         },
-    })
+    });
 
     const pcmBase64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!pcmBase64) {
@@ -147,7 +155,7 @@ const sendAudioRequest = async (text, model, voice, url) => {
 
     const wavBase64 = wavBuffer.toString('base64');
     return wavBase64;
-}
+};
 
 // helper: create PCM WAV header
 function createWavHeader(dataLength, sampleRate, channels, bitsPerSample) {
@@ -173,4 +181,4 @@ function createWavHeader(dataLength, sampleRate, channels, bitsPerSample) {
 
 export const TTSConfig = {
     sendAudioRequest: sendAudioRequest,
-}
+};

@@ -512,7 +512,7 @@ export const topographyList = [
         }
     },
     {
-        name: '!recall',
+        name: '!mapRecall',
         description: 'Recall the stored topographic summary (surface, biome, composition) for the chunk containing a coordinate that was explored before.',
         params: {
             'x': { type: 'int', description: 'x coordinate to recall.' },

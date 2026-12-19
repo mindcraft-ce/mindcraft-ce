@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {ToolNarrator,narrationConfig} from '../src/agent/narration.js';
+import {actionMessage} from '../src/agent/user_messages.js';
 import {setSettings} from '../src/agent/settings.js';
 
 function setup(mode,extra={}) {
@@ -55,6 +56,15 @@ test('recoverable placement failures respect cadence and repeated failures are e
         if(i===0) assert.equal(said.length,0);
     }
     assert.deepEqual(said.map(s=>s[1]),["I couldn't put a torch in that spot."]);narrator.close();
+});
+test('breakBlockAt has concise narration and failure wording',async()=>{
+    const {narrator,said}=setup('all');
+    const mine={name:'breakBlockAt',arguments:{x:1,y:64,z:2}};
+    await narrator.beforeTool(mine);
+    assert.equal(actionMessage(mine,{complete:true}),'That block is broken.');
+    await narrator.afterTool({status:'ok',text:'Broke stone at x:1.0, y:64.0, z:2.0.'});
+    await narrator.afterTool({status:'blocked',text:'Cannot break bedrock: it is unbreakable.'},mine);
+    assert.deepEqual(said.map(s=>s[1]),["I'm breaking the block.","I couldn't break that block."]);narrator.close();
 });
 test('technical model narration falls back to natural progress rather than exposing mode names',async()=>{
     const {narrator,said}=setup('all');

@@ -16,8 +16,8 @@
             - Be mindful of previous actions.
             - Do not use commands !likeThis, only use codeblocks.
             - The code is asynchronous and MUST USE AWAIT for all async function calls, and must contain at least one await.
-            - You have `Vec3`, `skills`, and `world` imported, and the mineflayer `bot` is given.
-            - Do not import other libraries.
+            - You have `Vec3`, `skills`, and `world` imported, and the mineflayer `bot` is given. You also have `mcData` (minecraft-data for this version, read-only) and `goals` (the mineflayer-pathfinder goals), and can `require` these packages and no others: minecraft-data, vec3, mineflayer-pathfinder (goals, Movements), prismarine-item, prismarine-block, prismarine-entity, prismarine-recipe.
+            - Do not import other libraries; only the listed packages can be required.
             - Do not use setTimeout or setInterval.
             - Do not speak conversationally, only use codeblocks.
             - Do any planning in comments.

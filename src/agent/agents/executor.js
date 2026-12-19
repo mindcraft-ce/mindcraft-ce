@@ -2,9 +2,11 @@ import { executorCodeAgentResponseFormat } from './responseFormat.js';
 import { listAugments } from './code.js';
 import { createLogger } from '../../utils/logger.js';
 import settings from '../settings.js';
+import { visionSettings } from '../vision/vision_settings.js';
 import * as skills from '../library/skills.js';
 import * as world from '../library/world.js';
 import { Vec3 } from 'vec3';
+import { guardLoops } from '../loop_guard.js';
 
 const log = createLogger('ExecutorAgent');
 
@@ -50,6 +52,10 @@ export class ExecutorCodeAgent {
 
             try {
                 const result = await this._executeCode(response.function_body);
+                if (visionSettings(this.agent.prompter.profile, settings).buildingTools && result?.status && !['ok', 'partial'].includes(result.status)) {
+                    log.warn('Execution stopped:', result.text);
+                    return result;
+                }
                 log.info('Execution succeeded.');
                 return result || 'Code executed successfully.';
             } catch (error) {
@@ -95,6 +101,8 @@ export class ExecutorCodeAgent {
 
     async _executeCode(functionBody) {
         if (!settings.allow_insecure_coding) throw new Error('Code execution is disabled');
+        // A loop that never awaits would hold the thread past every stop and time limit; each one checks for a stop.
+        functionBody = guardLoops(functionBody);
         const agent = this.agent;
         const bot = agent.bot;
 
@@ -113,6 +121,11 @@ export class ExecutorCodeAgent {
             { timeout: settings.code_timeout_mins }
         );
 
+        // The action manager captures exceptions and returns a structured
+        // failure. Preserve it instead of reporting the error text as success.
+        // Do not retry here: the code may already have changed the world.
+        if (visionSettings(this.agent.prompter.profile, settings).buildingTools && code_return.status && !['ok', 'partial'].includes(code_return.status))
+            return code_return;
         if (code_return.interrupted && !code_return.timedout)
             return 'Code execution was interrupted.';
 

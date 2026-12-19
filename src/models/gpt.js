@@ -2,6 +2,33 @@ import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
 
+// OpenAI's o-series reasoning models (o1, o3, o4-mini, ...) and GPT-5 reject a stop sequence. The family
+// is matched as a whole part of the name, at its start or after a provider prefix ("openai/gpt-5",
+// "azure:o3-mini"), so other models whose names hold the same letters or digits ("qwen2.5",
+// "gemini-2.5-flash", "yolo3") still get theirs.
+const NO_STOP_SEQUENCE = /(?:^|[/:])(?:o\d+|gpt-5)(?:[-.:/]|$)/i;
+
+function refusesStopSequence(model) {
+    return NO_STOP_SEQUENCE.test(model);
+}
+
+function appendStopSequence(message, stopSeq) {
+    if (typeof message.content === 'string') {
+        return { ...message, content: message.content + stopSeq };
+    }
+    if (Array.isArray(message.content)) {
+        const content = [...message.content];
+        for (let i = content.length - 1; i >= 0; i--) {
+            if ((content[i]?.type === 'input_text' || content[i]?.type === 'text') && typeof content[i].text === 'string') {
+                content[i] = { ...content[i], text: content[i].text + stopSeq };
+                return { ...message, content };
+            }
+        }
+        return { ...message, content: [...content, { type: 'input_text', text: stopSeq }] };
+    }
+    return message;
+}
+
 export class GPT {
     static prefix = 'openai';
     constructor(model_name, url, params) {
@@ -38,7 +65,7 @@ export class GPT {
                     stop: stop_seq,
                     ...(this.params || {})
                 };
-                if (model.includes('o1') || model.includes('o3') || model.includes('5')) {
+                if (refusesStopSequence(model)) {
                     delete pack.stop;
                 }
                 const completion = await this.openai.chat.completions.create(pack);
@@ -50,10 +77,7 @@ export class GPT {
             // otherwise, use responses
             else {
                 let messages = strictFormat(turns);
-                messages = messages.map(message => {
-                    message.content += stop_seq;
-                    return message;
-                });
+                messages = messages.map(message => appendStopSequence(message, stop_seq));
                 const response = await this.openai.responses.create({
                     model: model,
                     instructions: systemMessage,
@@ -83,13 +107,20 @@ export class GPT {
 
     sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
+        const dataUrl = `data:image/jpeg;base64,${imageBuffer.toString('base64')}`;
         imageMessages.push({
             role: "user",
-            content: [
+            content: this.url ? [
+                { type: "text", text: systemMessage },
+                {
+                    type: "image_url",
+                    image_url: { url: dataUrl }
+                }
+            ] : [
                 { type: "input_text", text: systemMessage },
                 {
                     type: "input_image",
-                    image_url: `data:image/jpeg;base64,${imageBuffer.toString('base64')}`
+                    image_url: dataUrl
                 }
             ]
         });

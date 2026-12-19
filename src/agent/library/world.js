@@ -1,5 +1,8 @@
 import pf from 'mineflayer-pathfinder';
+import Vec3 from 'vec3';
 import * as mc from '../../utils/mcdata.js';
+// Block and entity searches go through a swappable provider (raw by default); see world_queries.js.
+import { worldQueries } from './world_queries.js';
 
 
 export function getNearestFreeSpace(bot, size=1, distance=8) {
@@ -12,20 +15,28 @@ export function getNearestFreeSpace(bot, size=1, distance=8) {
      * @example
      * let position = world.getNearestFreeSpace(bot, 1, 8);
      **/
-    let empty_pos = bot.findBlocks({
+    let empty_pos = worldQueries().findBlocks(bot, {
         matching: (block) => {
             return block && block.name == 'air';
         },
         maxDistance: distance,
         count: 1000
     });
+    // The air the bot's own body is in isn't free: a block put there would go where the bot stands.
+    const feet = bot.entity.position;
+    const halfWidth = (bot.entity.width ?? 0.6) / 2;
+    const height = bot.entity.height ?? 1.8;
+    const bodyTakes = cell => cell.x + 1 > feet.x - halfWidth && cell.x < feet.x + halfWidth
+        && cell.z + 1 > feet.z - halfWidth && cell.z < feet.z + halfWidth
+        && cell.y + 1 > feet.y && cell.y < feet.y + height;
     for (let i = 0; i < empty_pos.length; i++) {
         let empty = true;
         for (let x = 0; x < size; x++) {
             for (let z = 0; z < size; z++) {
-                let top = bot.blockAt(empty_pos[i].offset(x, 0, z));
-                let bottom = bot.blockAt(empty_pos[i].offset(x, -1, z));
-                if (!top || top.name !== 'air' || !bottom || bottom.drops.length == 0 || !bottom.diggable) {
+                let top = worldQueries().blockAt(bot, empty_pos[i].offset(x, 0, z));
+                let bottom = worldQueries().blockAt(bot, empty_pos[i].offset(x, -1, z));
+                if (!top || top.name !== 'air' || !bottom || bottom.drops.length == 0 || !bottom.diggable
+                    || bodyTakes(empty_pos[i].offset(x, 0, z))) {
                     empty = false;
                     break;
                 }
@@ -52,10 +63,101 @@ export function getBlockAtPosition(bot, x=0, y=0, z=0) {
      * let blockBelow = world.getBlockAtPosition(bot, 0, -1, 0);
      * let blockAbove = world.getBlockAtPosition(bot, 0, 2, 0); since minecraft position is at the feet
      **/
-    let block = bot.blockAt(bot.entity.position.offset(x, y, z));
+    let block = worldQueries().blockAt(bot, bot.entity.position.offset(x, y, z));
     if (!block) block = {name: 'unknown'};
        
     return block;
+}
+
+
+export function scanBlocks(bot, x1, y1, z1, x2, y2, z2) {
+    /**
+     * Describe every block inside a box as text. Gives a count of each block type, and for boxes of up to 2048 blocks a top-down map of every layer. Use it to check what was actually built.
+     * @param {Bot} bot - The bot to scan with. Only loaded chunks near the bot can be read.
+     * @param {number} x1 - The x coordinate of one corner of the box.
+     * @param {number} y1 - The y coordinate of one corner of the box.
+     * @param {number} z1 - The z coordinate of one corner of the box.
+     * @param {number} x2 - The x coordinate of the opposite corner.
+     * @param {number} y2 - The y coordinate of the opposite corner.
+     * @param {number} z2 - The z coordinate of the opposite corner.
+     * @returns {string} - The description of the region.
+     * @example
+     * let p = world.getPosition(bot);
+     * log(bot, world.scanBlocks(bot, p.x - 3, p.y, p.z - 3, p.x + 3, p.y + 4, p.z + 3));
+     **/
+    const max_map_blocks = 2048;
+    const symbols = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    const [min_x, max_x] = [Math.floor(Math.min(x1, x2)), Math.floor(Math.max(x1, x2))];
+    const [min_y, max_y] = [Math.floor(Math.min(y1, y2)), Math.floor(Math.max(y1, y2))];
+    const [min_z, max_z] = [Math.floor(Math.min(z1, z2)), Math.floor(Math.max(z1, z2))];
+    const volume = (max_x - min_x + 1) * (max_y - min_y + 1) * (max_z - min_z + 1);
+    if (volume > 100000) {
+        return `Region is too large to scan (${volume} blocks, the limit is 100000).`;
+    }
+
+    // the parts of a block's state that say how it was placed, shown in the map legend
+    const shown_properties = ['facing', 'half', 'type', 'axis', 'hanging', 'part', 'face'];
+    const withState = (block) => {
+        const properties = block.getProperties?.() ?? {};
+        const state = shown_properties.filter(p => properties[p] !== undefined).map(p => `${p}=${properties[p]}`).join(',');
+        return state ? `${block.name}[${state}]` : block.name;
+    };
+
+    const counts = {};
+    const state_counts = {};
+    const layers = [];
+    for (let y = min_y; y <= max_y; y++) {
+        const rows = [];
+        for (let z = min_z; z <= max_z; z++) {
+            const row = [];
+            for (let x = min_x; x <= max_x; x++) {
+                const pos = new Vec3(x, y, z);
+                const block = worldQueries().believedAt(bot, pos);
+                const name = block ? block.name
+                    : worldQueries().whyNoBlock(bot, pos) === 'unseen' ? 'unseen' : 'unloaded';
+                const state = block ? withState(block) : name;
+                counts[name] = (counts[name] || 0) + 1;
+                state_counts[state] = (state_counts[state] || 0) + 1;
+                row.push({ name, state });
+            }
+            rows.push(row);
+        }
+        layers.push(rows);
+    }
+
+    const sorted = (tally) => Object.keys(tally).filter(key => key !== 'air' && key !== 'unloaded' && key !== 'unseen').sort((a, b) => tally[b] - tally[a]);
+    const names = sorted(counts);
+    let res = `Blocks from (${min_x}, ${min_y}, ${min_z}) to (${max_x}, ${max_y}, ${max_z}):`;
+    for (const name of names) res += `\n- ${name}: ${counts[name]}`;
+    if (counts['air']) res += `\n- air: ${counts['air']}`;
+    if (counts['unloaded']) res += `\n- unloaded (too far away to read): ${counts['unloaded']}`;
+    if (counts['unseen']) res += `\n- unseen (not in view): ${counts['unseen']}`;
+    if (names.length === 0 || volume > max_map_blocks || names.length > symbols.length) {
+        if (names.length > 0) res += `\nNo map, the region is too ${volume > max_map_blocks ? 'large' : 'varied'}. Scan a smaller box for one.`;
+        return res;
+    }
+
+    // one symbol per block state if there are enough symbols, otherwise one per block type
+    const use_states = sorted(state_counts).length <= symbols.length;
+    const keys = use_states ? sorted(state_counts) : names;
+    const symbol_of = { air: '.', unloaded: '?', unseen: '~' };
+    keys.forEach((key, i) => symbol_of[key] = symbols[i]);
+    res += `\nMap legend: .=air${counts['unloaded'] ? ' ?=unloaded' : ''}${counts['unseen'] ? ' ~=unseen' : ''} ` + keys.map(key => `${symbol_of[key]}=${key}`).join(' ');
+    res += `\nEach layer is seen from above. Columns are x=${min_x} to ${max_x} (west to east), rows are z=${min_z} to ${max_z} (north to south).`;
+    let prev_map = null;
+    let prev_y = null;
+    for (let i = 0; i < layers.length; i++) {
+        const y = min_y + i;
+        const map = layers[i].map(row => row.map(cell => symbol_of[use_states ? cell.state : cell.name]).join('')).join('\n');
+        if (/^[.\n]*$/.test(map)) res += `\ny=${y}: all air`;
+        else if (map === prev_map) res += `\ny=${y}: same as y=${prev_y}`;
+        else {
+            res += `\ny=${y}:\n${map}`;
+            prev_map = map;
+            prev_y = y;
+        }
+    }
+    return res;
 }
 
 
@@ -98,9 +200,9 @@ export function getFirstBlockAboveHead(bot, ignore_types=null, distance=32) {
     }
     // The block above, stops when it finds a solid block .
     let block_above = {name: 'air'};
-    let height = 0
+    let height = 0;
     for (let i = 0; i < distance; i++) {
-        const block = bot.blockAt(bot.entity.position.offset(0, i+2, 0));
+        const block = worldQueries().blockAt(bot, bot.entity.position.offset(0, i+2, 0));
         if (!block) return 'unknown (incomplete scan)';
         // Ignore and continue
         if (ignore_blocks.includes(block.name)) continue;
@@ -135,8 +237,18 @@ export function getNearestBlocks(bot, block_types=null, distance=8, count=10000)
     else {
         if (!Array.isArray(block_types))
             block_types = [block_types];
+        // A name the game doesn't know is skipped, so a list can name blocks that only some versions have.
+        // When none of the names is known, the search could never find anything: say which names those
+        // were instead, so a misspelled block reads as one rather than as a block that isn't nearby.
+        const unknown = [];
         for(let block_type of block_types) {
-            block_ids.push(mc.getBlockId(block_type));
+            const id = mc.getBlockId(block_type);
+            if (id === null) unknown.push(block_type);
+            else block_ids.push(id);
+        }
+        if (block_ids.length === 0) {
+            if (unknown.length === 0) return [];
+            throw new Error(`Unknown block name${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}. Use the block's own name, such as "oak_log".`);
         }
     }
     return getNearestBlocksWhere(bot, block_ids, distance, count);  
@@ -153,8 +265,10 @@ export function getNearestBlocksWhere(bot, predicate, distance=8, count=10000) {
      * @example
      * let waterBlocks = world.getNearestBlocksWhere(bot, block => block.name === 'water', 16, 10);
      **/
-    let positions = bot.findBlocks({matching: predicate, maxDistance: distance, count: count});
-    let blocks = positions.map(position => bot.blockAt(position));
+    let positions = worldQueries().findBlocks(bot, {matching: predicate, maxDistance: distance, count: count});
+    // A position can come back without a readable block (it changed, or its chunk unloaded); drop it
+    // rather than hand callers a null.
+    let blocks = positions.map(position => worldQueries().blockAt(bot, position)).filter(Boolean);
     return blocks;
 }
 
@@ -179,7 +293,7 @@ export function getNearestBlock(bot, block_type, distance=16) {
 
 export function getNearbyEntities(bot, maxDistance=16) {
     let entities = [];
-    for (const entity of Object.values(bot.entities)) {
+    for (const entity of worldQueries().entities(bot)) {
         const distance = entity.position.distanceTo(bot.entity.position);
         if (distance > maxDistance) continue;
         entities.push({ entity: entity, distance: distance });
@@ -193,14 +307,42 @@ export function getNearbyEntities(bot, maxDistance=16) {
 }
 
 export function getNearestEntityWhere(bot, predicate, maxDistance=16) {
-    return bot.nearestEntity(entity => predicate(entity) && bot.entity.position.distanceTo(entity.position) < maxDistance);
+    return worldQueries().nearestEntity(bot, entity => predicate(entity) && bot.entity.position.distanceTo(entity.position) < maxDistance);
+}
+
+
+/** Look up a player's server-list entry, preferring an exact name match. */
+export function getPlayerEntry(bot, username, { visibleOnly = false } = {}) {
+    const players = Object.entries(bot.players ?? {}).filter(([, player]) => !visibleOnly || player.entity);
+    const lower = String(username).toLowerCase();
+    const nameOf = ([key, player]) => player.username ?? key;
+    const match = players.find(entry => nameOf(entry) === username)
+        ?? players.find(entry => nameOf(entry).toLowerCase() === lower);
+    return match?.[1] ?? null;
+}
+
+export function getPlayerEntity(bot, username) {
+    /**
+     * Get a player's entity by name, if that player is near enough for the bot to know where they are.
+     * @param {Bot} bot - The bot to look for the player with.
+     * @param {string} username - The player's name.
+     * @returns {Entity|null} - The player's entity, or null if they are not nearby or not online.
+     * @example
+     * let player = world.getPlayerEntity(bot, 'Steve');
+     **/
+    // Asked of the entities the bot knows about, so a provider that answers from sight decides who is near.
+    // The name as written is looked for first, and then the same name in any case.
+    const players = worldQueries().entities(bot).filter(entity => entity.type === 'player');
+    const lower = String(username).toLowerCase();
+    return players.find(entity => entity.username === username)
+        ?? players.find(entity => entity.username?.toLowerCase() === lower) ?? null;
 }
 
 
 export function getNearbyPlayers(bot, maxDistance) {
     if (maxDistance == null) maxDistance = 16;
     let players = [];
-    for (const entity of Object.values(bot.entities)) {
+    for (const entity of worldQueries().entities(bot)) {
         const distance = entity.position.distanceTo(bot.entity.position);
         if (distance > maxDistance) continue;
         if (entity.type == 'player' && entity.username != bot.username) {
@@ -240,24 +382,19 @@ export function getVillagerProfession(entity) {
     // from 26.1, which added an entry before it. So look for the entry shaped like villager data.
     const villagerData = Object.values(entity.metadata || {})
         .find(value => value && typeof value === 'object' && value.villagerProfession !== undefined);
-    if (entity.metadata && (villagerData || entity.metadata[18])) {
-        // Check if metadata holds an object with villagerProfession property
-        if (villagerData) {
-            const professionId = villagerData.villagerProfession;
-            const level = villagerData.level || 1;
-            const professionName = professions[professionId] || 'Unknown';
-            return `${professionName} L${level}`;
-        }
-        // Fallback for direct profession ID
-        else if (typeof entity.metadata[18] === 'number') {
-            const professionId = entity.metadata[18];
-            return professions[professionId] || 'Unknown';
-        }
+    // It is never a bare number: from 26.1 entry 18 is a count that runs down while a villager shakes its
+    // head, so it is not read as a job.
+    if (villagerData) {
+        const professionId = villagerData.villagerProfession;
+        const level = villagerData.level || 1;
+        const professionName = professions[professionId] || 'Unknown';
+        return `${professionName} L${level}`;
     }
-    
-    // If we can't determine profession but it's an adult villager
+
+    // A server sends only the entries that differ from what a new mob starts with, and a villager starts
+    // with no job, as a novice. So a grown villager the server sent no job for has none.
     if (entity.metadata && entity.metadata[16] !== true) { // Not a baby
-        return 'Adult';
+        return 'Unemployed L1';
     }
     
     return 'Unknown';
@@ -327,6 +464,20 @@ export function getPosition(bot) {
      * let x = position.x;
      **/
     return bot.entity.position;
+}
+
+
+export function isChunkLoaded(bot, x, z) {
+    /**
+     * Whether the bot has the chunk column holding block coordinates (x, z) loaded.
+     * @param {Bot} bot - The bot to ask.
+     * @param {number} x - The block x coordinate.
+     * @param {number} z - The block z coordinate.
+     * @returns {boolean} - True when that column is loaded.
+     * @example
+     * let loaded = world.isChunkLoaded(bot, 100, -250);
+     **/
+    return Boolean(bot.world?.getColumn?.(Math.floor(x) >> 4, Math.floor(z) >> 4));
 }
 
 
@@ -402,24 +553,82 @@ export async function isClearPath(bot, target) {
      * @param {Entity} target - The target to path to.
      * @returns {boolean} - True if there is a clear path, false otherwise.
      */
-    let movements = new pf.Movements(bot)
+    let movements = new pf.Movements(bot);
     movements.canDig = false;
-    movements.canPlaceOn = false;
+    movements.scafoldingBlocks = [];
+    movements.allow1by1towers = false;
     movements.canOpenDoors = false;
     let goal = new pf.goals.GoalNear(target.position.x, target.position.y, target.position.z, 1);
-    let path = await bot.pathfinder.getPathTo(movements, goal, 100);
-    return path.status === 'success';
+    // getPathTo(movements, goal, timeout) runs only the first slice of the search: the pathfinder stops after
+    // bot.pathfinder.tickTimeout (40 ms) and says "partial", expecting to be called again. A way that took
+    // longer than that to find came back as no clear path, though the search was given 100 ms, and a reflex
+    // that needs one (fleeing a monster) was passed over for the next. So the search goes on slice by slice
+    // until it succeeds, fails or runs out of its time, letting the game run in between.
+    movements.updateLavaAvoidance?.(); // as getPathTo does before it searches
+    let path = null;
+    for (const { result } of bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: 100 })) {
+        path = result;
+        if (result.status !== 'partial') break;
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    return path?.status === 'success';
+}
+
+export async function isEasyPath(bot, target, max_drop = 1) {
+    /**
+     * Check if there is a way to the target that is a short walk, and one the bot could walk back: no digging
+     * or placing, no door, no jump over a gap, no drop of more than max_drop, nothing climbed or dropped straight
+     * down (a ladder, a vine, a hole), and not much longer than the straight line. This is the test for going to
+     * an enemy: by any other way the bot arrives among them with no way out, and they can come to it instead.
+     * @param {Bot} bot - The bot to get the path for.
+     * @param {Entity} target - The target to path to.
+     * @param {number} max_drop - The furthest drop a step of the way may have. Defaults to 1.
+     * @returns {boolean} - True if there is such a way, false otherwise.
+     */
+    const movements = new pf.Movements(bot);
+    movements.canDig = false;
+    movements.scafoldingBlocks = [];
+    movements.allow1by1towers = false;
+    movements.canOpenDoors = false;
+    movements.allowParkour = false;
+    movements.maxDropDown = max_drop;
+    const goal = new pf.goals.GoalNear(target.position.x, target.position.y, target.position.z, 1);
+    let path = null;
+    movements.updateLavaAvoidance?.();
+    if (typeof bot.pathfinder.getPathFromTo === 'function') {
+        // The pathfinder thinks in slices; a search that needs more than one tick must be carried on until it ends.
+        for (const { result } of bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: 100 })) {
+            path = result;
+            if (result.status !== 'partial') break;
+            await new Promise(resolve => setImmediate(resolve));
+        }
+    } else {
+        path = await bot.pathfinder.getPathTo(movements, goal, 100);
+    }
+    if (path?.status !== 'success') return false;
+    const nodes = path.path ?? [];
+    const straight = bot.entity.position.distanceTo(target.position);
+    if (nodes.length > straight * 1.5 + 6) return false;
+    let last = bot.entity.position.floored();
+    for (const node of nodes) {
+        const dy = node.y - last.y;
+        if (dy !== 0 && Math.floor(node.x) === Math.floor(last.x) && Math.floor(node.z) === Math.floor(last.z)) return false;
+        if (dy < -max_drop) return false;
+        last = node;
+    }
+    return true;
 }
 
 export function shouldPlaceTorch(bot) {
     if (!bot.modes.isOn('torch_placing') || bot.interrupt_code) return false;
     const pos = getPosition(bot);
+    // a spot where placing has already failed is not tried again (skills.placeTorchHere)
+    if (bot.torch_failed?.has(`${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`)) return false;
     // TODO: check light level instead of nearby torches, block.light is broken
-    let nearest_torch = getNearestBlock(bot, 'torch', 6);
-    if (!nearest_torch)
-        nearest_torch = getNearestBlock(bot, 'wall_torch', 6);
+    // One search for a torch on the ground or on a wall.
+    let nearest_torch = getNearestBlock(bot, ['torch', 'wall_torch'], 6);
     if (!nearest_torch) {
-        const block = bot.blockAt(pos);
+        const block = worldQueries().blockAt(bot, pos);
         let has_torch = bot.inventory.findInventoryItem('torch');
         return has_torch && block?.name === 'air';
     }

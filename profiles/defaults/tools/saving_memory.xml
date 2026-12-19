@@ -5,7 +5,7 @@
 		<priority>Preserve important facts, learned concepts, useful tips, and long-term reminders.</priority>
 		<exclusions>Do NOT record stats, inventory, or documentation.</exclusions>
 		<focus>Save only transient information from chat history.</focus>
-		<length>Limit: 500 characters. Be extremely brief. Compress information.</length>
+		<length>Limit: $MAX_MEMORY_CHARS characters. Be concise. Compress information.</length>
 	</guidelines>
 	<input_data>
 		<old_memory>$MEMORY</old_memory>

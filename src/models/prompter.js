@@ -5,19 +5,113 @@ import { SkillLibrary } from "../agent/library/skill_library.js";
 import { stringifyTurns } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
 import settings from '../agent/settings.js';
+import { visionSettings } from '../agent/vision/vision_settings.js';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { selectAPI, createModel } from './_model_map.js';
-import { sendToolRequest, supportsNativeTools } from './_tool_request.js';
+import { sendToolRequest, supportsNativeTools, compactBuildingInspections } from './_tool_request.js';
 import { getToolDefinitions } from '../agent/commands/tool_registry.js';
 import { responseFormatSchema } from './_response_format.js';
 import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
+import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_layout.js';
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Every native tool request gets the bot's stats and inventory in its fresh block, whatever its template
+// names, as it always has.
+const TOOL_STATE = ['$STATS', '$INVENTORY'];
+
+// Messages can carry plain text or structured content blocks. Only text is searched for a code task.
+function messageText(content) {
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return '';
+    return content
+        .filter(part => part && part.type === 'text' && typeof part.text === 'string')
+        .map(part => part.text).join('\n');
+}
+
+// Parse the first string argument of a legacy !newAction(...) call, including prompts with parentheses or
+// escaped quotes, and text before/after the command. Returns the first call's prompt, matching executeCommand.
+function parseLegacyNewAction(text) {
+    const finder = /(^|[^\w])!newAction\b/g;
+    let found;
+    while ((found = finder.exec(text)) !== null) {
+        const nameEnd = found.index + found[0].length;
+        let open = nameEnd;
+        while (/\s/.test(text[open] ?? '')) open++;
+        if (text[open] !== '(') continue;
+        let depth = 1, quote = null, escape = false, close = -1;
+        for (let i = open + 1; i < text.length; i++) {
+            const ch = text[i];
+            if (quote) {
+                if (escape) escape = false;
+                else if (ch === '\\') escape = true;
+                else if (ch === quote) quote = null;
+                continue;
+            }
+            if (ch === '"' || ch === "'") { quote = ch; continue; }
+            if (ch === '(') depth++;
+            else if (ch === ')' && --depth === 0) { close = i; break; }
+        }
+        if (close < 0) continue;
+        let inside = text.substring(open + 1, close).trimStart();
+        let prompt;
+        if (inside[0] === '"' || inside[0] === "'") {
+            const quoteChar = inside[0];
+            let value = '', esc = false, end = -1;
+            for (let i = 1; i < inside.length; i++) {
+                const ch = inside[i];
+                if (esc) {
+                    value += ({ n: '\n', r: '\r', t: '\t' }[ch] ?? ch);
+                    esc = false;
+                    continue;
+                }
+                if (ch === '\\') { esc = true; continue; }
+                if (ch === quoteChar) { end = i; break; }
+                value += ch;
+            }
+            if (end < 0) continue;
+            prompt = value;
+        } else {
+            prompt = inside.trim();
+        }
+        return prompt;
+    }
+    return null;
+}
+
+// Also accept a JSON command block, like the one newer Mindcraft prompts use:
+// ```command
+// {"name": "newAction", "params": {"prompt": "..."}}
+// ```
+function parseCommandBlockNewAction(text) {
+    for (const match of text.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)) {
+        const label = match[1].trim().toLowerCase();
+        if (!['', 'json', 'command'].includes(label)) continue;
+        let json;
+        try { json = JSON.parse(match[2].trim()); } catch (err) { continue; }
+        if (!json || typeof json !== 'object' || Array.isArray(json)) continue;
+        const name = json.name ?? json.command ?? json.commandName;
+        if (typeof name !== 'string' || name.replace(/^!/, '') !== 'newAction') continue;
+        const params = json.params ?? json.parameters ?? json.args ?? json.arguments;
+        const prompt = params && !Array.isArray(params) ? params.prompt
+            : Array.isArray(params) && typeof params[0] === 'string' ? params[0] : undefined;
+        if (typeof prompt === 'string') return prompt;
+    }
+    return null;
+}
+
+function newActionPromptFromMessage(message) {
+    const text = messageText(message?.content);
+    if (!text) return null;
+    const prompt = parseLegacyNewAction(text);
+    if (prompt !== null) return prompt;
+    return parseCommandBlockNewAction(text);
+}
 
 export class Prompter {
     constructor(agent, profile) {
@@ -212,7 +306,7 @@ export class Prompter {
         }
     }
 
-    async replaceStrings(prompt, messages, examples=null, to_summarize=[], last_goals=null) {
+    async replaceStrings(prompt, messages, examples=null, to_summarize=[]) {
         prompt = prompt.replaceAll('$NARRATION_RULES', narrationInstructions(this.profile));
         prompt = prompt.replaceAll('$NAME', this.agent.name);
 
@@ -262,9 +356,11 @@ export class Prompter {
                 ? 'Every available tool is given to you through the native function interface.'
                 : getCommandDocs(this.agent));
         if (prompt.includes('$CODE_DOCS')) {
-            const code_task_content = (messages || []).slice().reverse().find(msg =>
-                msg.role !== 'system' && msg.content.includes('!newAction(')
-            )?.content?.match(/!newAction\((.*?)\)/)?.[1] || '';
+            const recent = Array.isArray(messages) ? messages.slice().reverse() : [];
+            const code_task_content = recent
+                .filter(msg => msg && msg.role !== 'system')
+                .map(newActionPromptFromMessage)
+                .find(text => text !== null && text !== undefined) ?? '';
 
             prompt = prompt.replaceAll(
                 '$CODE_DOCS',
@@ -273,6 +369,8 @@ export class Prompter {
         }
         if (prompt.includes('$EXAMPLES') && examples !== null)
             prompt = prompt.replaceAll('$EXAMPLES', await examples.createExampleMessage(messages));
+        if (prompt.includes('$MAX_MEMORY_CHARS'))
+            prompt = prompt.replaceAll('$MAX_MEMORY_CHARS', this.agent.history.max_memory_chars ?? settings.max_memory_chars ?? 4000);
         if (prompt.includes('$MEMORY'))
             prompt = prompt.replaceAll('$MEMORY', this.agent.history.memory);
         if (prompt.includes('$TO_SUMMARIZE'))
@@ -284,32 +382,26 @@ export class Prompter {
             let self_prompt = !this.agent.self_prompter.isStopped() ? `YOUR CURRENT ASSIGNED GOAL: "${this.agent.self_prompter.prompt}"\n` : '';
             prompt = prompt.replaceAll('$SELF_PROMPT', self_prompt);
         }
-        if (prompt.includes('$LAST_GOALS')) {
-            let goal_text = '';
-            for (let goal in last_goals) {
-                if (last_goals[goal])
-                    goal_text += `You recently successfully completed the goal ${goal}.\n`;
-                else
-                    goal_text += `You recently failed to complete the goal ${goal}.\n`;
-            }
-            prompt = prompt.replaceAll('$LAST_GOALS', goal_text.trim());
-        }
-        if (prompt.includes('$BLUEPRINTS')) {
-            if (this.agent.npc.constructions) {
-                let blueprints = '';
-                for (let blueprint in this.agent.npc.constructions) {
-                    blueprints += blueprint + ', ';
-                }
-                prompt = prompt.replaceAll('$BLUEPRINTS', blueprints.slice(0, -2));
-            }
-        }
-
         // check if there are any remaining placeholders with syntax $<word>
         let remaining = prompt.match(/\$[A-Z_]+/g);
         if (remaining !== null) {
             console.warn('Unknown prompt placeholders:', remaining.join(', '));
         }
         return prompt;
+    }
+
+    // Lays out a request from a template (prompt_layout.js): the system prompt, filled in, and the parts it
+    // sends in the fresh block after the conversation. `keep` leaves changing parts in the system prompt.
+    async layoutRequest(template, messages, examples = null, { keep = [] } = {}) {
+        const { system, fresh } = layoutPrompt(template, { keep });
+        return { system: await this.replaceStrings(system, messages, examples), fresh };
+    }
+
+    // The messages with the fresh block of `parts` after them, filled in now. The bot's state is read only once
+    // it is in the world.
+    withFresh(messages, parts, examples = null) {
+        const inWorld = Boolean(this.agent.bot?.entity?.position && this.agent.bot?.inventory);
+        return appendFresh(messages, parts, part => this.replaceStrings(part, messages, examples), { inWorld });
     }
 
     async checkCooldown() {
@@ -327,13 +419,21 @@ export class Prompter {
         const key = templates[source];
         if (!key) throw new Error(`Unknown request source: ${source}`);
         const examples = this.use_tools ? {createExampleMessage: () => Promise.resolve('Use the native function interface, not inline !commands.')} : this.convo_examples;
-        let prompt = await this.replaceStrings(this.profile[key] || '', messages, examples);
-        if (source === 'brain') prompt += '\nExact Task tool names available for grants (omit tools to grant the normal set): ' +
-            getToolDefinitions(this.agent).map(t => t.function.name).join(', ');
+        const model = source === 'brain' ? this.brain_model : source === 'rp' ? this.rp_model : this.chat_model;
+        // The tool path's examples line is the same every turn, so it stays in the system prompt.
+        const layout = await this.layoutRequest(this.profile[key], messages, examples, { keep: this.use_tools ? ['$EXAMPLES'] : [] });
+        let prompt = layout.system;
+        if (source === 'brain') {
+            const taskTools = getToolDefinitions(this.agent);
+            prompt += '\nExact Task tool names available for grants (omit tools to grant the normal set): ' + taskTools.map(t => t.function.name).join(', ');
+            if (taskTools.some(t => ['observePosition','observeFrom','observePlayer'].includes(t.function.name))) {
+                const visualNames = new Set(['observePosition','observeFrom','observePlayer']);
+                prompt += '\nAvailable Task vision tool descriptions: ' + JSON.stringify(taskTools.filter(t => visualNames.has(t.function.name)).map(t => ({name:t.function.name,description:t.function.description})));
+            }
+        }
         if (source === 'brain' && this.model_selection.enabled) prompt += '\nTask model choices: ' + JSON.stringify(
             (this.model_selection.models || []).filter(m => m.enabled !== false).map(m => ({id:m.id,notes:m.notes,scores:m.scores})));
-        return await this.requestTools(messages, prompt, tools, response_format,
-            source === 'brain' ? this.brain_model : source === 'rp' ? this.rp_model : this.chat_model, source);
+        return await this.requestTools(messages, prompt, tools, response_format, model, source, { fresh: layout.fresh, examples });
     }
 
     selectTaskModel(id) {
@@ -349,14 +449,13 @@ export class Prompter {
         return this.task_models.get(id);
     }
 
-    async requestTools(messages, prompt, tools = [], response_format = null, model = this.chat_model, role = 'task') {
+    // `fresh`: the parts of the prompt's template it sends in the fresh block (layoutRequest), with the stats and
+    // inventory; `examples` fills them in.
+    async requestTools(messages, prompt, tools = [], response_format = null, model = this.chat_model, role = 'task',
+        { fresh = [], examples = null } = {}) {
         const epoch = this.cancelEpoch, roleEpoch = this.roleEpochs.get(role) || 0;
         await this.checkCooldown();
-        let requestMessages = messages;
-        if (this.agent.bot?.entity?.position && this.agent.bot?.inventory) {
-            const state = await this.replaceStrings('CURRENT STATE (fresh, takes precedence over older observations):\n$STATS\n$INVENTORY', []);
-            requestMessages = [...messages, {role:'user',content:state}];
-        }
+        const requestMessages = await this.withFresh(messages, freshParts(fresh, TOOL_STATE), examples);
         if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0)) throw new Error('Request cancelled');
         const seconds = this.profile.request_timeout_seconds ?? settings.request_timeout_seconds ?? 120;
         if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('request_timeout_seconds must be positive');
@@ -366,9 +465,13 @@ export class Prompter {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(seconds * 1000)]);
         let abort;
         let text, calls;
+        const vision = visionSettings(this.profile, settings);
+        // Kept for the MindServer page, which shows the last conversation request's prompt. Brain/Task/RP
+        // requests must not overwrite it.
+        if (role === 'conversation') this.last_system_prompt = prompt;
         try {
             [text, calls] = await this.usage.run(role, () => Promise.race([
-                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal,role}),
+                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections}),
                 new Promise((_, reject) => {
                     abort = () => reject(signal.reason);
                     signal.addEventListener('abort', abort, {once:true});
@@ -379,7 +482,7 @@ export class Prompter {
             signal.removeEventListener('abort', abort);
             this.pendingControllers.delete(controller);
         }
-        await this._saveLog(prompt, messages, JSON.stringify({ text, calls }), 'tools');
+        await this._saveLog(prompt, (vision.buildingTools ? compactBuildingInspections(structuredClone(messages), 0, {summaries:true}) : messages), JSON.stringify({ text, calls }), 'tools');
         return [text.includes('</think>') ? text.split('</think>').pop() : text, calls];
     }
 
@@ -397,28 +500,66 @@ export class Prompter {
         }
     }
 
-    async promptConvo(messages) {
+    async requestVision(messages, systemMessage, imageBuffer, role = 'task') {
+        const epoch = this.cancelEpoch, roleEpoch = this.roleEpochs.get(role) || 0;
+        const seconds = this.profile.request_timeout_seconds ?? settings.request_timeout_seconds ?? 120;
+        if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('request_timeout_seconds must be positive');
+        const controller = new AbortController();
+        controller.role = role;
+        this.pendingControllers.add(controller);
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(seconds * 1000)]);
+        let abort;
+        const request = Promise.resolve().then(() => this.usage.run(role, () => {
+            signal.throwIfAborted();
+            return this.vision_model.sendVisionRequest(messages, systemMessage, imageBuffer, signal);
+        }));
+        request.catch(() => {});
+        let result;
+        try {
+            result = await Promise.race([
+                request,
+                new Promise((_, reject) => {
+                    abort = () => reject(signal.reason || new Error('Request cancelled'));
+                    signal.addEventListener('abort', abort, {once:true});
+                    if (signal.aborted) abort();
+                }),
+            ]);
+        } finally {
+            signal.removeEventListener('abort', abort);
+            this.pendingControllers.delete(controller);
+        }
+        if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0))
+            throw new Error('Request cancelled');
+        return result;
+    }
+
+    // A newer prompt supersedes an older one still being generated, and the older reply is dropped, so
+    // that the bot answers bots and itself with what is current. A reply to a player is always kept: the
+    // player is waiting for it.
+    async promptConvo(messages, from_player = false) {
         this.most_recent_msg_time = Date.now();
         let current_msg_time = this.most_recent_msg_time;
+        const superseded = () => !from_player && current_msg_time !== this.most_recent_msg_time;
 
         for (let i = 0; i < 3; i++) { // try 3 times to avoid hallucinations
             await this.checkCooldown();
-            if (current_msg_time !== this.most_recent_msg_time) {
+            if (superseded()) {
                 return '';
             }
 
-            let prompt = this.profile.conversing;
-            prompt = await this.replaceStrings(prompt, messages, this.convo_examples);
+            const { system, fresh } = await this.layoutRequest(this.profile.conversing, messages, this.convo_examples);
+            const request = await this.withFresh(messages, fresh, this.convo_examples);
             let generation;
 
             try {
-                generation = await this.usage.run('conversation', () => this.chat_model.sendRequest(messages, prompt));
+                this.last_system_prompt = system; // kept for the MindServer page, which shows it as it was sent
+                generation = await this.usage.run('conversation', () => this.chat_model.sendRequest(request, system));
                 if (typeof generation !== 'string') {
                     console.error('Error: Generated response is not a string', generation);
                     throw new Error('Generated response is not a string');
                 }
                 console.log("Generated response:", generation);
-                await this._saveLog(prompt, messages, generation, 'conversation');
+                await this._saveLog(system, request, generation, 'conversation');
 
             } catch (error) {
                 console.error('Error during message generation or file writing:', error);
@@ -431,7 +572,7 @@ export class Prompter {
                 continue;
             }
 
-            if (current_msg_time !== this.most_recent_msg_time) {
+            if (superseded()) {
                 console.warn(`${this.agent.name} received new message while generating, discarding old response.`);
                 return '';
             }
@@ -454,13 +595,15 @@ export class Prompter {
         }
         this.awaiting_coding = true;
         await this.checkCooldown();
-        let prompt = this.profile.coding;
-        prompt = await this.replaceStrings(prompt, messages, this.coding_examples);
-
-        let resp;
-        try { resp = await this.usage.run('coding', () => this.code_model.sendRequest(messages, prompt)); }
+        let system, request, resp;
+        try {
+            const layout = await this.layoutRequest(this.profile.coding, messages, this.coding_examples);
+            system = layout.system;
+            request = await this.withFresh(messages, layout.fresh, this.coding_examples);
+            resp = await this.usage.run('coding', () => this.code_model.sendRequest(request, system));
+        }
         finally { this.awaiting_coding = false; }
-        await this._saveLog(prompt, messages, resp, 'coding');
+        await this._saveLog(system, request, resp, 'coding');
         return resp;
     }
 
@@ -490,60 +633,21 @@ export class Prompter {
     async promptVision(messages, imageBuffer) {
         await this.checkCooldown();
         let prompt = this.profile.image_analysis;
-        prompt = await this.replaceStrings(prompt, messages, null, null, null);
+        prompt = await this.replaceStrings(prompt, messages);
         return await this.usage.run('vision', () => this.vision_model.sendVisionRequest(messages, prompt, imageBuffer));
-    }
-
-    async promptGoalSetting(messages, last_goals) {
-        // deprecated
-        let system_message = this.profile.goal_setting;
-        system_message = await this.replaceStrings(system_message, messages);
-
-        let user_message = 'Use the below info to determine what goal to target next\n\n';
-        user_message += '$LAST_GOALS\n$STATS\n$INVENTORY\n$CONVO';
-        user_message = await this.replaceStrings(user_message, messages, null, null, last_goals);
-        let user_messages = [{role: 'user', content: user_message}];
-
-        let res = await this.chat_model.sendRequest(user_messages, system_message);
-
-        let goal = null;
-        try {
-            let data = res.split('```')[1].replace('json', '').trim();
-            goal = JSON.parse(data);
-        } catch (err) {
-            console.log('Failed to parse goal:', res, err);
-        }
-        if (!goal || !goal.name || !goal.quantity || isNaN(parseInt(goal.quantity))) {
-            console.log('Failed to set goal:', res);
-            return null;
-        }
-        goal.quantity = parseInt(goal.quantity);
-        return goal;
     }
 
     async _saveLog(prompt, messages, generation, tag) {
         if (!settings.log_all_prompts)
             return;
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-        let logEntry;
-        let task_id = this.agent.task.task_id;
-        if (task_id == null) {
-            logEntry = `[${timestamp}] \nPrompt:\n${prompt}\n\nConversation:\n${JSON.stringify(messages, null, 2)}\n\nResponse:\n${generation}\n\n`;
-        } else {
-            logEntry = `[${timestamp}] Task ID: ${task_id}\nPrompt:\n${prompt}\n\nConversation:\n${JSON.stringify(messages, null, 2)}\n\nResponse:\n${generation}\n\n`;
-        }
+        const logEntry = `[${timestamp}] \nPrompt:\n${prompt}\n\nConversation:\n${JSON.stringify(messages, null, 2)}\n\nResponse:\n${generation}\n\n`;
         const logFile = `${tag}_${timestamp}.txt`;
         await this._saveToFile(logFile, logEntry);
     }
 
     async _saveToFile(logFile, logEntry) {
-        let task_id = this.agent.task.task_id;
-        let logDir;
-        if (task_id == null) {
-            logDir = path.join(__dirname, `../../bots/${this.agent.name}/logs`);
-        } else {
-            logDir = path.join(__dirname, `../../bots/${this.agent.name}/logs/${task_id}`);
-        }
+        const logDir = path.join(__dirname, `../../bots/${this.agent.name}/logs`);
 
         await fs.mkdir(logDir, { recursive: true });
 

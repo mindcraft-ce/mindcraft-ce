@@ -1,6 +1,23 @@
 import { Vec3 } from 'vec3';
-import { Camera } from "./camera.js";
+import { createRequire } from 'module';
+import * as world from '../library/world.js';
 import fs from 'fs';
+import settings from '../settings.js';
+import { visionSettings } from './vision_settings.js';
+import { viewerLoadError } from './viewer_packages.js';
+
+const require = createRequire(import.meta.url);
+
+// The camera is loaded only when vision is on, with the packages it draws with (an optional install,
+// viewer_packages.js). Loaded synchronously (require of an ES module), so the interpreter is ready as soon as it
+// is made.
+function loadCamera() {
+    try {
+        return require('./camera.js').Camera;
+    } catch (cause) {
+        throw viewerLoadError(cause, 'vision');
+    }
+}
 
 export class VisionInterpreter {
     constructor(agent, allow_vision) {
@@ -8,7 +25,34 @@ export class VisionInterpreter {
         this.allow_vision = allow_vision;
         this.fp = './bots/'+agent.name+'/screenshots/';
         if (allow_vision) {
-            this.camera = new Camera(agent.bot, this.fp);
+            let Camera;
+            try {
+                Camera = loadCamera();
+            } catch (error) {
+                this.cameraError = error;
+                console.error('Camera unavailable:', error.message);
+                return;
+            }
+            const profile = agent.prompter?.profile || {};
+            const options = visionSettings(profile, settings);
+            if (!options.nativeVision) {
+                this.camera = new Camera(agent.bot, this.fp);
+                return;
+            }
+            try {
+                this.camera = new Camera(agent.bot, this.fp, options);
+            } catch (error) {
+                this.cameraError = error;
+                console.error('Camera initialization failed:', error.message);
+                // Native tools report cameraError. The legacy look commands keep
+                // working as they did without native vision, on the viewer's
+                // fallback version.
+                try {
+                    this.legacyCamera = new Camera(agent.bot, this.fp);
+                } catch (legacyError) {
+                    console.error('Legacy camera initialization failed:', legacyError.message);
+                }
+            }
         }
     }
 
@@ -18,7 +62,7 @@ export class VisionInterpreter {
         }
         let result = "";
         const bot = this.agent.bot;
-        const player = bot.players[player_name]?.entity;
+        const player = world.getPlayerEntity(bot, player_name);
         if (!player) {
             return `Could not find player ${player_name}`;
         }
@@ -27,11 +71,11 @@ export class VisionInterpreter {
         if (direction === 'with') {
             await bot.look(player.yaw, player.pitch);
             result = `Looking in the same direction as ${player_name}\n`;
-            filename = await this.camera.capture();
+            filename = await this._legacyCapture();
         } else {
             await bot.lookAt(new Vec3(player.position.x, player.position.y + player.height, player.position.z));
             result = `Looking at player ${player_name}\n`;
-            filename = await this.camera.capture();
+            filename = await this._legacyCapture();
 
         }
 
@@ -47,9 +91,15 @@ export class VisionInterpreter {
         await bot.lookAt(new Vec3(x, y + 2, z));
         result = `Looking at coordinate ${x}, ${y}, ${z}\n`;
 
-        let filename = await this.camera.capture();
+        let filename = await this._legacyCapture();
 
         return result + `Image analysis: "${await this.analyzeImage(filename)}"`;
+    }
+
+    _legacyCapture() {
+        const camera = this.camera || this.legacyCamera;
+        if (!camera) throw new Error(this.cameraError ? `Camera unavailable: ${this.cameraError.message}` : 'Camera unavailable.');
+        return camera.capture();
     }
 
     getCenterBlockInfo() {
@@ -78,4 +128,4 @@ export class VisionInterpreter {
             return `Error reading image: ${error.message}`;
         }
     }
-} 
+}

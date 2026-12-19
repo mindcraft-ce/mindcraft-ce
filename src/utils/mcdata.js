@@ -8,6 +8,11 @@ import { plugin as pvp } from 'mineflayer-pvp';
 import { plugin as collectblock } from 'mineflayer-collectblock';
 import { loader as autoEat } from 'mineflayer-auto-eat';
 import plugin from 'mineflayer-armor-manager';
+import { watchAggro } from '../agent/library/mobs.js';
+import { startTickPhase } from './tick.js';
+// Which mobs are enemies depends on what they have done to the bot, which is kept in mobs.js. The names stay here
+// for the many callers of mc.isHostile.
+export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, noteAggro } from '../agent/library/mobs.js';
 const armorManager = plugin;
 let mc_version = settings.minecraft_version;
 let mcdata = null;
@@ -73,7 +78,7 @@ export const MATCHING_WOOD_BLOCKS = [
     'button',
     'pressure_plate',
     'trapdoor'
-]
+];
 export const WOOL_COLORS = [
     'white',
     'orange',
@@ -91,7 +96,7 @@ export const WOOL_COLORS = [
     'green',
     'red',
     'black'
-]
+];
 // Doors a hand can open (iron doors need redstone). Newer ones are listed with the version that added
 // them; on an older version their names match nothing, so the list can run ahead of the game.
 export const HAND_OPENED_DOORS = [
@@ -101,8 +106,19 @@ export const HAND_OPENED_DOORS = [
     'waxed_copper_door', 'waxed_exposed_copper_door', 'waxed_weathered_copper_door', 'waxed_oxidized_copper_door', // 1.21+
     'pale_oak_door', // 1.21.4+
     'poplar_door', // 26.3+
-]
+];
 
+
+/**
+ * Matches the bot's movement hitbox to what a Paper server simulates. Java/Paper use single-precision
+ * floats for a player's width and height; prismarine-physics defaults are doubles, which can leave the
+ * bot a fraction wider or taller than the server's collision box.
+ */
+export function matchServerHitbox(bot) {
+    if (!bot?.physics) return;
+    bot.physics.playerHalfWidth = Math.fround(0.6) / 2;
+    bot.physics.playerHeight = Math.fround(1.8);
+}
 
 /**
  * Throttle position packets to avoid kicks on Paper/Spigot servers.
@@ -163,12 +179,20 @@ export function initBot(username) {
         auth: settings.auth,
         version: mc_version,
         checkTimeoutInterval: 60000,  // 60s keep-alive check (default 30s) — reduces disconnects on slow servers
-    }
+    };
     if (!mc_version || mc_version === "auto") {
         delete options.version;
     }
+    // how many chunks around it the bot asks the server for. The server gives the smaller of this and its own
+    // view-distance, so this is what keeps a bot's world small on a server that lets a player see far
+    // (8 for settings from before there was one, like a saved session's; 0 leaves it to mineflayer, which asks for 12)
+    const view_distance = settings.bot_view_distance ?? 8;
+    if (view_distance > 0) options.viewDistance = view_distance;
 
     const bot = createBot(options);
+    watchAggro(bot);
+    // what acts before the pathfinder and the other plugins in a tick: see tick.js
+    startTickPhase(bot, 'early');
     bot._client.on('login', packet => {
         const seed = packet.worldState?.hashedSeed ?? packet.hashedSeed;
         if (seed != null) bot.worldIdentity = String(seed);
@@ -200,33 +224,28 @@ export function initBot(username) {
     bot.loadPlugin(collectblock);
     bot.loadPlugin(autoEat);
     bot.loadPlugin(armorManager); // auto equip armor
+    // Plugins are injected on inject_allowed. The late phase must attach its physicsTick listener after
+    // pathfinder and pvp have attached theirs, so it is started only once injection has happened. The
+    // handler arrays exist already from the early phase, so late handlers registered before that are kept.
+    bot.once('inject_allowed', () => startTickPhase(bot, 'late'));
     bot.once('spawn', () => guardBotActions(bot));
     bot.once('resourcePack', () => {
         bot.acceptResourcePack();
     });
 
-bot.once('login', () => {
-    if (!settings.minecraft_version || settings.minecraft_version === 'auto') {
-        mc_version = bot.version;
-    } else {
-        mc_version = settings.minecraft_version;
-    }
-    mcdata = minecraftData(mc_version);
-    Item = prismarine_items(mc_version);
-});
+    bot.on('login', () => {
+        matchServerHitbox(bot);
+        if (!settings.minecraft_version || settings.minecraft_version === 'auto') {
+            mc_version = bot.version;
+        } else {
+            mc_version = settings.minecraft_version;
+        }
+        mcdata = minecraftData(mc_version);
+        Item = prismarine_items(mc_version);
+    });
+    bot.on('spawn', () => matchServerHitbox(bot));
 
     return bot;
-}
-
-export function isHuntable(mob) {
-    if (!mob || !mob.name) return false;
-    const animals = ['chicken', 'cow', 'llama', 'mooshroom', 'pig', 'rabbit', 'sheep'];
-    return animals.includes(mob.name.toLowerCase()) && !mob.metadata[16]; // metadata 16 is not baby
-}
-
-export function isHostile(mob) {
-    if (!mob || !mob.name) return false;
-    return  (mob.type === 'mob' || mob.type === 'hostile') && mob.name !== 'iron_golem' && mob.name !== 'snow_golem';
 }
 
 // blocks that don't work with collectBlock, need to be manually collected
@@ -234,13 +253,61 @@ export function mustCollectManually(blockName) {
     // all crops (that aren't normal blocks), torches, buttons, levers, redstone,
     const full_names = ['wheat', 'carrots', 'potatoes', 'beetroots', 'nether_wart', 'cocoa', 'sugar_cane', 'kelp', 'short_grass', 'fern', 'tall_grass', 'bamboo',
         'poppy', 'dandelion', 'blue_orchid', 'allium', 'azure_bluet', 'oxeye_daisy', 'cornflower', 'lilac', 'wither_rose', 'lily_of_the_valley', 'wither_rose',
-        'lever', 'redstone_wire', 'lantern']
-    const partial_names = ['sapling', 'torch', 'button', 'carpet', 'pressure_plate', 'mushroom', 'tulip', 'bush', 'vines', 'fern']
+        'lever', 'redstone_wire', 'lantern'];
+    const partial_names = ['sapling', 'torch', 'button', 'carpet', 'pressure_plate', 'mushroom', 'tulip', 'bush', 'vines', 'fern'];
     return full_names.includes(blockName.toLowerCase()) || partial_names.some(partial => blockName.toLowerCase().includes(partial));
 }
 
+// Blocks that do something when a player clicks them with a block in hand: open a screen, toggle, turn,
+// take an item, or let the player lie down. A block placed against one of these needs a sneak, or the click
+// uses the block instead and nothing is placed. Named exactly, or by the endings a whole family shares.
+const ACTS_WHEN_CLICKED = new Set(['chest', 'trapped_chest', 'ender_chest', 'barrel', 'shulker_box',
+    'crafting_table', 'smithing_table', 'cartography_table', 'loom', 'stonecutter', 'grindstone',
+    'furnace', 'blast_furnace', 'smoker', 'enchanting_table', 'brewing_stand', 'beacon', 'anvil', 'chipped_anvil',
+    'damaged_anvil', 'hopper', 'dispenser', 'dropper', 'crafter', 'lectern', 'chiseled_bookshelf', 'decorated_pot',
+    'lever', 'repeater', 'comparator', 'daylight_detector', 'note_block', 'jukebox', 'bell', 'cake', 'composter',
+    'respawn_anchor', 'redstone_wire', 'dragon_egg', 'command_block', 'chain_command_block',
+    'repeating_command_block', 'structure_block', 'jigsaw']);
+// Doors and trapdoors open by hand but the iron ones; a block ending in one of these is one of a family.
+const ACTS_WHEN_CLICKED_ENDINGS = ['_shulker_box', '_bed', '_door', '_trapdoor', '_fence_gate', '_button',
+    '_sign', '_hanging_sign', '_shelf', '_candle_cake'];
+const NOT_BY_HAND = new Set(['iron_door', 'iron_trapdoor']);
+
+/** Does a click on this block use it, rather than build off it? */
+export function actsWhenClicked(blockName) {
+    if (!blockName || NOT_BY_HAND.has(blockName)) return false;
+    return ACTS_WHEN_CLICKED.has(blockName) || ACTS_WHEN_CLICKED_ENDINGS.some(ending => blockName.endsWith(ending));
+}
+
+// The three air blocks Minecraft has. A plain name test (includes('air')) also matches *_stairs.
+const AIR_BLOCKS = new Set(['air', 'cave_air', 'void_air']);
+export function isAir(blockName) {
+    return AIR_BLOCKS.has(blockName);
+}
+
+// The game's own names carry a `minecraft:` namespace, which models often write. The data is keyed by the
+// bare name, so the namespace is dropped before a lookup.
+export function normalizeMinecraftName(name) {
+    return typeof name === 'string' && name.startsWith('minecraft:') ? name.slice('minecraft:'.length) : name;
+}
+
+// Items that place a block of another name. The inventory holds the item; the
+// world, the registry states and /setblock use the block's name.
+const PLACED_BLOCKS = {
+    redstone: 'redstone_wire', string: 'tripwire', wheat_seeds: 'wheat', beetroot_seeds: 'beetroots',
+    carrot: 'carrots', potato: 'potatoes', melon_seeds: 'melon_stem', pumpkin_seeds: 'pumpkin_stem',
+    torchflower_seeds: 'torchflower_crop', pitcher_pod: 'pitcher_crop', sweet_berries: 'sweet_berry_bush',
+    cocoa_beans: 'cocoa', glow_berries: 'cave_vines', water_bucket: 'water', lava_bucket: 'lava',
+    powder_snow_bucket: 'powder_snow',
+};
+const PLACING_ITEMS = Object.fromEntries(Object.entries(PLACED_BLOCKS).map(([item, block]) => [block, item]));
+/** The block an item or block name puts in the world. */
+export const placedBlockName = name => PLACED_BLOCKS[name] ?? name;
+/** The item to hold, or to have, to place an item or block name. */
+export const placingItemName = name => PLACING_ITEMS[name] ?? name;
+
 export function getItemId(itemName) {
-    let item = mcdata.itemsByName[itemName];
+    let item = mcdata.itemsByName[normalizeMinecraftName(itemName)];
     if (item) {
         return item.id;
     }
@@ -248,7 +315,7 @@ export function getItemId(itemName) {
 }
 
 export function getItemName(itemId) {
-    let item = mcdata.items[itemId]
+    let item = mcdata.items[itemId];
     if (item) {
         return item.name;
     }
@@ -256,7 +323,7 @@ export function getItemName(itemId) {
 }
 
 export function getBlockId(blockName) {
-    let block = mcdata.blocksByName[blockName];
+    let block = mcdata.blocksByName[normalizeMinecraftName(blockName)];
     if (block) {
         return block.id;
     }
@@ -264,7 +331,7 @@ export function getBlockId(blockName) {
 }
 
 export function getBlockName(blockId) {
-    let block = mcdata.blocks[blockId]
+    let block = mcdata.blocks[blockId];
     if (block) {
         return block.name;
     }
@@ -283,7 +350,7 @@ export function getAllItems(ignore) {
     if (!ignore) {
         ignore = [];
     }
-    let items = []
+    let items = [];
     for (const itemId in mcdata.items) {
         const item = mcdata.items[itemId];
         if (!ignore.includes(item.name)) {
@@ -306,7 +373,7 @@ export function getAllBlocks(ignore) {
     if (!ignore) {
         ignore = [];
     }
-    let blocks = []
+    let blocks = [];
     for (const blockId in mcdata.blocks) {
         const block = mcdata.blocks[blockId];
         if (!ignore.includes(block.name)) {
@@ -373,10 +440,10 @@ export function isSmeltable(itemName) {
 }
 
 export function getSmeltingFuel(bot) {
-    let fuel = bot.inventory.items().find(i => i.name === 'coal' || i.name === 'charcoal' || i.name === 'blaze_rod')
+    let fuel = bot.inventory.items().find(i => i.name === 'coal' || i.name === 'charcoal' || i.name === 'blaze_rod');
     if (fuel)
         return fuel;
-    fuel = bot.inventory.items().find(i => i.name.includes('log') || i.name.includes('planks'))
+    fuel = bot.inventory.items().find(i => i.name.includes('log') || i.name.includes('planks'));
     if (fuel)
         return fuel;
     return bot.inventory.items().find(i => i.name === 'coal_block' || i.name === 'lava_bucket');
@@ -388,7 +455,7 @@ export function getFuelSmeltOutput(fuelName) {
     if (fuelName === 'blaze_rod')
         return 12;
     if (fuelName.includes('log') || fuelName.includes('planks'))
-        return 1.5
+        return 1.5;
     if (fuelName === 'coal_block')
         return 80;
     if (fuelName === 'lava_bucket')
@@ -497,7 +564,148 @@ export function calculateLimitingResource(availableItems, requiredItems, discret
         }
     }
     if(discrete) num = Math.floor(num);
-    return {num, limitingResource}
+    return {num, limitingResource};
+}
+
+/**
+ * Plans how to make something `num` times when several recipes make it, such as sticks from oak or birch
+ * planks, or torches from coal or charcoal. Each step takes the first recipe that can make all that is
+ * still wanted, or else the one that can make the most, and the next step works from what is left. So one
+ * recipe does it all when one can, and otherwise the others make up the rest. Recipes that share an
+ * ingredient (the stick of a torch) draw on the same count of it. When sharing ingredients in different
+ * ratios makes that greedy choice fall short (magenta dye), it uses the combination that makes the most.
+ * @template T - doesn't have to be an item. This could be any resource.
+ * @param {Object.<T, number>} availableItems - The resources available; e.g, `{'oak_planks': 2, 'birch_planks': 4}`
+ * @param {Object.<T, number>[]} recipes - The resources each recipe takes once, in the order to prefer them; e.g, `[{'oak_planks': 2}, {'birch_planks': 2}]`
+ * @param {number} num - The number of times to craft, over all the recipes.
+ * @returns {{crafts: {recipe: number, num: number}[], num: number, limitingResources: T[]}} the steps, each a
+ * recipe's place in `recipes` and how many times to craft it; how many times they craft in all; and, when that
+ * falls short of `num`, the resource each recipe ran out of; e.g, `{crafts: [{recipe: 1, num: 2}, {recipe: 0, num: 1}], num: 3, limitingResources: []}`
+ */
+export function planCrafts(availableItems, recipes, num) {
+    const left = { ...availableItems };
+    // A resource the inventory doesn't list counts as none.
+    const limitOf = required => calculateLimitingResource(
+        Object.fromEntries(Object.keys(required).map(name => [name, left[name] ?? 0])), required);
+    const crafts = [];
+    let made = 0;
+    // Each step either makes all that is still wanted or uses up its recipe, so there is at most one step
+    // for each recipe.
+    for (let step = 0; step < recipes.length && made < num; step++) {
+        let best = null;
+        let bestLimit = null;
+        for (let i = 0; i < recipes.length; i++) {
+            const limit = limitOf(recipes[i]);
+            if (!bestLimit || limit.num > bestLimit.num) {
+                best = i;
+                bestLimit = limit;
+            }
+            if (bestLimit.num >= num - made) break;
+        }
+        if (!bestLimit || bestLimit.num <= 0) break;
+        const times = Math.min(bestLimit.num, num - made);
+        crafts.push({ recipe: best, num: times });
+        made += times;
+        for (const [name, count] of Object.entries(recipes[best]))
+            left[name] = (left[name] ?? 0) - count * times;
+    }
+    if (made >= num) return { crafts, num: made, limitingResources: [] };
+
+    // Greedy can choose the wrong recipe when recipes share ingredients in different ratios (magenta dye is
+    // one); keep the greedy plan unless an optimal plan makes more.
+    const best = bestCrafts(availableItems, recipes, num);
+    if (best.num <= made) {
+        const limitingResources = [...new Set(recipes.map(required => limitOf(required).limitingResource).filter(name => name !== null))];
+        return { crafts, num: made, limitingResources };
+    }
+    const remaining = { ...availableItems };
+    for (const step of best.crafts)
+        for (const [name, count] of Object.entries(recipes[step.recipe]))
+            remaining[name] = (remaining[name] ?? 0) - count * step.num;
+    const limitOfRemaining = required => calculateLimitingResource(
+        Object.fromEntries(Object.keys(required).map(name => [name, remaining[name] ?? 0])), required);
+    const limitingResources = best.num < num
+        ? [...new Set(recipes.map(required => limitOfRemaining(required).limitingResource).filter(name => name !== null))]
+        : [];
+    return { crafts: best.crafts, num: best.num, limitingResources };
+}
+
+/** The most crafts `num` allows when recipes share ingredients; recipes using none are independent. */
+function bestCrafts(availableItems, recipes, num) {
+    const entries = recipes.map(recipe => Object.entries(recipe).filter(([, count]) => count > 0));
+    const uses = new Map();
+    for (const recipe of entries)
+        for (const [name] of recipe) uses.set(name, (uses.get(name) ?? 0) + 1);
+    const sharedNames = [...uses].filter(([, count]) => count > 1).map(([name]) => name);
+    const sharedAt = new Map(sharedNames.map((name, i) => [name, i]));
+    const available = name => Math.max(0, Math.floor(Number(availableItems[name] ?? 0)));
+    const sharedLeft = sharedNames.map(available);
+    const independent = [];
+    const coupled = [];
+    entries.forEach((recipe, index) => {
+        let uniqueCap = Infinity;
+        const shared = [];
+        for (const [name, count] of recipe) {
+            if (sharedAt.has(name)) shared.push([sharedAt.get(name), count]);
+            else uniqueCap = Math.min(uniqueCap, Math.floor(available(name) / count));
+        }
+        const sharedCap = shared.reduce((cap, [at, count]) => Math.min(cap, Math.floor(sharedLeft[at] / count)), Infinity);
+        const max = Math.min(num, uniqueCap, sharedCap);
+        if (!(max > 0)) return;
+        if (shared.length) coupled.push({ index, max, shared });
+        else independent.push({ index, max });
+    });
+    const independentTotal = independent.reduce((sum, recipe) => sum + recipe.max, 0);
+    const target = Math.min(num, coupled.reduce((sum, recipe) => sum + recipe.max, 0));
+    const N = coupled.length;
+    const memo = new Map();
+    const solve = (i, remaining, avail) => {
+        if (i >= N || remaining <= 0) return 0;
+        const key = `${i}|${remaining}|${avail.join(',')}`;
+        const cached = memo.get(key);
+        if (cached !== undefined) return cached;
+        const recipe = coupled[i];
+        let maxTimes = Math.min(remaining, recipe.max);
+        for (const [at, count] of recipe.shared) maxTimes = Math.min(maxTimes, Math.floor(avail[at] / count));
+        let best = solve(i + 1, remaining, avail);
+        for (let times = maxTimes; times > 0 && best < remaining; times--) {
+            const next = avail.slice();
+            for (const [at, count] of recipe.shared) next[at] -= count * times;
+            best = Math.max(best, times + solve(i + 1, remaining - times, next));
+        }
+        memo.set(key, best);
+        return best;
+    };
+    const sharedMade = solve(0, target, sharedLeft);
+    const counts = [];
+    const allocate = (i, remaining, avail) => {
+        if (i >= N || remaining <= 0) return;
+        const goal = solve(i, remaining, avail);
+        if (goal <= 0) return;
+        const recipe = coupled[i];
+        let maxTimes = Math.min(remaining, recipe.max);
+        for (const [at, count] of recipe.shared) maxTimes = Math.min(maxTimes, Math.floor(avail[at] / count));
+        for (let times = maxTimes; times >= 0; times--) {
+            const next = avail.slice();
+            for (const [at, count] of recipe.shared) next[at] -= count * times;
+            if (times + solve(i + 1, remaining - times, next) === goal) {
+                if (times) counts.push({ recipe: recipe.index, num: times });
+                allocate(i + 1, remaining - times, next);
+                return;
+            }
+        }
+    };
+    allocate(0, target, sharedLeft);
+    const total = Math.min(num, sharedMade + independentTotal);
+    let wanted = total - sharedMade;
+    for (const recipe of [...independent].sort((a, b) => b.max - a.max || a.index - b.index)) {
+        if (wanted <= 0) break;
+        const times = Math.min(recipe.max, wanted);
+        if (times) counts.push({ recipe: recipe.index, num: times });
+        wanted -= times;
+    }
+    counts.sort((a, b) => a.recipe - b.recipe);
+    return { crafts: counts, num: total };
 }
 
 let loopingItems = new Set();

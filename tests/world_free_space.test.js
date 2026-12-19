@@ -13,8 +13,9 @@ function flatWorldBot() {
         if (p.y === 64 && p.x === 1 && p.z === 0) return { name: 'stone', position: p, drops: [1], diggable: true };
         return { name: 'air', position: p, drops: [], diggable: false };
     };
+    // The bot stands away from both candidates, so its own body takes neither.
     // The search offers two air cells as candidates: (0, 64, 0), whose 2x2 square includes the stone, and (4, 64, 4).
-    return { entity: { position: new Vec3(0, 64, 0) }, blockAt, findBlocks: () => [new Vec3(0, 64, 0), new Vec3(4, 64, 4)] };
+    return { entity: { position: new Vec3(8.5, 64, 0.5) }, blockAt, findBlocks: () => [new Vec3(0, 64, 0), new Vec3(4, 64, 4)] };
 }
 
 test('a 2x2 free space is not reported where one of its cells is occupied', () => {
