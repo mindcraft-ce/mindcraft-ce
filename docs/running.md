@@ -1,0 +1,41 @@
+# Online servers, MindServer and Docker
+
+## Online servers
+
+Online servers need an official Microsoft account for the bot. You can use your own, but you need a second account to play alongside it.
+
+```javascript title="settings.js"
+"host": "111.222.333.444",
+"port": 55920,
+"auth": "microsoft",
+```
+
+Mindcraft CE connects with the account the Minecraft launcher is using. Switch to the bot's account in the launcher, run `node main.js`, then switch back once the bot has connected.
+
+> [!IMPORTANT]
+> The profile's `name` must exactly match the bot account's Minecraft name.
+
+## MindServer
+
+MindServer is the web UI and control server for running bots. It binds to `127.0.0.1` by default. To reach it from another address, set `MINDCRAFT_BIND_HOST` and also `MINDCRAFT_CONTROL_TOKEN`, which is required for any non-loopback address.
+
+With a token set, open `http://localhost:8080/?token=<your-token>` once; MindServer stores an HttpOnly cookie and redirects to `/`. Automatic UI startup supplies the token for you. Socket.IO control clients supply `auth: { controlToken: "<your-token>" }` when connecting; the Python client reads the token from the environment. Agent processes use separate credentials and have no operator access. Keep the token private: it authorises managing agents, messaging and shutdown.
+
+![The MindServer page in a browser, listing the running agents](https://docs.mindcraft-ce.com/img/screenshots/mindserver.png)
+
+## Docker
+
+If you enable `allow_insecure_coding`, run Mindcraft CE in a container to limit what generated code can reach. This is strongly recommended before connecting to remote servers, though it is not a complete guarantee.
+
+```bash
+export MINDCRAFT_CONTROL_TOKEN="$(openssl rand -hex 32)"
+docker-compose up --build
+```
+
+Inside Docker, reach a Minecraft server on your own machine with the special host `host.docker.internal`:
+
+```javascript title="settings.js"
+"host": "host.docker.internal",
+```
+
+To connect to an unsupported Minecraft version, try [ViaProxy](https://github.com/mindcraft-ce/mindcraft-ce/tree/develop/services/viaproxy).

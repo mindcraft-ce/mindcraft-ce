@@ -76,6 +76,13 @@ tool speeds unchanged. With the installed 1.21.11 data this changes diamond-pick
 obsidian from 75 seconds to 9.4 seconds and iron ore from 4.55 seconds to 0.6.
 Enchantments, water and airborne penalties still apply.
 
+## Prismarine-physics 1.11.1
+
+Vanilla lets a player climb cave vines, twisting vines and weeping vines as well as ladders and
+ordinary vines. Prismarine-physics only listed `vine`; the patch adds the cave and nether vine block
+ids to `isOnLadder` so the bot can climb them. The package is a transitive dependency resolved to
+1.11.1 in `package-lock.json`, and `patches/apply.js` applies the patch with the others.
+
 ## PVP 1.3.2
 
 Combat follows the current `physicsTick` event. Its stop handler registers before
@@ -91,3 +98,16 @@ Modern enchantment components contain registry IDs and levels inside an
 by Mineflayer and prismarine-block, including stored book enchantments. This
 prevents enchanted mining tools from throwing during dig-time calculation and
 allows callers to distinguish Silk Touch from Fortune.
+
+## Prismarine-viewer 1.33.0
+
+Treat only actual air block names as invisible. A substring check for `air`
+also matched every `*_stairs` block, leaving staircases out of screenshots.
+The viewer also accepts a `numWorkers` argument, passed through to `WorldRenderer`, so the camera
+can use a single meshing worker instead of the default four.
+
+## Applying them
+
+`npm install` and `npm ci` run `patches/apply.js` after installing, which runs patch-package over this folder:
+every patch must apply, or the install fails. A patch for an optional dependency left out of the install
+(`npm install --omit=optional`, today prismarine-viewer's) is passed over, since there is nothing to patch.

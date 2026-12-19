@@ -1,13 +1,15 @@
-import { getBlockId, getItemId } from "../../utils/mcdata.js";
+import { getBlockId, getItemId, normalizeMinecraftName } from "../../utils/mcdata.js";
 import { actionsList } from './actions.js';
 import { queryList } from './queries.js';
 import { topographyList } from './topography.js';
+import { memoryList } from '../memory/index.js';
 import settings from '../settings.js';
 import { terrainUnavailableMessage } from '../topography/service.js';
+import { cameraIsFair } from '../fairplay/vision_rule.js';
 
 let suppressNoDomainWarning = true;
 
-const commandList = queryList.concat(topographyList, actionsList);
+const commandList = queryList.concat(topographyList, memoryList, actionsList);
 const commandMap = {};
 for (let command of commandList) {
     commandMap[command.name] = command;
@@ -26,9 +28,20 @@ function topographyDisabled(agent) {
     return enabled === false;
 }
 
-/** True when a command is hidden for this agent (the map commands while `cartography_enabled` is off). */
+// The camera's commands, hidden while fair play limits sight (fairplay/vision_rule.js).
+const CAMERA_COMMANDS = new Set(['!lookAtPlayer', '!lookAtPosition']);
+
+// What the bot remembers (memory/commands.js), hidden while world memory is off: then there is nothing to ask.
+const MEMORY_COMMANDS = new Set(memoryList.map(command => command.name));
+
+/**
+ * True when a command is hidden for this agent: the map commands while `cartography_enabled` is off, the
+ * camera's while fair play limits sight (its pictures show dark places lit), and world memory's while it is off.
+ */
 export function isCommandHidden(agent, name) {
     const commandName = name.startsWith('!') ? name : `!${name}`;
+    if (CAMERA_COMMANDS.has(commandName)) return !cameraIsFair(agent?.prompter?.profile, settings);
+    if (MEMORY_COMMANDS.has(commandName)) return !agent?.worldMemory;
     return TOPOGRAPHY_COMMANDS.has(commandName) && topographyDisabled(agent);
 }
 
@@ -141,12 +154,18 @@ export function parseCommandMessage(message) {
 
     const params = commandParams(command);
     const paramNames = commandParamNames(command);
+    const required = params.filter(param => !param.optional).length;
     
-    if (args.length !== params.length)
-        return `Command ${command.name} was given ${args.length} args, but requires ${params.length} args.`;
+    if (args.length < required || args.length > params.length) {
+        const wanted = required === params.length ? `${params.length}` : `${required} to ${params.length}`;
+        return `Command ${command.name} was given ${args.length} args, but requires ${wanted} args.`;
+    }
 
-    
-    for (let i = 0; i < args.length; i++) {
+    for (let i = 0; i < params.length; i++) {
+        if (i >= args.length) {
+            args[i] = params[i].default;
+            continue;
+        }
         const param = params[i];
         //Remove any extra characters
         let arg = args[i].trim();
@@ -165,6 +184,7 @@ export function parseCommandMessage(message) {
             case 'BlockName':
             case 'BlockOrItemName':
             case 'ItemName':
+                arg = normalizeMinecraftName(arg);
                 if (arg.endsWith('plank') || arg.endsWith('seed'))
                     arg += 's'; // add 's' to for common mistakes like "oak_plank" or "wheat_seed"
             case 'string':

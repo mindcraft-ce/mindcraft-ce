@@ -9,12 +9,12 @@
   <a href="docs/FAQ.md#common-issues">FAQ</a> | 
   <a href="https://discord.gg/mindcraft-ce">Discord Support</a> | 
   <a href="https://mindcraft-ce.com">Website</a> | 
+  <a href="https://docs.mindcraft-ce.com/">Docs</a> |
   <a href="https://andy.mindcraft-ce.com">Andy API</a>
 <br>
-  <a href="https://www.youtube.com/watch?v=gRotoL8P8D8">Video Tutorial</a> | 
-  <a href="https://kolbynottingham.com/mindcraft/">Blog Post</a> | 
-  <a href="https://mindcraft-minecollab.github.io/index.html">Paper Website</a> | 
-  <a href="https://github.com/mindcraft-bots/mindcraft/blob/main/minecollab.md">MineCollab</a>
+  <a href="https://docs.mindcraft-ce.com/unleashed/">Mindcraft Unleashed</a> |
+  <a href="https://mindcraft-ce.com/blog">Blog</a> |
+  <a href="https://www.youtube.com/@MindcraftCE">YouTube Channel</a>
 </p>
 </div>
 
@@ -23,7 +23,30 @@ Do not connect this bot to public servers with coding enabled. This project allo
 
 # New Experimental Features
 
-Mindcraft CE is an experimental fork of Mindcraft with its own features and changes from the upstream project.
+Mindcraft CE is an experimental fork of [Mindcraft](https://github.com/mindcraft-bots/mindcraft) with its own features and changes from the upstream project.
+
+## Mindcraft CE vs Mindcraft
+
+Comparison with upstream Mindcraft on `develop` (upstream develops independently; see the [Mindcraft repository](https://github.com/mindcraft-bots/mindcraft)):
+
+| Area | Mindcraft (upstream `develop`) | Mindcraft CE (`develop`) |
+|------|-------------------------------|--------------------------|
+| Default model | Your own provider and API key | [Andy API](https://docs.mindcraft-ce.com/andy/) by default; works without a key, and a free key raises the limits |
+| Agent interface | Model replies with JSON `command` blocks; players use `!commands` | Native tool calling on by default; set `use_function_calling: false` for the legacy `!command` text agent |
+| Orchestration | Single agent with self-prompting | Optional Brain/Task/RP agents, decision classifier, per-task model selection, narration controls and versioned goal/agent state memory ([agent system](docs/agent-system.md)) |
+| Model providers | Standard provider set, including `claude-code`, Azure and LM Studio | Adds `andy` and `ollama_cloud` |
+| Fair play & perception | Bot queries all loaded chunks and tracked mobs | Opt-in `fair_play`: searches only find what a survival player could see ([fair play](docs/fair-play.md), [perception](docs/perception.md)) |
+| World memory | Summarized conversation memory only; no block, chest or place memory | Opt-in `world_memory`: remembers seen blocks, chests, places and changes ([world memory](docs/world-memory.md)) |
+| Vision & building | Legacy screenshot vision | Opt-in native vision tools, building and block-state inspection, explicit block-state placement and non-destructive walking ([native vision](docs/native-vision.md), [block states](docs/block-state-tools.md), [walking](docs/walking-tool.md)) |
+| Mapping | Not included | Optional [Cartography](docs/cartography.md) map service with terrain prompts, map commands and long-range routing |
+| Prompt caching | Not included | Stable prompt layout and Claude prompt caching ([prompt caching](docs/prompt-caching.md)) |
+| Minecraft support | Up to v1.21.11 | Default `26.1.2`; older versions via `minecraft_version` or `"auto"` |
+| MindServer | Web UI with sessions, bot history and firehose | Adds `MINDCRAFT_BIND_HOST` and `MINDCRAFT_CONTROL_TOKEN` auth for non-loopback access ([MindServer access](#mindserver-access)) |
+
+> [!Note]
+> MineCollab and its task runner were removed from both projects after release v0.1.4 ([MineCollab](#minecollab)). Native vision screenshots need a server version supported by the bundled viewer (up to 1.21.4); building tools work independently. See [docs/native-vision.md](docs/native-vision.md) for limits.
+
+## Branches
 
 | Branch | Focus | Status | Key Features |
 |--------|-------|--------|--------------|
@@ -33,50 +56,26 @@ Mindcraft CE is an experimental fork of Mindcraft with its own features and chan
 > [!Warning]
 > Some of the new features may not work right, proceed at your own risk. If you encounter problems, consider contributing by submitting a pull request to the corresponding branch.
 
-## Cartography
-
-Optional support for [Cartography for Mindcraft-CE](https://github.com/milkucha/cartography-service), a small
-local map service (Python, standard library only). The bot forwards the chunks it loads; the service builds a
-terrain map from them. With it, the bot gets a short terrain summary in its prompt (`$TOPOGRAPHY`) and map
-commands (`!topography`, `!overview`, `!flatAreas`, `!shoreline`, `!landforms`, `!area_composition`,
-`!bridgeSpan`, `!recall`), which native tool calling exposes as tools. It needs no server mod or world save,
-and the bot only knows what it has seen. Only the Overworld is mapped: chunks from other dimensions are sent
-with their own dimension and ignored by the service, and the map commands answer that terrain data is
-Overworld-only.
-
-**Off by default.** To use it, start the service and enable it in `settings.js` or a profile:
-
-```powershell
-python main.py --name my-world      # in the cartography-service checkout
-```
-```json
-{ "cartography_enabled": true, "cartography_service_url": "http://127.0.0.1:8090" }
-```
-
-The service URL is resolved per agent: the profile's `cartography_service_url`, then the
-`CARTOGRAPHY_SERVICE_URL` environment variable, then `settings.js`, then `http://127.0.0.1:8090`. Give each
-bot its own URL in its profile to point bots at different services (different worlds, or a remote service);
-a profile `cartography_token` is sent as the bearer token for that service (a profile with its own URL
-never sends the global token). `topography_perception`,
-`topography_feed` (`bot` or `off`) and `topography_debug` can also be set per profile. Results and
-architecture are in the [service README](https://github.com/milkucha/cartography-service).
-
 ## Develop
 
 `develop` is the default branch and includes the agent system described below.
 
 ### 🦙 Andy API
-The [Andy API](https://andy.mindcraft-ce.com/) is Mindcraft CE's OpenAI-compatible model gateway. The current public service is a standalone gateway while the integrated Mindcraft compute-pool and Unleashed platform continue development. Mindcraft CE uses it by default through `andy/auto` in `andy.json`, and it remains usable by ordinary OpenAI-compatible clients.
+The [Andy API](https://andy.mindcraft-ce.com/) is Mindcraft CE's OpenAI-compatible model gateway. Mindcraft CE uses it by default through `andy/auto/mindcraft` in `andy.json`, and ordinary OpenAI-compatible clients can use the same endpoint.
 
-You can use the API without a key, but anonymous access is limited to 6 requests a minute and 120 a day. A free signed-in key raises that to 30 requests a minute and 2,000 a day; keys do not multiply an account's capacity beyond its tier. The available models and service limits are live and may change, so use the API's model list and documentation for the current values.
+You can use the API without a key; anonymous access is limited to 6 requests a minute and 120 a day. A free Mindcraft CE account and API key raise the rate limits (30 requests a minute and 2,000 a day on the free tier) and add a cost-based usage allowance shared across your models, keys and bots. The allowance normally uses a 5-hour session window and a 7-day weekly window. Live models, limits, plans and your usage are on the [Andy dashboard](https://andy.mindcraft-ce.com/); see [Limits and usage](https://docs.mindcraft-ce.com/andy/limits/) for how the allowance and bonuses work.
 
 #### Get a free Andy key
 
-1. Sign in at [andy.mindcraft-ce.com/keys](https://andy.mindcraft-ce.com/keys).
-2. Create a key on the Keys page.
+1. Sign in at [andy.mindcraft-ce.com/keys](https://andy.mindcraft-ce.com/keys) with your Mindcraft CE account.
+2. Create a key on the **API keys** page. The secret is shown once.
 3. Add it to `keys.json` as `ANDY_API_KEY`, or set the `ANDY_API_KEY` environment variable.
 
-Mindcraft CE warns at startup when it is about to use the Andy API anonymously.
+Mindcraft CE warns at startup when it is about to use the Andy API anonymously. Several keys do not multiply capacity: keys exist to separate projects, rotate safely and cap their own usage, while the account's allowance is shared.
+
+#### Models, routers and endpoints
+
+`auto` picks from the live model pool and fails over when a provider has trouble. `auto/mindcraft` (the default profile) prefers models tagged for Mindcraft and falls back to the rest of the pool; built-in routers such as `auto/reliable` and `auto/fast` reorder it by measured performance. Ask `GET /api/v1/models` or open [andy.mindcraft-ce.com/models](https://andy.mindcraft-ce.com/models) for the current list, and read `X-Andy-Model` on a response to see which model answered. See [Models and routers](https://docs.mindcraft-ce.com/andy/models/).
 
 For OpenAI-compatible clients, use:
 
@@ -84,12 +83,13 @@ For OpenAI-compatible clients, use:
 https://andy.mindcraft-ce.com/api/v1/
 ```
 
-> [!Note]
-> Andy API supports embeddings through `/api/v1/embeddings`. The `andy/auto` model selects an embedding-capable model automatically.
+The gateway serves `/api/v1/chat/completions`, `/api/v1/responses`, `/api/v1/embeddings`, `/api/v1/audio/speech`, `/api/v1/audio/transcriptions` and `/api/v1/models`; the same routes under `/v1` remain as compatibility aliases. Andy API supports embeddings through `/api/v1/embeddings`, and the `andy/auto` routers select an embedding-capable model automatically. Mindcraft CE's own `speak_model` still supports only `openai` and `google` for remote voice synthesis (or `"system"` for local TTS).
 
-You do not need to run the Andy API local client or open a port to use the API.
+You do not need to run the Andy API local client or open a port to use the API. See the [Andy API documentation](https://docs.mindcraft-ce.com/andy/) for the full contract.
 
-The public endpoint and API contract are documented here independently of the gateway's internal implementation. Any future account or key migration will be announced in advance.
+#### Share requests for training
+
+**Share Andy requests for training** is off by default. Use the checkbox in MindServer's bot settings or set `"andy_data_sharing": true` in `settings.js` to opt in. This sends `X-Mindcraft-Data-Log: allowed` on requests to the official Andy API, so Andy keeps those prompts and replies for training and applies the sharing bonus (0.25× to your usage multiplier). Requests without an Andy API key are always kept. With a key, Andy follows either this per-bot opt-in or the **Share my prompts and replies** setting on the [Andy site](https://andy.mindcraft-ce.com/account), which is off by default. See [Andy client headers and retention](https://docs.mindcraft-ce.com/andy/mindcraft-clients/) and [Data and privacy](https://docs.mindcraft-ce.com/andy/privacy/).
 
 ## Agent System
 
@@ -107,19 +107,42 @@ Ordinary mining, crafting and building use predefined tools and work with `allow
 
 Default prompts remain in `_default.json`; XML templates are under `profiles/defaults/commands/` and `profiles/defaults/tools/`. Provider text, vision, and embedding interfaces remain available. ACP and retrieval-augmented memory are deferred. Skill documentation, wiki lookup, and example embeddings remain available.
 
-### 👁️ Enhanced Vision & Models
-- Improved vision request handling across all model providers
-- Andy API TTS implementation
+### Other Features
 
-### 🎯 Other Improvements
-- 🐳 Docker support with improved container configuration
-- 📊 Multi-agent MineCollab framework
-- 🌐 OpenRouter-compatible model configuration
+- **Fair play and perception** (`fair_play`): searches answer only from what the bot can see, using a shared perception layer. See [docs/fair-play.md](docs/fair-play.md) and [docs/perception.md](docs/perception.md).
+- **World memory** (`world_memory`): remembers seen blocks, chest containers and places, and notices changes. Adds `!recall`, `!places` and `!namePlace`. See [docs/world-memory.md](docs/world-memory.md).
+- **Native vision and building tools** (`native_vision`, `building_tools`): image-aware native tools, building and block-state inspection, explicit block-state placement, and non-destructive walking. See [docs/native-vision.md](docs/native-vision.md), [docs/block-state-tools.md](docs/block-state-tools.md) and [docs/walking-tool.md](docs/walking-tool.md).
+- **Prompt layout and caching** (`prompt_caching`): stable request layout and Claude prompt cache controls. See [docs/prompt-caching.md](docs/prompt-caching.md).
+- **Minecraft 26.1 support**: defaults to `26.1.2`; set `minecraft_version` to an older version or `"auto"`. Vision screenshots still need a viewer-supported 1.21.x server (up to 1.21.4).
+- **Synced upstream work**: combat, reflex and mode updates, MindServer sessions, bot history and firehose, hardened generated-code sandbox and dependency patch fixes.
+
+## Cartography
+
+Optional support for [Cartography for Mindcraft-CE](https://github.com/milkucha/cartography-service), a small
+local map service (Python, standard library only). The bot sends it the chunks it loads, and the service builds
+a terrain map of the Overworld from what the bot has seen. With it, the bot gets:
+
+- a short terrain summary in its prompt (`$TOPOGRAPHY`)
+- map commands: `!topography`, `!overview`, `!flatAreas`, `!shoreline`, `!landforms`, `!area_composition`,
+  `!bridgeSpan` and `!mapRecall`
+- long-range routing for `!goToCoordinates` and `!goToRememberedPlace`
+
+It is off by default. Start the service, then enable it in `settings.js` or a profile:
+
+```bash
+python main.py --name my-world   # in the cartography-service checkout
+```
+```json
+{ "cartography_enabled": true, "cartography_service_url": "http://127.0.0.1:8090" }
+```
+
+See [docs/cartography.md](docs/cartography.md) for per-bot settings and how routing works, and the
+[service README](https://github.com/milkucha/cartography-service) for the service itself.
 
 # Getting Started
 ## Requirements
 
-- [Minecraft Java Edition](https://www.minecraft.net/en-us/store/minecraft-java-bedrock-edition-pc) (up to and including v1.21.11)
+- [Minecraft Java Edition](https://www.minecraft.net/en-us/store/minecraft-java-bedrock-edition-pc) (up to and including 26.1.2; native vision screenshots need a viewer-supported 1.21.x server, up to 1.21.4)
 - [Node.js Installed](https://nodejs.org/) (use Node 22, v22.13 or newer. `nvm use` selects the configured version)
 - An available model from a [supported provider](#model-customization). The default profile uses Andy API; local Ollama and LM Studio are also supported. Provider credentials are needed only when your chosen service requires them.
 
@@ -134,15 +157,15 @@ Default prompts remain in `_default.json`; XML templates are under `profiles/def
 
 2. Download the [latest release](https://github.com/mindcraft-ce/mindcraft-ce/releases/latest) and unzip it, or clone the repository.
 
-3. Copy `keys.example.json` to `keys.json` and fill in credentials required by your chosen provider. Set the model in `andy.json` or another profile. The default Andy configuration and local providers do not require a paid API key; a [free Andy key](#get-a-free-andy-key) raises the anonymous limits.
+3. Copy `keys.example.json` to `keys.json` and fill in credentials required by your chosen provider. Set the model in `andy.json` or another profile. The default `andy.json` uses `andy/auto/mindcraft`; the default Andy configuration and local providers do not require a paid API key, and a [free Andy key](#get-a-free-andy-key) raises the anonymous limits and adds an account usage allowance.
 
-4. In terminal/command prompt, run `npm install` from the installed directory
+4. In terminal/command prompt, run `npm install` from the installed directory. Vision and the browser view (`allow_vision`, `render_bot_view`) need packages that are an optional install; `npm install --omit=optional` leaves them out if you don't use either
 
 5. Start a Minecraft Java server or open a world to LAN. Set `host`, `port` and `auth` in `settings.js` to match it. A LAN world's displayed port can change each time. The sample configuration uses `localhost:55916`.
 
 6. Run `node main.js` from the installed directory
 
-If you encounter issues, check the [FAQ](docs/FAQ.md#common-issues) or find support on [discord](https://discord.gg/mindcraft-ce). We are currently not very responsive to github issues. To run tasks please refer to [Minecollab Instructions](docs/minecollab.md#installation)
+If you encounter issues, check the [FAQ](docs/FAQ.md#common-issues) or find support on [discord](https://discord.gg/mindcraft-ce). We are currently not very responsive to github issues.
 
 
 # Configuration
@@ -167,7 +190,7 @@ You can configure the agent's name, model, and prompts in a profile such as `and
     <tr>
       <td><pre>andy</pre></td>
       <td><pre>ANDY_API_KEY</pre> (optional)</td>
-      <td><a href="https://andy.mindcraft-ce.com/docs">docs</a></td>
+      <td><a href="https://docs.mindcraft-ce.com/andy/">docs</a></td>
     </tr>
     <tr>
       <td><pre>openai</pre></td>
@@ -183,6 +206,16 @@ You can configure the agent's name, model, and prompts in a profile such as `and
       <td><pre>anthropic</pre></td>
       <td><pre>ANTHROPIC_API_KEY</pre></td>
       <td><a href="https://docs.anthropic.com/claude/docs/models-overview">docs</a></td>
+    </tr>
+    <tr>
+      <td><pre>claude-code</pre></td>
+      <td>n/a (signed-in <a href="https://claude.com/claude-code">Claude Code</a> CLI)</td>
+      <td><a href="https://claude.com/claude-code">docs</a> (<pre>claude-code/sonnet</pre>, <pre>opus</pre>, <pre>haiku</pre>)</td>
+    </tr>
+    <tr>
+      <td><pre>azure</pre></td>
+      <td><pre>AZURE_OPENAI_API_KEY</pre> (or <pre>OPENAI_API_KEY</pre>)</td>
+      <td><a href="https://learn.microsoft.com/azure/ai-services/openai/">docs</a></td>
     </tr>
     <tr>
       <td><pre>xai</pre></td>
@@ -269,7 +302,7 @@ You can configure the agent's name, model, and prompts in a profile such as `and
 
 </details>
 
-For more comprehensive model configuration and syntax, see [Model Specifications](#model-specifications).
+For more comprehensive model configuration and syntax, see [Model Specifications](#model-specifications). The `azure` provider needs a model object with your deployment name, endpoint `url` and `params.apiVersion`; see [profiles/azure.json](profiles/azure.json).
 
 ### Ollama Cloud and local Ollama
 
@@ -299,49 +332,17 @@ To connect to online servers your bot will need an official Microsoft/Minecraft 
 
 To use different accounts, Mindcraft will connect with the account that the Minecraft launcher is currently using. You can switch accounts in the launcher, then run `node main.js`, then switch to your main account after the bot has connected.
 
-## Tasks
+## MineCollab
 
-Tasks automatically start the bot with a prompt and a goal item to acquire or blueprint to construct. To run a simple task that involves collecting 4 oak_logs run 
+MineCollab, the benchmark of collaborative tasks from the [paper](https://mindcraft-minecollab.github.io/index.html), is no longer part of Mindcraft or Mindcraft CE. Its tasks, evaluation scripts and the `--task_path` and `--task_id` options were removed after release v0.1.4; Mindcraft CE also removed its remaining MineCollab profiles.
 
-`node main.js --task_path tasks/basic/single_agent.json --task_id gather_oak_logs`
-
-Here is an example task json format: 
-
-```json
-{
-    "gather_oak_logs": {
-      "goal": "Collect at least four logs",
-      "initial_inventory": {
-        "0": {
-          "wooden_axe": 1
-        }
-      },
-      "agent_count": 1,
-      "target": "oak_log",
-      "number_of_target": 4,
-      "type": "techtree",
-      "max_depth": 1,
-      "depth": 0,
-      "timeout": 300,
-      "blocked_actions": {
-        "0": [],
-        "1": []
-      },
-      "missing_items": [],
-      "requires_ctable": false
-    }
-}
-```
-
-The `initial_inventory` is what the bot will have at the start of the episode, `target` refers to the target item and `number_of_target` refers to the number of target items the agent needs to collect to successfully complete the task. 
-
-If you want more optimization and automatic launching of the minecraft world, you will need to follow the instructions in [Minecollab Instructions](docs/minecollab.md#installation)
+To run MineCollab, use [upstream release v0.1.4](https://github.com/mindcraft-bots/mindcraft/tree/v0.1.4), which is the last one that contains it, and follow the [instructions in that release](https://github.com/mindcraft-bots/mindcraft/blob/v0.1.4/minecollab.md).
 
 ## MindServer access
 
 MindServer binds to `127.0.0.1` by default. Set `MINDCRAFT_BIND_HOST` to choose another address; a non-loopback address requires `MINDCRAFT_CONTROL_TOKEN`. Keep this token private because it authorizes agent management, messaging, and shutdown.
 
-When a token is configured, open `http://localhost:8080/?token=<your-token>` once to authorize the UI. MindServer stores an HttpOnly cookie and redirects to `/`. Automatic UI startup supplies the token for you. Socket.IO control clients supply `auth: { controlToken: "<your-token>" }` when connecting; the Python client reads the token from the environment. Agent processes use separate credentials and can end a configured task run without operator access.
+When a token is configured, open `http://localhost:8080/?token=<your-token>` once to authorize the UI. MindServer stores an HttpOnly cookie and redirects to `/`. Automatic UI startup supplies the token for you. Socket.IO control clients supply `auth: { controlToken: "<your-token>" }` when connecting; the Python client reads the token from the environment. Agent processes use separate credentials and have no operator access.
 
 ## Docker Container
 
@@ -415,13 +416,13 @@ All apis have default models and urls, so those fields are optional. The `params
 
 Embedding models are used to embed and efficiently select relevant examples for conversation and coding.
 
-Embedding adapters include `andy`, `openai`, `google`, `replicate`, `huggingface`, `novita` and `ollama` (local). The selected model must support embeddings. Direct Ollama Cloud does not provide this adapter's embedding interface. `"embedding": false` disables embedding requests.
+Embedding adapters include `andy`, `openai`, `azure`, `google`, `replicate`, `ollama` (local), `lmstudio`, `qwen` and `mistral`. The selected model must support embeddings. Direct Ollama Cloud does not provide this adapter's embedding interface. `"embedding": false` disables embedding requests; adapters without embeddings fall back to word overlap.
 
 If you try to use an unsupported model, then it will default to a simple word-overlap method. Expect reduced performance. We recommend using supported embedding APIs.
 
 ## Voice Synthesis Models
 
-Voice synthesis models are used to narrate bot responses and specified with `speak_model`. This field is parsed differently than other models and only supports strings formatted as `"{api}/{model}/{voice}"`, like `"openai/tts-1/echo"`. We only support `openai` and `google` for voice synthesis.
+Voice synthesis models are used to narrate bot responses and specified with `speak_model`. Use a string formatted as `"{api}/{model}/{voice}"`, like `"openai/tts-1/echo"`, or an object with `api`, `model`, `voice` and optional `url`. Remote voice synthesis supports `openai` and `google`; `"system"` uses the local system TTS.
 
 ## Specifying Profiles via Command Line
 
@@ -430,13 +431,13 @@ By default, the program will use the profiles specified in `settings.js`. You ca
 
 # Contributing
 
-We welcome contributions to the project! We are generally less responsive to github issues, and more responsive to pull requests. Join the [discord](https://discord.gg/mindcraft-ce) for more active support and direction.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for contribution and documentation guidelines. We welcome contributions to the project! We are generally less responsive to github issues, and more responsive to pull requests. Join the [discord](https://discord.gg/mindcraft-ce) for more active support and direction.
 
 While AI generated code is allowed, please vet it carefully. Submitting tons of sloppy code and documentation actively harms development.
 
 ## Patches
 
-Some of the node modules that we depend on have bugs in them. To add a patch, change your local node module file and run `npx patch-package [package-name]`
+Some of the node modules that we depend on have bugs in them. Patches live in `patches/` and `npm install`/`npm ci` apply them automatically through `patches/apply.js`; every required patch must apply or the install fails. To add a patch, change your local node module file and run `npx patch-package [package-name]`. See [patches/README.md](patches/README.md) for what each patch covers.
 
 ## Development Team
 [@Sweaterdog](https://github.com/Sweaterdog) | [@riqvip](https://github.com/riqvip) | [@uukelele](https://github.com/uukelele) | [@mrelmida](https://github.com/mrelmida)

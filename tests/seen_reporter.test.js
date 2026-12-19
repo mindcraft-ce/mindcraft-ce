@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { SeenReporter } from '../src/agent/topography/seen.js';
 import settings from '../src/agent/settings.js';
 
@@ -19,24 +20,21 @@ function makeReporter({ fail = () => false, agent = makeAgent() } = {}) {
     };
     // long interval + no heartbeat: tests call flush() themselves
     const seen = new SeenReporter(agent, { intervalMs: 600000, resyncMs: 0, fetchImpl });
-    const handlers = {};
-    const bot = {
-        game: agent.bot.game,
-        on: (ev, fn) => { handlers[ev] = fn; },
-        world: { getColumns: () => [] },
-    };
+    const bot = new EventEmitter();
+    bot.game = agent.bot.game;
+    bot.world = { getColumns: () => [] };
     seen.attach(bot);
-    return { seen, posts, handlers, bot, agent };
+    return { seen, posts, bot, agent };
 }
 const at = (cx, cz) => ({ x: cx * 16, z: cz * 16 });
 const sorted = (list) => [...list].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
 test('first flush is a full resync: loaded set as chunks, replace true, unloaded list present', async () => {
-    const { seen, posts, handlers } = makeReporter();
-    handlers.chunkColumnLoad(at(1, 2));
-    handlers.chunkColumnLoad(at(3, 4));
-    handlers.chunkColumnLoad(at(5, 6));
-    handlers.chunkColumnUnload(at(5, 6));
+    const { seen, posts, bot } = makeReporter();
+    bot.emit('chunkColumnLoad', at(1, 2));
+    bot.emit('chunkColumnLoad', at(3, 4));
+    bot.emit('chunkColumnLoad', at(5, 6));
+    bot.emit('chunkColumnUnload', at(5, 6));
     assert.equal(await seen.flush(), 3);
     assert.equal(posts.length, 1);
     const { url, body } = posts[0];
@@ -49,12 +47,12 @@ test('first flush is a full resync: loaded set as chunks, replace true, unloaded
 });
 
 test('later batches send loads and unloads; repeat loads are not suppressed', async () => {
-    const { seen, posts, handlers } = makeReporter();
-    handlers.chunkColumnLoad(at(1, 1));
+    const { seen, posts, bot } = makeReporter();
+    bot.emit('chunkColumnLoad', at(1, 1));
     await seen.flush();
-    handlers.chunkColumnLoad(at(1, 1)); // reloaded: must be reported again
-    handlers.chunkColumnLoad(at(2, 2));
-    handlers.chunkColumnUnload(at(9, 9));
+    bot.emit('chunkColumnLoad', at(1, 1)); // reloaded: must be reported again
+    bot.emit('chunkColumnLoad', at(2, 2));
+    bot.emit('chunkColumnUnload', at(9, 9));
     await seen.flush();
     const body = posts[1].body;
     assert.ok(!body.replace);
@@ -65,12 +63,12 @@ test('later batches send loads and unloads; repeat loads are not suppressed', as
 });
 
 test('order inside a batch: the last event per chunk wins and an unloaded chunk still counts as seen', async () => {
-    const { seen, posts, handlers } = makeReporter();
+    const { seen, posts, bot } = makeReporter();
     await seen.flush(); // consume the initial resync
-    handlers.chunkColumnLoad(at(1, 1));
-    handlers.chunkColumnUnload(at(1, 1));   // loaded then unloaded: ends unloaded
-    handlers.chunkColumnUnload(at(2, 2));
-    handlers.chunkColumnLoad(at(2, 2));     // unloaded then loaded: ends loaded
+    bot.emit('chunkColumnLoad', at(1, 1));
+    bot.emit('chunkColumnUnload', at(1, 1));   // loaded then unloaded: ends unloaded
+    bot.emit('chunkColumnUnload', at(2, 2));
+    bot.emit('chunkColumnLoad', at(2, 2));     // unloaded then loaded: ends loaded
     await seen.flush();
     const body = posts.at(-1).body;
     assert.deepEqual(body.unloaded, [[1, 1]]);
@@ -79,14 +77,14 @@ test('order inside a batch: the last event per chunk wins and an unloaded chunk 
 
 test('failed POST: nothing is lost, backs off, and the next success is a full resync', async () => {
     let down = true;
-    const { seen, posts, handlers } = makeReporter({ fail: () => down });
-    handlers.chunkColumnLoad(at(1, 1));
-    handlers.chunkColumnLoad(at(2, 2));
+    const { seen, posts, bot } = makeReporter({ fail: () => down });
+    bot.emit('chunkColumnLoad', at(1, 1));
+    bot.emit('chunkColumnLoad', at(2, 2));
     assert.equal(await seen.flush(), 0);
     assert.ok(seen.blockedUntil > Date.now() + 10000, 'backoff retained');
     assert.equal(seen.pending.get('minecraft:overworld').size, 2, 'requeued');
     down = false;
-    handlers.chunkColumnUnload(at(2, 2));
+    bot.emit('chunkColumnUnload', at(2, 2));
     await seen.flush();
     const body = posts[0].body;
     assert.equal(body.replace, true, 'resync after an outage (the service may have restarted)');
@@ -114,9 +112,9 @@ test('a chunk that changes while the POST is in flight stays queued; one flush a
 });
 
 test('respawn / dimension change rescans the loaded set; disconnect reports everything unloaded', async () => {
-    const { seen, posts, handlers, bot, agent } = makeReporter();
-    handlers.chunkColumnLoad(at(1, 1));
-    handlers.chunkColumnLoad(at(2, 2));
+    const { seen, posts, bot, agent } = makeReporter();
+    bot.emit('chunkColumnLoad', at(1, 1));
+    bot.emit('chunkColumnLoad', at(2, 2));
     await seen.flush();
     bot.world.getColumns = () => [{ chunkX: 7, chunkZ: 7 }];
     await seen._rescan(bot);
@@ -135,8 +133,8 @@ test('respawn / dimension change rescans the loaded set; disconnect reports ever
     assert.ok(posts.some(p => p.body.dimension === 'minecraft:the_nether'));
     // disconnect
     agent.bot.game.dimension = 'overworld';
-    handlers.chunkColumnLoad(at(3, 3));
-    handlers.end();
+    bot.emit('chunkColumnLoad', at(3, 3));
+    bot.emit('end');
     await seen.flush();
     const last = posts.filter(p => p.body.dimension === 'minecraft:overworld').at(-1).body;
     assert.deepEqual(last.chunks, []);
@@ -172,8 +170,8 @@ test('string chunk coords from world.getColumns are coerced', async () => {
 });
 
 test('disabled when topography_seen_only is false; clears the queue', async () => {
-    const { seen, posts, handlers, agent } = makeReporter();
-    handlers.chunkColumnLoad(at(1, 1));
+    const { seen, posts, bot, agent } = makeReporter();
+    bot.emit('chunkColumnLoad', at(1, 1));
     agent.prompter.profile.topography_seen_only = false;
     assert.equal(await seen.flush(), 0);
     assert.equal(seen.pending.size, 0);

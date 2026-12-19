@@ -7,13 +7,11 @@ remaining verification limits are recorded in [agent-system-verification.md](age
 
 ## Source and scope
 
-- Reference source: `/home/riqvip/projects/mindcraft-unleashed`.
-- Supplied archive: `mindcraft-unleashed-mc26.tar.gz`; extracted and all 553 regular files
-  compared byte-for-byte through SHA-256 checks before the archive was deleted.
-- Archive SHA-256: `d917c8e76fa99aad7a7275b977de48ce4ce94723a8ce88283e69a6abfe6eca86`.
+- Reference source: a Mindcraft Unleashed source archive. Its extracted files
+  were verified using SHA-256.
 - The archive contains no Git checkout, so its exact upstream commit is unknown. Its build
   targets Minecraft 26.1.1–26.3 and Java 25. CE remains a Node/Mineflayer application;
-  its current local test server is Java Edition 1.21.11.
+  comparison tests used Minecraft Java Edition 1.21.11.
 - Preserve current develop behavior and integrations while adapting the useful architecture.
   Keep existing provider SDKs, command implementations, profiles, Minecraft connections,
   Docker support, and MindServer controls working.
@@ -23,8 +21,8 @@ remaining verification limits are recorded in [agent-system-verification.md](age
   from this branch and is deferred to separate future work.
 - ACP is deferred. The new source's ACP, voice, launcher, mod research world, and mod-loader
   integrations are reference material for possible later work, outside this implementation.
-- Work stays on the local `agent-system` branch; no pushes. Preserve the user's existing
-  profile/model choices, `.nvmrc`, and local settings, especially the uncommittable port override.
+- Preserve existing profile and model choices. Keep the supported Node version
+  in `.nvmrc` and allow local connection settings to be configured.
 
 ## What the new source changes
 
@@ -210,6 +208,6 @@ establish mining reliability, and a successful Unleashed benchmark is not a CE g
 ACP/subscription integration remains a later project. Voice mods, HeadlessMc packaging,
 Baritone/client-mod migration, arbitrary mod research, and GraalJS hosting are also deferred.
 Their presence in the supplied source does not expand the current CE work automatically.
-RAG and indexed knowledge retrieval are explicitly excluded by the user (2026-11-01).
+RAG and indexed knowledge retrieval were outside the scope of this integration.
 The Discord description of Instinct/Deepthink is design context; implement the verified
 optional decision-service and supervisory-Brain behavior, without inventing another layer.

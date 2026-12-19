@@ -17,3 +17,8 @@ test('every settings.js key has a typed schema entry', () => {
         assert.ok(spec[key]?.type, `${key} needs a declared type`);
     }
 });
+
+test('generated code has a time limit by default, the same in settings.js and the spec', () => {
+    assert.ok(settings.code_timeout_mins > 0, 'code that runs forever must end on its own');
+    assert.equal(spec.code_timeout_mins.default, settings.code_timeout_mins);
+});

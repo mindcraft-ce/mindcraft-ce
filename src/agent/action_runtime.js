@@ -18,6 +18,37 @@ export class ActionManager {
         // stop was meant for it too, though it hadn't begun yet.
         this.stopCount = 0;
         this.progress = new ProgressTracker();
+        // Set (to any truthy value) while the running action handles its own stuck recovery: the
+        // `unstuck` mode stands aside. Whoever sets it clears it when the action ends or hands back.
+        this.handlesStuck = null;
+        // Actions that asked to start and have not taken over yet. A mode does not cut in while one waits.
+        this.waiting = 0;
+    }
+    async _waitForModes(label, cancelledBeforeStart = () => false) {
+        const bot = this.agent.bot;
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        // a command does not cut in on the bot saving its own life. self_preservation only runs to get to
+        // air, out of lava or fire, or away at low health, and a command that ended it was taking the place of
+        // the swim to air every few seconds: the bot drowned with both of them unfinished. The command
+        // waits for it, for twelve seconds at most
+        if (this.executing && this.currentActionLabel === 'mode:self_preservation' && !bot?.in_combat && !label.startsWith('mode:')) {
+            const waited_from = Date.now();
+            while (this.executing && this.currentActionLabel === 'mode:self_preservation' && !bot?.in_combat
+                && !cancelledBeforeStart() && Date.now() - waited_from < 12000)
+                await sleep(100);
+        }
+        // do not drop the shield mid-creeper-fuse or cut off an active self-defense action mid-fight/retreat
+        // (z1) a fight is a fight whichever of the three modes it runs as (combat.js)
+        const fighting = () => this.executing && !!bot?.in_combat && ['mode:aggression', 'mode:self_defense', 'mode:self_preservation'].includes(this.currentActionLabel);
+        if (fighting() && !label.startsWith('mode:')) {
+            const is_combat = label === 'action:attack' || label === 'action:attackPlayer';
+            const waited_from = Date.now();
+            const max_wait = is_combat ? 2500 : 8000;
+            while (fighting() && !bot?.interrupt_code && !cancelledBeforeStart() && Date.now() - waited_from < max_wait) {
+                if (is_combat && !bot?.shielding_creeper) break;
+                await sleep(100);
+            }
+        }
     }
     reportProgress(message) {
         this.progress.report(message);
@@ -41,30 +72,41 @@ export class ActionManager {
         let release;
         const previous = this.startQueue;
         this.startQueue = new Promise(resolve => { release = resolve; });
-        await previous;
+        this.waiting++;
         let owner;
         try {
-            if (cancelledBeforeStart()) return this._cancelledBeforeStart();
-            await this._stopCurrent();
-            // A stop that came while this start waited its turn, or while the old action was being
-            // stopped, was meant for this one as well.
-            if (cancelledBeforeStart()) return this._cancelledBeforeStart();
-            this.agent.clearBotLogs();
-            const controller = new AbortController();
-            owner = {id: ++this.sequence, bot: this.agent.bot, controller, signal: controller.signal, cleanups:new Set()};
-            this.owner = owner;
-            this.executing = true;
-            this.currentActionLabel = label;
-            this.currentActionFn = fn;
-            this.progress.reset();
-        } finally { release(); }
-        const timer = timeout > 0 ? setTimeout(() => {
-            if (this.owner === owner) {
+            await previous;
+            try {
+                if (cancelledBeforeStart()) return this._cancelledBeforeStart();
+                await this._waitForModes(label, cancelledBeforeStart);
+                if (cancelledBeforeStart()) return this._cancelledBeforeStart();
+                await this._stopCurrent();
+                // A stop that came while this start waited its turn, or while the old action was being
+                // stopped, was meant for this one as well.
+                if (cancelledBeforeStart()) return this._cancelledBeforeStart();
+                this.agent.clearBotLogs();
+                const controller = new AbortController();
+                // The deadline is kept on the owner as well as in a timer: code that never waits keeps the timer from
+                // firing, but it still reads `bot.interrupt_code`, which turns true once the deadline has passed.
+                owner = {id: ++this.sequence, bot: this.agent.bot, controller, signal: controller.signal, cleanups:new Set(),
+                    deadline: timeout > 0 ? Date.now() + timeout * 60000 : Infinity};
+                this.owner = owner;
+                this.executing = true;
+                this.currentActionLabel = label;
+                this.currentActionFn = fn;
+                this.progress.reset();
+            } finally { release(); }
+        } finally { this.waiting--; }
+        const timeUp = () => {
+            if (this.owner === owner && !owner.signal.aborted) {
                 owner.timedout = true;
                 owner.controller.abort(Object.assign(new Error(`Action timed out after ${timeout} minutes`), {code: 'timeout'}));
                 withoutAction(() => this.agent.requestInterrupt());
             }
-        }, timeout * 60000) : null;
+        };
+        // True when the action ended after its deadline but before its timer could fire; it is timed out all the same.
+        const overran = () => !owner.signal.aborted && Date.now() >= owner.deadline;
+        const timer = timeout > 0 ? setTimeout(timeUp, timeout * 60000) : null;
         this.agent.bot.emit('action_start', {action: label, id: owner.id});
         let abort;
         try {
@@ -76,10 +118,16 @@ export class ActionManager {
                     if (owner.signal.aborted) abort();
                 }),
             ]);
+            if (overran()) { timeUp(); throw owner.signal.reason; }
+            // A resumable action that failed is not resumed: idle would run it again at once, and again after
+            // that, failing each time.
+            if (resume && value === false && this.resumeVersion === resumeVersion) this.cancelResume();
             const output = this.getBotOutputSummary();
             const result = value?.status ? value : toolResult(value === false ? 'failed' : 'ok', output);
             return this._finish(owner, result, output);
-        } catch (error) {
+        } catch (thrown) {
+            let error = thrown;
+            if (overran()) { timeUp(); error = owner.signal.reason; }
             const cancelled = owner.signal.aborted;
             if (!cancelled) {
                 if (resume && this.resumeVersion === resumeVersion) this.cancelResume();
@@ -98,12 +146,16 @@ export class ActionManager {
                 this.owner = null;
                 this.currentActionLabel = '';
                 this.currentActionFn = null;
+                // what the action paused was paused for the action: modes must come back even when it was
+                // cancelled or threw (an aborted action does not emit idle)
+                this.agent.bot?.modes?.unPauseAll?.();
                 if (!owner.signal.aborted) this.agent.bot.emit('idle');
             }
         }
     }
     _finish(owner, result, output) {
-        const ended = {...result, success: ['ok', 'partial'].includes(result.status), message: result.text || output,
+        const text = result.text || output;
+        const ended = {...result, text, success: ['ok', 'partial'].includes(result.status), message: text,
             interrupted: owner.signal.aborted, timedout: Boolean(owner.timedout)};
         if (this.owner === owner) this.lastResult = ended;
         this.agent.bot.emit('action_complete', {id: owner.id, result: ended});
@@ -116,7 +168,13 @@ export class ActionManager {
     /** Stops the current action and anything already asked to start. */
     async stop() {
         this.stopCount++;
-        await this._stopCurrent();
+        // prevent modes from starting a new action during the poll gap while stop() waits for executing to clear
+        this.waiting++;
+        try {
+            await this._stopCurrent();
+        } finally {
+            this.waiting--;
+        }
     }
     async _stopCurrent() {
         const owner = this.owner;
@@ -130,6 +188,7 @@ export class ActionManager {
             this.executing = false;
             this.currentActionLabel = '';
             this.currentActionFn = null;
+            this.agent.bot?.modes?.unPauseAll?.();
         }
     }
     cancelResume() {
@@ -138,8 +197,26 @@ export class ActionManager {
         this.resume_name = '';
     }
     getBotOutputSummary() {
-        const output = String(this.agent.bot.output || '');
+        let output = String(this.agent.bot.output || '');
         this.agent.bot.output = '';
+        if (output.length <= 4000) return output;
+
+        // Collapse runs of lines that differ only in their numbers, like repeated block placements, before
+        // shortening the middle; results and errors are logged last, so most of the end is kept.
+        const shape = (line) => line.replace(/-?\d+(\.\d+)?/g, '#');
+        const lines = output.split('\n');
+        const collapsed = [];
+        for (let i = 0; i < lines.length;) {
+            let end = i;
+            while (end + 1 < lines.length && shape(lines[end + 1]) === shape(lines[i])) end++;
+            if (end - i >= 3) {
+                collapsed.push(lines[i], `(...${end - i - 1} more lines like this...)`, lines[end]);
+            } else {
+                collapsed.push(...lines.slice(i, end + 1));
+            }
+            i = end + 1;
+        }
+        output = collapsed.join('\n');
         return output.length > 4000 ? `${output.slice(0,1500)}\n...\n${output.slice(-2500)}` : output;
     }
 }

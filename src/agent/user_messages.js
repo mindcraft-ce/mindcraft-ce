@@ -14,7 +14,7 @@ const resource = call => {
 };
 const placement = call => ['placeHere', 'placeBlockAt'].includes(call?.name);
 const torch = call => /torch/.test(call?.arguments?.type || '');
-const movement = call => ['goToCoordinates','goToPlayer','goToRememberedPlace','moveAway','searchForBlock','searchForEntity','followPlayer'].includes(call?.name);
+const movement = call => ['goToCoordinates','walkToCoordinates','goToPlayer','goToRememberedPlace','moveAway','searchForBlock','searchForEntity','followPlayer'].includes(call?.name);
 
 export function actionMessage(call, {complete = false, result} = {}) {
     const name = call?.name;
@@ -23,6 +23,7 @@ export function actionMessage(call, {complete = false, result} = {}) {
         : complete ? 'That block is in place.' : "I'm adding the next blocks.";
     if (name === 'collectBlocks') return complete && result?.status === 'partial'
         ? `I've made some progress gathering ${resource(call)}.` : `I'm gathering ${resource(call)}.`;
+    if (name === 'breakBlockAt') return complete ? 'That block is broken.' : "I'm breaking the block.";
     if (movement(call)) return complete ? "I've reached the next spot." : "I'm heading to the next spot.";
     const messages = {
         craftRecipe: call?.arguments?.recipe_name === 'crafting_table' ? "I'm making a crafting table." : "I'm crafting what we need.",
@@ -57,6 +58,7 @@ export function problemMessage(result = {}, call) {
     if (movement(call)) return "I couldn't reach that spot.";
     if (call?.name === 'collectBlocks') return /no reachable|not found|no .* nearby/i.test(result.blocker || result.text || '')
         ? `I couldn't find more ${resource(call)} nearby.` : `I'm having trouble gathering ${resource(call)}.`;
+    if (call?.name === 'breakBlockAt') return "I couldn't break that block.";
     if (call?.name === 'craftRecipe') return "I couldn't finish crafting that yet.";
     if (call?.name === 'smeltItem') return "I couldn't finish smelting that yet.";
     return "I couldn't finish that step.";

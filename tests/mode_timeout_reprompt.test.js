@@ -44,7 +44,7 @@ function setup(t) {
     guardBotActions(bot);
     const messages = [];
     const agent = {
-        name: 'Bot', bot, shut_up: true, blocked_actions: [], task: {}, last_sender: null,
+        name: 'Bot', bot, shut_up: true, blocked_actions: [], last_sender: null,
         prompter: { profile: {}, getInitModes: () => null },
         self_prompter: { isActive: () => false, stopLoop() {}, handleUserPromptedCmd() {} },
         clearBotLogs() { bot.output = ''; bot.interrupt_code = false; },
@@ -79,4 +79,17 @@ test('a mode action that times out still re-prompts about the action it interrup
     await fired;
     assert.equal(s.messages.length, 1);
     assert.match(s.messages[0], /'action:goToCoordinates' was interrupted by unstuck/);
+});
+
+for (const label of ['action:walkToCoordinates','action:observeFrom']) test(`unstuck does not replace ${label} with cheat-mode recovery`, async t => {
+    await loadGameData();
+    const s = setup(t);
+    const pending=s.agent.actions.runAction(label,()=>new Promise(()=>{}));
+    await tick();
+    s.advance(30000);
+    await s.bot.modes.update();
+    assert.equal(s.agent.actions.currentActionLabel,label);
+    assert.equal(s.messages.length,0);
+    await s.agent.actions.stop();
+    await pending;
 });
