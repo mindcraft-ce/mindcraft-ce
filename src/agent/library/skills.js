@@ -5,6 +5,8 @@ import { collectBlocks, blockTypes, timedDig } from './mining.js';
 import { opening } from './windows.js';
 import { assertActionOwner, actionContext, onActionCleanup, cancellable, withoutAction } from '../action_context.js';
 import { holdHand } from '../hand.js';
+import { reportSkillProgress, withCraftProgress } from '../skill_progress.js';
+export { reportSkillProgress };
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
 import settings from "../../../settings.js";
@@ -12,6 +14,7 @@ import settings from "../../../settings.js";
 
 const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_place_delay;
 const useDelay = blockPlaceDelay > 0;
+
 
 // below this health, out of 20, the bot gets away from mobs instead of fighting them
 export const RETREAT_HEALTH = 8;
@@ -139,7 +142,8 @@ async function craftOwnTable(bot, recipes) {
             .every(([name, count]) => (have[name] ?? 0) - (table_needs[name] ?? 0) >= count));
         if (!enough) continue;
         try {
-            await bot.craft(table_recipe, 1, null);
+            reportSkillProgress(bot, 'Crafting a crafting table.');
+            await withCraftProgress(bot, 'Crafting a crafting table', () => bot.craft(table_recipe, 1, null));
         } catch (err) {
             await syncInventory(bot);
             return false;
@@ -262,13 +266,17 @@ export async function craftRecipe(bot, itemName, num=1) {
                 // craft before the server's replies to the last have arrived.
                 for (let i = 0; i < step.num; i++) {
                     if (bot.interrupt_code) break;
-                    await opening(bot, () => bot.craft(recipes[step.recipe], 1, craftingTable));
+                    reportSkillProgress(bot, `Crafting ${itemName} (${i + 1}/${step.num}).`);
+                    await opening(bot, () => withCraftProgress(bot, `Crafting ${itemName} (${i + 1}/${step.num})`, () => bot.craft(recipes[step.recipe], 1, craftingTable)));
                     crafted++;
+                    reportSkillProgress(bot, `Crafted ${itemName} (${i + 1}/${step.num}).`);
                     if (i < step.num - 1) await syncInventory(bot);
                 }
             } else {
-                await bot.craft(recipes[step.recipe], step.num, craftingTable);
+                reportSkillProgress(bot, `Crafting ${step.num} ${itemName}.`);
+                await withCraftProgress(bot, `Crafting ${step.num} ${itemName}`, () => bot.craft(recipes[step.recipe], step.num, craftingTable));
                 crafted += step.num;
+                reportSkillProgress(bot, `Crafted ${step.num} ${itemName}.`);
             }
         }
         await syncInventory(bot);
@@ -2227,7 +2235,9 @@ export async function breakBlockAt(bot, x, y, z) {
                 return false;
             }
         }
+        reportSkillProgress(bot, `Digging ${block.name} at ${block.position}.`);
         await timedDig(bot, block, true);
+        reportSkillProgress(bot, `Broke ${block.name} at ${block.position}.`);
         log(bot, `Broke ${block.name} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
     }
     else {
@@ -2450,12 +2460,15 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     let releaseHand = null;
     try {
         if (item_name.includes('bucket')) {
+            reportSkillProgress(bot, `Placing ${blockType} at ${target_dest}.`);
             if (!await useToolOnBlock(bot, item_name, buildOffBlock)) return false;
+            reportSkillProgress(bot, `Placed ${blockType} at ${target_dest}.`);
             log(bot, `Placed ${blockType} at ${target_dest}.`);
             return true;
         }
         else {
             releaseHand = holdHand(bot, 'place'); // the block stays in hand until it is placed: see hand.js
+            reportSkillProgress(bot, `Preparing to place ${blockType} at ${target_dest}.`);
             await bot.equip(block_item, 'hand');
             const explicitStairs = Object.keys(desiredProperties).length && item_name.endsWith('_stairs');
             if (explicitStairs) {
@@ -2482,12 +2495,14 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
                 // _placeBlockWithOptions is the only way to aim the click at the top
                 // or bottom of the face (half) without turning the bot back toward the
                 // block, which would undo the facing set above (forceLook: 'ignore').
+                reportSkillProgress(bot, `Placing ${blockType} at ${target_dest}.`);
                 if (explicitStairs)
                     await bot._placeBlockWithOptions(buildOffBlock, faceVec, {forceLook:'ignore', half:desiredProperties.half, swingArm:'right'});
                 else await bot.placeBlock(buildOffBlock, faceVec);
             } finally {
                 if (sneak) bot.setControlState('sneak', false);
             }
+            reportSkillProgress(bot, `Placed ${blockType} at ${target_dest}.`);
             log(bot, `Placed ${blockType} at ${target_dest}.`);
             await new Promise(resolve => setTimeout(resolve, 200));
             return true;
@@ -2495,6 +2510,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     } catch (err) {
         assertActionOwner(bot);
         if (desiredMatches(bot.blockAt(target_dest))) {
+            reportSkillProgress(bot, `Confirmed ${blockType} at ${target_dest}.`);
             log(bot, `Confirmed ${blockType} at ${target_dest} after placement feedback: ${err.message}.`);
             return true;
         }
