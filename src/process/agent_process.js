@@ -6,6 +6,26 @@ import { logoutAgent, startAgentWatchdog } from '../mindcraft/mindserver.js';
 import { dirs } from '../mindcraft/sessions.js';
 
 const init_agent_path = fileURLToPath(new URL('./init_agent.js', import.meta.url));
+
+// An agent that keeps crashing is not saved by restarting it forever. Give up after a
+// few tries and wait longer between each, so a broken agent stops burning CPU. A process
+// that runs steadily resets the budget.
+export const MAX_AGENT_RESTART_ATTEMPTS = 5;
+const STABLE_AGENT_RUNTIME_MS = 60_000;
+const MAX_AGENT_RESTART_DELAY_MS = 10_000;
+
+export function shouldRestartAgent(code, signal) {
+    if (signal === 'SIGINT') return false;
+    if (signal) return true;
+    return code === 1;
+}
+
+export function getAgentRestartDelay(attempt) {
+    if (!Number.isInteger(attempt) || attempt < 1) {
+        throw new RangeError('Restart attempt must be a positive integer.');
+    }
+    return Math.min(1000 * (2 ** (attempt - 1)), MAX_AGENT_RESTART_DELAY_MS);
+}
 // How long a process asked to stop has to exit before it is killed. A hung one may never handle the SIGINT.
 const STOP_GRACE_MS = 5000;
 
@@ -26,6 +46,8 @@ export class AgentProcess {
         this.process_token = process_token;
         this.stop_grace_ms = STOP_GRACE_MS;
         this.restartRequested = false;
+        this.restartAttempts = 0;
+        this.restartTimer = null;
         // undefined means no restart message was set: a restart uses the default wording. null/'' means an
         // intentional empty first message, which must start without -m instead of falling back to the default.
         this.restart_message = undefined;
@@ -80,6 +102,7 @@ export class AgentProcess {
         agentProcess.stdout?.on('data', (data) => { process.stdout.write(data); output?.write(data); });
         agentProcess.stderr?.on('data', (data) => { process.stderr.write(data); output?.write(data); });
 
+        const startedAt = Date.now();
         let last_restart = Date.now();
         agentProcess.on('exit', (code, signal) => {
             console.log(`Agent process exited with code ${code} and signal ${signal}`);
@@ -95,12 +118,23 @@ export class AgentProcess {
             }
 
             if (this.restartsAfter(code, signal)) {
-                // agent must run for at least 10 seconds before restarting
-                if (Date.now() - last_restart < 10000) {
+                // A process that was stable for a minute starts a fresh retry budget.
+                if (Date.now() - startedAt >= STABLE_AGENT_RUNTIME_MS) {
+                    this.restartAttempts = 0;
+                }
+                if (this.restartAttempts >= MAX_AGENT_RESTART_ATTEMPTS) {
+                    console.error(`Agent process has failed to restart ${MAX_AGENT_RESTART_ATTEMPTS} times; giving up.`);
+                    return;
+                }
+                // agent must run for at least 10 seconds before restarting, and longer
+                // the more often it has failed (exponential backoff, capped).
+                const wait = Math.max(10000, getAgentRestartDelay(this.restartAttempts + 1));
+                if (Date.now() - last_restart < wait) {
                     console.error(`Agent process exited too quickly and will not be restarted.`);
                     return;
                 }
-                console.log('Restarting agent...');
+                this.restartAttempts++;
+                console.log(`Restarting agent (attempt ${this.restartAttempts} of ${MAX_AGENT_RESTART_ATTEMPTS})...`);
                 this._restart();
                 last_restart = Date.now();
             }
