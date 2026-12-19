@@ -4768,6 +4768,10 @@ export async function moveAway(bot, distance, flee=false) {
      * @example
      * await skills.moveAway(bot, 8);
      **/
+    if (!Number.isFinite(distance) || distance <= 0 || !bot.entity?.position) {
+        log(bot, 'Recovery distance must be a positive number.');
+        return false;
+    }
     const pos = bot.entity.position;
     // Fleeing is done by avoidEnemies, with an eye on where the enemies all are, and given up after twelve seconds
     // when there is nowhere to run.
@@ -4801,6 +4805,11 @@ export async function moveAway(bot, distance, flee=false) {
         return false;
     }
     let new_pos = bot.entity.position;
+    // Confirm the bot actually got at least `distance` away before claiming success.
+    if (new_pos.distanceTo(from) < distance) {
+        log(bot, `Moved away only ${new_pos.distanceTo(from).toFixed(1)} of ${distance} blocks.`);
+        return false;
+    }
     log(bot, `Moved away from ${from.floored()} to ${new_pos.floored()}.`);
     return true;
 }
@@ -4815,6 +4824,10 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
      * @param {Entity[]} others, more entities to end up that far from as well. None by default.
      * @returns {Promise<boolean>} true if the bot moved away, false otherwise.
      **/
+    if (!Number.isFinite(distance) || distance <= 0 || !entity?.position || !bot.entity?.position) {
+        log(bot, 'Recovery distance and target must be valid.');
+        return false;
+    }
     // Measured from where the entity is to the middle of a cell, not from the cell the entity's feet are in:
     // on a dirt path, farmland or a slab the feet are in the block's own cell and the search starts one above
     // it, so an inverted GoalFollow counted the bot as already away, and it never moved.
@@ -4826,6 +4839,13 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
     goal.hasChanged = () => false;
     bot.pathfinder.setMovements(new pf.Movements(bot));
     await bot.pathfinder.goto(goal);
+    // Confirm the bot actually got at least `distance` from every target before claiming success.
+    const end = bot.entity.position;
+    const reached = Math.min(...from.map(position => Math.hypot(end.x + 0.5 - position.x, end.z + 0.5 - position.z)));
+    if (reached <= distance) {
+        log(bot, `Moved away only ${reached.toFixed(1)} of ${distance} blocks from the target.`);
+        return false;
+    }
     return true;
 }
 
