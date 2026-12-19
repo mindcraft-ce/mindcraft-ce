@@ -139,11 +139,11 @@ test('modes do not start while an action is waiting to take over', async () => {
         nearestEntity: () => { nearestCalls++; return null; },
     });
     const { agent } = baseAgent(bot);
-    agent.actions.waiting = 1;
+    agent.actions.waitingToStart = true;
     agent.bot.modes.setOn('self_defense', true);
     await bot.modes.update();
     assert.equal(nearestCalls, 0);
-    agent.actions.waiting = 0;
+    agent.actions.waitingToStart = false;
     await bot.modes.update();
     assert.ok(nearestCalls > 0);
 });

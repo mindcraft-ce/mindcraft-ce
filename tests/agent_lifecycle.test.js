@@ -221,20 +221,19 @@ test('clearing chat discards pending summaries without dropping newly added turn
     });
     history.max_messages = 2;
     await history.add('Player', 'old turn');
-    const old = history.add('Andy', 'old answer');
+    await history.add('Andy', 'old answer');
     history.clear();
     await history.save();
     assert.deepEqual(JSON.parse(readFileSync(history.memory_fp, 'utf8')).turns, []);
 
     await history.add('Player', 'new turn');
-    const newer = history.add('Andy', 'new answer');
+    await history.add('Andy', 'new answer');
     oldSummary.resolve('cleared material');
-    await old;
     await history.save();
     const saved = JSON.parse(readFileSync(history.memory_fp, 'utf8'));
     assert.equal(saved.memory, '');
     assert.deepEqual(saved.turns.map(turn => turn.content), ['Player: new turn', 'new answer']);
     newSummary.resolve('new material');
-    await newer;
+    await history.compacting;
     assert.equal(history.memory, 'new material');
 });

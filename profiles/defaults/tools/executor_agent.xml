@@ -18,7 +18,7 @@ Your code will be wrapped as: async () => { YOUR_CODE_HERE }
 
 Available variables in scope:
 - bot: The mineflayer bot instance
-- agent: The full agent instance
+- agent: { name, bot }: the bot's name, and the bot again
 - skills: The skills library (placeBlock, collectBlock, craftRecipe, goToPosition, etc.)
 - world: The world query library (getNearestBlock, getInventoryCounts, etc.)
 - Vec3: The vec3 constructor for 3D coordinates

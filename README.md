@@ -101,7 +101,7 @@ Native function calling is **enabled by default**. Brain/Task/RP orchestration, 
 - **`model_selection.enabled`** lets Brain choose a Task model from your configured roster for each task. Fixed `brain_model`, `task_model` and `rp_model` overrides are also available; empty values use the main model.
 - **`tool_narration`** selects `all`, `periodic` (default), or `none`. Periodic updates use plain language after three completed tools or 30 seconds of silence during work. Questions, completion and important blockers remain visible.
 - **`prompt_format`** selects `auto` or `xml`. Explicit profile prompts and the legacy `use_xml_prompts` flag remain supported.
-- **`load_memory`** restores saved conversation and agent state at startup. It defaults to `false`; memory is saved automatically. With the default setting, a restart starts fresh.
+- **`load_memory`** restores saved conversation and agent state at startup. It defaults to `false`; memory is saved automatically. With the default setting, a restart starts fresh. Agents loaded from a saved MindServer session always restore theirs.
 
 Ordinary mining, crafting and building use predefined tools and work with `allow_insecure_coding: false`. That flag controls generated executable code. Mining fixes cover tool speed, server-confirmed breaks and overhead reach. Idle automatic behavior no longer competes between native tool calls.
 

@@ -17,6 +17,7 @@ import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
 import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_layout.js';
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
+import { isFailureReply } from './failure_replies.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -117,6 +118,9 @@ export class Prompter {
     constructor(agent, profile) {
         this.agent = agent;
         this.profile = profile;
+        // The NPC system that acted on this block was removed; say so rather than quietly drop its goals.
+        if (profile.npc !== undefined)
+            console.warn(`Profile ${profile.name}: the "npc" block is no longer supported and is ignored.`);
         const defaults_dir = path.join(__dirname, '../../profiles/defaults');
         this.use_tools = profile.use_function_calling ?? settings.use_function_calling ?? true;
         this.use_brain = profile.use_brain_agent ?? settings.use_brain_agent ?? false;
@@ -613,6 +617,9 @@ export class Prompter {
         prompt = await this.replaceStrings(prompt, null, null, to_summarize);
         let resp = await this.usage.run('summary', () => this.chat_model.sendRequest([], prompt));
         await this._saveLog(prompt, to_summarize, resp, 'memSaving');
+        // A provider answers a failed request with a failure reply, which is no summary: the caller keeps the
+        // turns and tries again later.
+        if (isFailureReply(resp)) throw new Error(`Memory summary request failed: ${resp}`);
         if (resp?.includes('</think>')) {
             const [_, afterThink] = resp.split('</think>');
             resp = afterThink;

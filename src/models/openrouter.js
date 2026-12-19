@@ -1,6 +1,7 @@
 import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
+import { BRAIN_DISCONNECTED, NO_OPENROUTER_RESPONSE } from './failure_replies.js';
 
 export class OpenRouter {
     static prefix = 'openrouter';
@@ -38,7 +39,7 @@ export class OpenRouter {
             let completion = await this.openai.chat.completions.create(pack);
             if (!completion?.choices?.[0]) {
                 console.error('No completion or choices returned:', completion);
-                return 'No response received.';
+                return NO_OPENROUTER_RESPONSE;
             }
             if (completion.choices[0].finish_reason === 'length') {
                 throw new Error('Context length exceeded');
@@ -48,17 +49,17 @@ export class OpenRouter {
         } catch (err) {
             console.error('Error while awaiting response:', err);
             // If the error indicates a context-length problem, we can slice the turns array, etc.
-            res = 'My brain disconnected, try again.';
+            res = BRAIN_DISCONNECTED;
         }
         return res;
     }
 
     async sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
+        // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
             role: "user",
             content: [
-                { type: "text", text: systemMessage },
                 {
                     type: "image_url",
                     image_url: {

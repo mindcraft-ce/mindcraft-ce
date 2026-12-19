@@ -139,7 +139,7 @@ test('executeCode: a waiting loop stops when the action is stopped, not only whe
         setSettings({ allow_insecure_coding: true, code_timeout_mins: -1 });
         bot.turns = 0;
         const running = new ExecutorCodeAgent(agent)._executeCode(
-            'while (true) { bot.turns++; await new Promise(resolve => setTimeout(resolve, 5)); }');
+            'while (true) { bot.turns++; await skills.wait(bot, 5); }');
         const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
         await pause(100);
         await agent.actions.stop();
@@ -172,7 +172,7 @@ test('!newAction: a loop that never waits ends at the time limit, and the model 
     assert.equal(result.code, null);
 });
 
-test('a generated augment gets the checks in the module it is written to', async () => {
+test('a generated augment gets the checks in the code it runs', async () => {
     const { CodeAgent } = await import('../src/agent/agents/code.js');
     const { setSettings } = await import('../src/agent/settings.js');
     setSettings({ allow_insecure_coding: true, code_timeout_mins: 10 });
@@ -180,7 +180,7 @@ test('a generated augment gets the checks in the module it is written to', async
         requestTools: async () => [JSON.stringify({ is_complete: true, function_body: 'while (true) { await skills.wait(bot, 10); }' })] } };
     const coder = new CodeAgent(agent);
     let written;
-    coder._saveAndRegister = async (_name, source) => { written = source; return { name: 'spin' }; };
+    coder._register = (_name, _description, _parameters, source) => { written = source; return { name: 'spin' }; };
     await coder.generateAugment({ augment_name: 'spin', description: 'Spins.', parameters: [], task_context: '' });
     assert.match(written, /while \(true\) \{ if \(bot\.interrupt_code\) return;/);
 });

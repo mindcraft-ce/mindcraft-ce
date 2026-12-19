@@ -25,6 +25,7 @@ function standingBefore({ refuse = NOT_IN_VIEW, reaches = { position: log.positi
     const bot = {
         entity: { position: new Vec3(2.5, 63, -0.61), eyeHeight: 1.62 },
         world: { raycast: (from, direction, range) => { rays.push({ from, direction, range }); return reaches; } },
+        digTime: () => 750,
         dig: (block, forceLook, face) => {
             digs.push({ block, forceLook, face });
             return face === 'raycast' && refuse ? Promise.reject(refuse()) : Promise.resolve();

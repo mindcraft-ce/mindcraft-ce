@@ -46,6 +46,23 @@ export function isPlantBase(block, below) {
     return STALKS.has(block?.name) && below?.name !== block.name;
 }
 
+/**
+ * bot.dig, after landing where the bot can (bot.collectBlock.landFirst: a dig's time is fixed when it starts,
+ * and is five times as long off the ground), with bot._digEndTime set while it runs: the time the dig will be
+ * done, by the dig time when it starts. self_preservation lets a dig that is nearly done finish before it takes
+ * the bot up for air; broken off, a dig starts again from nothing.
+ */
+export async function timedDig(bot, block, ...options) {
+    await bot.collectBlock?.landFirst?.(block);
+    const end = Date.now() + bot.digTime(block);
+    bot._digEndTime = end;
+    try {
+        return await bot.dig(block, ...options);
+    } finally {
+        if (bot._digEndTime === end) bot._digEndTime = 0;
+    }
+}
+
 // The sides of a block as the way each faces, in the order mineflayer numbers them.
 const SIDES = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
 /**
@@ -57,14 +74,14 @@ const SIDES = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 
  */
 export async function digInView(bot, block) {
     try {
-        return await bot.dig(block, true, 'raycast');
+        return await timedDig(bot, block, true, 'raycast');
     } catch (error) {
         if (error.message !== 'Block not in view') throw error;
         const eye = bot.entity.position.offset(0, bot.entity.eyeHeight, 0);
         const hit = bot.world.raycast(eye, block.position.offset(0.5, 0.5, 0.5).subtract(eye).normalize(), 5);
         const side = hit?.position?.equals(block.position) ? SIDES[hit.face] : null;
         if (!side) throw error;
-        return bot.dig(block, true, { x: side[0], y: side[1], z: side[2] });
+        return timedDig(bot, block, true, { x: side[0], y: side[1], z: side[2] });
     }
 }
 

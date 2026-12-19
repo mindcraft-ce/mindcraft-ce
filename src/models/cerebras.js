@@ -1,6 +1,7 @@
 import CerebrasSDK from '@cerebras/cerebras_cloud_sdk';
 import { strictFormat } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
+import { BRAIN_DISCONNECTED } from './failure_replies.js';
 
 export class Cerebras {
     static prefix = 'cerebras';
@@ -32,17 +33,17 @@ export class Cerebras {
             res = completion.choices?.[0]?.message?.content || '';
         } catch (err) {
             console.error('Cerebras API error:', err);
-            res = 'My brain disconnected, try again.';
+            res = BRAIN_DISCONNECTED;
         }
         return res;
     }
 
     async sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
+        // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
             role: "user",
             content: [
-                { type: "text", text: systemMessage },
                 {
                     type: "image_url",
                     image_url: {

@@ -1,6 +1,7 @@
 import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
+import { BRAIN_DISCONNECTED } from './failure_replies.js';
 
 export class Qwen {
     static prefix = 'qwen';
@@ -43,7 +44,7 @@ export class Qwen {
                 return await this.sendRequest(turns.slice(1), systemMessage, stop_seq);
             } else {
                 console.log(err);
-                res = 'My brain disconnected, try again.';
+                res = BRAIN_DISCONNECTED;
             }
         }
         return res;

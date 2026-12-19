@@ -1,9 +1,10 @@
-// Patch files stay applicable: hunk counts match, the new patches land on the right packages, and the
-// viewer/physics patches dry-run cleanly against pristine package files.
+// Patch files stay applicable: hunk counts match, the new patches land on the right packages, and every patch
+// applies cleanly to the published release of the package it names.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, mkdirSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { choosePatches, patchedPackage } from '../patches/apply.js';
@@ -72,59 +73,56 @@ test('every patch file has internally consistent unified-diff hunk counts', () =
     }
 });
 
-function runDryRun(patchFile, cwd) {
-    const result = spawnSync('patch', ['-p2', '--dry-run', '-i', patchFile], { cwd, encoding: 'utf8' });
-    if (result.error?.code === 'ENOENT') return null;
-    assert.equal(result.status, 0, `${path.basename(patchFile)} did not apply:\n${result.stdout}\n${result.stderr}`);
-    return result;
+// The package as its release was published, from the tarball the lockfile names, found in npm's cache by its
+// integrity hash and checked against it. Patches are written against that release, so that is what they are tried
+// on: reversing an older patch on the installed (already patched) files can't rebuild it once the patch changes.
+// Returns the folder the package was unpacked into, or a reason the release can't be had without the network.
+function pristineRelease(name, version, dir) {
+    const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages?.[`node_modules/${name}`];
+    if (!lock) return { skip: `${name} is not in package-lock.json` };
+    if (lock.version !== version || !lock.integrity || !lock.resolved?.endsWith(`/-/${name.split('/').pop()}-${version}.tgz`)) {
+        return { skip: `the lockfile has ${name} from ${lock.resolved ?? lock.version}, not the ${version} release the patch is for` };
+    }
+    const installed = path.join('node_modules', name, 'package.json');
+    if (existsSync(installed) && JSON.parse(readFileSync(installed, 'utf8')).version !== version) {
+        return { skip: `the installed ${name} is not the ${version} release the patch is for` };
+    }
+    const [algorithm, digest] = lock.integrity.split(' ')[0].split('-');
+    const hex = Buffer.from(digest, 'base64').toString('hex');
+    const cache = process.env.npm_config_cache ??
+        (process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA ?? homedir(), 'npm-cache') : path.join(homedir(), '.npm'));
+    const tarball = path.join(cache, '_cacache', 'content-v2', algorithm, hex.slice(0, 2), hex.slice(2, 4), hex.slice(4));
+    if (!existsSync(tarball)) return { skip: `${name}@${version} is not in the npm cache (${cache}); npm ci puts it there` };
+    if (createHash(algorithm).update(readFileSync(tarball)).digest('hex') !== hex) {
+        return { skip: `the npm cache's copy of ${name}@${version} does not match its integrity hash` };
+    }
+    const into = path.join(dir, name);
+    mkdirSync(into, { recursive: true });
+    const unpacked = spawnSync('tar', ['-xzf', tarball, '-C', into, '--strip-components=1'], { encoding: 'utf8' });
+    if (unpacked.error?.code === 'ENOENT') return { skip: 'tar is not available' };
+    assert.equal(unpacked.status, 0, `could not unpack ${name}@${version}:\n${unpacked.stderr}`);
+    return { dir: into };
 }
 
-test('viewer and physics patches dry-run against pristine package files', t => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'ce-patch-dry-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-
-    // Viewer: normalize the installed file to pristine before the new viewer.js hunk.
-    const viewerPatch = patchText('prismarine-viewer+1.33.0.patch');
-    const viewerStart = viewerPatch.indexOf('diff --git a/node_modules/prismarine-viewer/viewer/lib/viewer.js');
-    const viewerEnd = viewerPatch.indexOf('diff --git a/node_modules/prismarine-viewer/viewer/lib/worker.js', viewerStart);
-    assert.ok(viewerStart >= 0 && viewerEnd > viewerStart);
-    const viewerDir = path.join(dir, 'prismarine-viewer', 'viewer', 'lib');
-    mkdirSync(viewerDir, { recursive: true });
-    let viewerSource = readFileSync('node_modules/prismarine-viewer/viewer/lib/viewer.js', 'utf8');
-    viewerSource = viewerSource.replace('constructor (renderer, numWorkers = 4)', 'constructor (renderer)')
-        .replace('new WorldRenderer(this.scene, numWorkers)', 'new WorldRenderer(this.scene)');
-    writeFileSync(path.join(viewerDir, 'viewer.js'), viewerSource);
-    const viewerHunk = path.join(dir, 'viewer.patch');
-    writeFileSync(viewerHunk, viewerPatch.slice(viewerStart, viewerEnd));
-    runDryRun(viewerHunk, dir);
-
-    // Physics: one file, normalized if an install had already applied the patch.
-    const physicsDir = path.join(dir, 'prismarine-physics');
-    mkdirSync(physicsDir, { recursive: true });
-    let physicsSource = readFileSync('node_modules/prismarine-physics/index.js', 'utf8');
-    physicsSource = physicsSource.replace(/\n  \/\/ the other vines the game lets a player climb:[\s\S]*?const otherVineIds = new Set\(\[[\s\S]*?\]\)\n/, '\n')
-        .replace('if (block.type === ladderId || block.type === vineId || otherVineIds.has(block.type)) { return true }',
-            'if (block.type === ladderId || block.type === vineId) { return true }');
-    writeFileSync(path.join(physicsDir, 'index.js'), physicsSource);
-    runDryRun(path.join(patchDir, 'prismarine-physics+1.11.1.patch'), dir);
-});
-
-test('pathfinder patch dry-runs against pristine package files', t => {
-    const old = spawnSync('git', ['show', '0192aeb:patches/mineflayer-pathfinder+2.4.5.patch'], { encoding: 'utf8' });
-    if (old.error?.code === 'ENOENT' || old.status !== 0 || !old.stdout.trim()) {
-        t.skip('git baseline patch unavailable');
-        return;
-    }
-    const dir = mkdtempSync(path.join(tmpdir(), 'ce-pathfinder-dry-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    cpSync('node_modules/mineflayer-pathfinder', path.join(dir, 'mineflayer-pathfinder'), { recursive: true });
-    const oldPatch = path.join(dir, 'old-pathfinder.patch');
-    writeFileSync(oldPatch, old.stdout);
-    const reverted = spawnSync('patch', ['-p2', '-R', '-i', oldPatch], { cwd: dir, encoding: 'utf8' });
-    if (reverted.error?.code === 'ENOENT') {
-        t.skip('patch tool unavailable');
-        return;
-    }
-    assert.equal(reverted.status, 0, `could not reconstruct pristine pathfinder:\n${reverted.stdout}\n${reverted.stderr}`);
-    runDryRun(path.join(patchDir, 'mineflayer-pathfinder+2.4.5.patch'), dir);
-});
+// Each patch applies to the release it names exactly: every hunk where its context says, with no fuzz.
+for (const file of patchFiles) {
+    test(`${file} applies cleanly to the published release`, t => {
+        const name = patchedPackage(file);
+        const version = path.basename(file, '.patch').split('+').pop();
+        const dir = mkdtempSync(path.join(tmpdir(), 'ce-patch-dry-'));
+        t.after(() => rmSync(dir, { recursive: true, force: true }));
+        const release = pristineRelease(name, version, dir);
+        if (release.skip) {
+            t.skip(release.skip);
+            return;
+        }
+        // patch-package writes paths as a/node_modules/<name>/...; -p2 leaves <name>/... under dir
+        const result = spawnSync('patch', ['-p2', '--dry-run', '--fuzz=0', '-i', path.join(patchDir, file)], { cwd: dir, encoding: 'utf8' });
+        if (result.error?.code === 'ENOENT') {
+            t.skip('the patch tool is not available');
+            return;
+        }
+        assert.equal(result.status, 0, `${file} did not apply:\n${result.stdout}\n${result.stderr}`);
+        assert.doesNotMatch(result.stdout, /fuzz|offset/i, `${file} applied only loosely:\n${result.stdout}`);
+    });
+}

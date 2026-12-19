@@ -357,47 +357,10 @@ export function getNearbyPlayers(bot, maxDistance) {
     return res;
 }
 
-// Helper function to get villager profession from metadata
+// A villager's job and level, like "Librarian L2", or "Unknown".
 export function getVillagerProfession(entity) {
-    // Villager profession mapping based on metadata
-    const professions = {
-        0: 'Unemployed',
-        1: 'Armorer',
-        2: 'Butcher', 
-        3: 'Cartographer',
-        4: 'Cleric',
-        5: 'Farmer',
-        6: 'Fisherman',
-        7: 'Fletcher',
-        8: 'Leatherworker',
-        9: 'Librarian',
-        10: 'Mason',
-        11: 'Nitwit',
-        12: 'Shepherd',
-        13: 'Toolsmith',
-        14: 'Weaponsmith'
-    };
-    
-    // The job and level are kept together, in entry 18 of the metadata up to Minecraft 1.21 and in 19
-    // from 26.1, which added an entry before it. So look for the entry shaped like villager data.
-    const villagerData = Object.values(entity.metadata || {})
-        .find(value => value && typeof value === 'object' && value.villagerProfession !== undefined);
-    // It is never a bare number: from 26.1 entry 18 is a count that runs down while a villager shakes its
-    // head, so it is not read as a job.
-    if (villagerData) {
-        const professionId = villagerData.villagerProfession;
-        const level = villagerData.level || 1;
-        const professionName = professions[professionId] || 'Unknown';
-        return `${professionName} L${level}`;
-    }
-
-    // A server sends only the entries that differ from what a new mob starts with, and a villager starts
-    // with no job, as a novice. So a grown villager the server sent no job for has none.
-    if (entity.metadata && entity.metadata[16] !== true) { // Not a baby
-        return 'Unemployed L1';
-    }
-    
-    return 'Unknown';
+    const villager = mc.villagerOf(entity);
+    return villager?.profession ? `${villager.profession} L${villager.level}` : 'Unknown';
 }
 
 
@@ -500,11 +463,9 @@ export function getNearbyEntityTypes(bot) {
 }
 
 export function isEntityType(name) {
-    /**
-     * Check if a given name is a valid entity type.
-     * @param {string} name - The name of the entity type to check.
-     * @returns {boolean} - True if the name is a valid entity type, false otherwise.
-     */
+    // Check if a given name is a valid entity type.
+    // @param {string} name - The name of the entity type to check.
+    // @returns {boolean} - True if the name is a valid entity type, false otherwise.
     return mc.getEntityId(name) !== null;
 }
 
@@ -547,12 +508,10 @@ export function getNearbyBlockTypes(bot, distance=16) {
 }
 
 export async function isClearPath(bot, target) {
-    /**
-     * Check if there is a path to the target that requires no digging or placing blocks.
-     * @param {Bot} bot - The bot to get the path for.
-     * @param {Entity} target - The target to path to.
-     * @returns {boolean} - True if there is a clear path, false otherwise.
-     */
+    // Check if there is a path to the target that requires no digging or placing blocks.
+    // @param {Bot} bot - The bot to get the path for.
+    // @param {Entity} target - The target to path to.
+    // @returns {boolean} - True if there is a clear path, false otherwise.
     let movements = new pf.Movements(bot);
     movements.canDig = false;
     movements.scafoldingBlocks = [];
@@ -575,16 +534,14 @@ export async function isClearPath(bot, target) {
 }
 
 export async function isEasyPath(bot, target, max_drop = 1) {
-    /**
-     * Check if there is a way to the target that is a short walk, and one the bot could walk back: no digging
-     * or placing, no door, no jump over a gap, no drop of more than max_drop, nothing climbed or dropped straight
-     * down (a ladder, a vine, a hole), and not much longer than the straight line. This is the test for going to
-     * an enemy: by any other way the bot arrives among them with no way out, and they can come to it instead.
-     * @param {Bot} bot - The bot to get the path for.
-     * @param {Entity} target - The target to path to.
-     * @param {number} max_drop - The furthest drop a step of the way may have. Defaults to 1.
-     * @returns {boolean} - True if there is such a way, false otherwise.
-     */
+    // Check if there is a way to the target that is a short walk, and one the bot could walk back: no digging
+    // or placing, no door, no jump over a gap, no drop of more than max_drop, nothing climbed or dropped straight
+    // down (a ladder, a vine, a hole), and not much longer than the straight line. This is the test for going to
+    // an enemy: by any other way the bot arrives among them with no way out, and they can come to it instead.
+    // @param {Bot} bot - The bot to get the path for.
+    // @param {Entity} target - The target to path to.
+    // @param {number} max_drop - The furthest drop a step of the way may have. Defaults to 1.
+    // @returns {boolean} - True if there is such a way, false otherwise.
     const movements = new pf.Movements(bot);
     movements.canDig = false;
     movements.scafoldingBlocks = [];
@@ -630,7 +587,8 @@ export function shouldPlaceTorch(bot) {
     if (!nearest_torch) {
         const block = worldQueries().blockAt(bot, pos);
         let has_torch = bot.inventory.findInventoryItem('torch');
-        return has_torch && block?.name === 'air';
+        // in a cave the bot stands in cave_air
+        return has_torch && mc.isAir(block?.name);
     }
     return false;
 }

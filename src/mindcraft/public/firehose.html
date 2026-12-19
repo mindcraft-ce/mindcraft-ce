@@ -185,6 +185,9 @@
 
         const PAGE = 200;
         const MAX_ROWS = 6000; // more than this and the oldest on the page are dropped: scroll up loads them again
+        // a saved log is read whole the first time it is asked for, before its first page is answered. A big one takes
+        // a while, so the page waits this long before it says the MindServer did not answer
+        const SAVED_LOG_WAIT_MS = 120000;
         const log = byId('log');
         let events = [];       // what is on the page, oldest first
         let next = 0;          // pass as `before` for the page before: 0 when the start of the log is on the page
@@ -194,6 +197,12 @@
         let text = '';
         let loading = false;
         let generation = 0;    // a filter change starts the list again, and answers to older requests are dropped
+        // A filtered search reads only so far back in one request, and says it stopped short with `partial`. The page
+        // then asks again from where it stopped, by itself, until the page is full or the start of the log is reached.
+        // `searching` is while it does, and `stopped` once Stop was pressed: scrolling up then loads nothing more
+        // until Search further is pressed
+        let searching = false;
+        let stopped = false;
 
         const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
         const matches = (event) => (!chosen.size || chosen.has(event.from)) && (!text || event.text.toLowerCase().includes(text.toLowerCase()));
@@ -222,7 +231,12 @@
             }).join('');
         }
         function topNote() {
-            if (loading) return '<div class="note">loading…</div>';
+            if (searching) {
+                const looked = total > 0 ? ` ${Math.round(100 * (total - next) / total)}% of the log searched.` : '';
+                return `<div class="note">Searching…${looked} <button id="stopSearch">Stop</button></div>`;
+            }
+            if (loading) return `<div class="note">${viewing ? 'Reading the saved log… The first time, a big one takes a while.' : 'loading…'}</div>`;
+            if (next > 0 && stopped) return `<div class="note">Search stopped, ${Math.round(100 * (total - next) / (total || 1))}% of the log searched. <button id="older">Search further</button></div>`;
             if (next > 0) return '<div class="note"><button id="older">Load earlier</button></div>';
             if (!events.length) return `<div class="note">${chosen.size || text ? 'Nothing in the log matches.' : viewing ? 'Nothing was said in this session.' : 'Nothing has been said since the MindServer started.'}</div>`;
             return '<div class="note">The start of the log.</div>';
@@ -245,30 +259,44 @@
         function load(older) {
             if (loading || (older && next <= 0)) return;
             loading = true;
+            stopped = false;
             const mine = generation;
-            const options = { limit: PAGE, from: [...chosen], text };
-            if (older) options.before = next;
+            let found = 0; // events this load has added, over all its requests
+            const ask = (before) => {
+                const options = { limit: PAGE - found, from: [...chosen], text };
+                if (before !== undefined) options.before = before;
+                if (!viewing) socket.emit('get-firehose', options, got);
+                else socket.timeout(SAVED_LOG_WAIT_MS).emit('get-saved-firehose', viewing, options, (err, res) => got(err ? null : res));
+            };
             const got = (res) => {
                 if (mine !== generation) return;
-                loading = false;
-                if (!res || res.error) { log.innerHTML = `<div class="note">${esc(res?.error || 'The MindServer did not answer.')}</div>`; return; }
+                if (!res || res.error) {
+                    loading = searching = false;
+                    log.innerHTML = `<div class="note">${esc(res?.error || 'The MindServer did not answer.')}</div>`;
+                    return;
+                }
                 // an event that arrived while this was on its way is already on the page
                 const have = new Set(events.map(event => event.n));
                 const fresh = res.events.filter(event => !have.has(event.n));
-                events = older ? [...fresh, ...events] : [...fresh, ...events].sort((a, b) => a.n - b.n);
+                found += fresh.length;
+                // what a carried-on search finds is older than what is shown
+                events = older || searching ? [...fresh, ...events] : [...fresh, ...events].sort((a, b) => a.n - b.n);
                 next = res.next; total = Math.max(total, res.total); senders = res.senders;
+                // stopped short of a full page, with more of the log to read: carry on from there, unless stopped
+                searching = !!res.partial && next > 0 && found < PAGE && !stopped;
+                loading = searching;
                 drawBar();
                 draw(older ? 'top' : 'end');
+                if (searching) ask(next);
             };
-            if (!viewing) socket.emit('get-firehose', options, got);
-            else socket.timeout(4000).emit('get-saved-firehose', viewing, options, (err, res) => got(err ? null : res));
+            ask(older ? next : undefined);
         }
         function restart() {
             generation++;
-            loading = false;
+            loading = searching = stopped = false;
             events = []; next = 0;
-            log.innerHTML = '<div class="note">loading…</div>';
             load(false);
+            if (loading) log.innerHTML = topNote(); // still waiting for the first page
         }
 
         socket.on('firehose', (event) => {
@@ -295,9 +323,17 @@
 
         log.addEventListener('scroll', () => {
             byId('latest').hidden = atEnd();
-            if (log.scrollTop < 200) load(true);
+            if (log.scrollTop < 200 && !stopped) load(true);
         });
-        log.addEventListener('click', (event) => { if (event.target.id === 'older') load(true); });
+        log.addEventListener('click', (event) => {
+            if (event.target.id === 'older') load(true);
+            if (event.target.id === 'stopSearch') {
+                // the request on its way is the last one
+                stopped = true;
+                event.target.disabled = true;
+                event.target.textContent = 'Stopping…';
+            }
+        });
         byId('latest').addEventListener('click', () => { log.scrollTop = log.scrollHeight; });
         byId('senders').addEventListener('click', (event) => {
             const button = event.target.closest('button[data-name]');

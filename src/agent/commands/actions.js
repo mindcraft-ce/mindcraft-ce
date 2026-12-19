@@ -61,6 +61,8 @@ export const actionsList = [
         name: '!stop',
         description: 'Force stop all actions and commands that are currently executing.',
         perform: async function (agent) {
+            // Chat still waiting to be answered was said before the stop.
+            agent.cancelWaitingAnswer?.();
             await agent.actions.stop();
             agent.clearBotLogs();
             agent.actions.cancelResume();
@@ -108,13 +110,17 @@ export const actionsList = [
     },
     {
         name: '!followPlayer',
-        description: 'Follow the given player for a number of seconds, or endlessly with no limit. Being interrupted ends it.',
+        description: 'Follow the given player, endlessly or for a number of seconds. An endless follow picks up again after something interrupts it; a timed one ends when its time is up or when it is interrupted.',
         params: {
             'player_name': {type: 'string', description: 'name of the player to follow.'},
             'follow_dist': {type: 'float', description: 'The distance to follow from.', domain: [0, Infinity], optional: true, default: 4},
-            'seconds': {type: 'int', description: 'The number of seconds to follow for. -1 for until interrupted.', domain: [-1, Number.MAX_SAFE_INTEGER], optional: true, default: -1}
+            'seconds': {type: 'int', description: 'The number of seconds to follow for. -1 to follow until stopped.', domain: [-1, Number.MAX_SAFE_INTEGER], optional: true, default: -1}
         },
         perform: runAsAction(async (agent, player_name, follow_dist, seconds) => {
+            // A timed follow is not taken up again when the bot is idle, whether its time ran out or something cut
+            // in on it: resumed, it would start its full time over each time. Cancelled as it starts, while the
+            // resume is still its own, it is the model that is told when it is interrupted.
+            if (seconds !== -1) agent.actions.cancelResume();
             return await skills.followPlayer(agent.bot, player_name, follow_dist, seconds);
         }, true)
     },

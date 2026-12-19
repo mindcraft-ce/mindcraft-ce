@@ -1,0 +1,107 @@
+// goToSurface finds the ground level in the columns around the bot and goes there. It reads the world through
+// the world queries, so under fair play an underground bot doesn't know how high the surface is: it climbs to
+// the highest place it knows of and looks again from there. The top of water over the bot is a surface too. And
+// the Nether has no sky: its surface is the open ground under the bedrock roof, never the roof's top.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Vec3 from 'vec3';
+import { fixtureWorld, NO_BUDGETS } from './helpers/fixture_world.js';
+import { diggingBot, loadGameData } from './helpers/digging_bot.js';
+import { setWorldQueries } from '../src/agent/library/world_queries.js';
+import { fairQueries, registerFairPlay, unregisterFairPlay } from '../src/agent/fairplay/fair_queries.js';
+import { resolvePolicy } from '../src/agent/fairplay/policy.js';
+import { createPerception } from '../src/agent/perception/perception.js';
+import { goToSurface } from '../src/agent/library/skills.js';
+
+// A bot whose every walk ends where it was sent, or nowhere when `arrives` is false. It records where.
+function walkingBot(world, position, { arrives = true, game = {} } = {}) {
+    const goals = [];
+    const bot = diggingBot(world, {
+        position,
+        onGoto: (b, goal) => {
+            goals.push(new Vec3(goal.x, goal.y, goal.z));
+            if (!arrives) return Promise.reject(Object.assign(new Error('No path to the goal!'), { name: 'NoPath' }));
+            b.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5);
+            return Promise.resolve();
+        },
+    });
+    Object.assign(bot.game, game);
+    return { bot, goals };
+}
+
+function underFairPlay(t, bot, world) {
+    const policy = resolvePolicy({ fair_play: 'strict' });
+    const perception = createPerception({ bot, rules: policy, getStateId: (x, y, z) => world.getStateId(x, y, z), ...NO_BUDGETS });
+    registerFairPlay(bot, { perception, policy });
+    setWorldQueries(fairQueries);
+    t.after(() => { setWorldQueries(null); unregisterFairPlay(bot); });
+}
+
+test('on the seabed, the surface is the top of the water', async () => {
+    loadGameData();
+    // water wider than the columns the bot looks at, so no column has dry ground on top
+    const world = fixtureWorld({ min: [-8, -2, -8], max: [8, 16, 8] });
+    world.fill('stone', [-8, -1, -8], [8, -1, 8]);
+    world.fill('water', [-8, 0, -8], [8, 10, 8]);
+    const { bot, goals } = walkingBot(world, [0.5, 0, 0.5]);
+    assert.equal(await goToSurface(bot), true, bot.output);
+    assert.equal(goals[0].y, 10, 'it swam up to the top water block');
+    assert.match(bot.output, /Reached the surface at y=10/);
+});
+
+// A closed cave three blocks high, the ground's top 18 blocks over it.
+function cave() {
+    loadGameData();
+    const world = fixtureWorld({ min: [-8, -4, -8], max: [8, 30, 8] });
+    world.fill('stone', [-8, -1, -8], [8, 20, 8]);
+    world.fill('air', [-1, 0, -1], [1, 2, 1]);
+    return world;
+}
+
+test('in a closed cave, the bot climbs toward the top of what it can see, not the surface it can\'t', async t => {
+    const world = cave();
+    const { bot, goals } = walkingBot(world, [0.5, 0, 0.5], { arrives: false });
+    underFairPlay(t, bot, world);
+    await goToSurface(bot);
+    assert.ok(goals.length > 0, 'it set off');
+    assert.ok(goals[0].y <= 4, `toward the cave roof, the highest it knows of, not the surface (${goals[0].y})`);
+});
+
+test('with fair play off the same bot goes straight for the surface', async () => {
+    const world = cave();
+    const { bot, goals } = walkingBot(world, [0.5, 0, 0.5], { arrives: false });
+    await goToSurface(bot);
+    assert.equal(goals[0].y, 21);
+});
+
+test('the climb goes on from each place it reaches, until it is out', async t => {
+    // Each walk reaches its goal through the rock, as a walk that digs up would, and opens the cells it passes.
+    const world = cave();
+    const { bot, goals } = walkingBot(world, [0.5, 0, 0.5]);
+    const goto = bot.pathfinder.goto;
+    bot.pathfinder.goto = async (goal) => {
+        const from = bot.entity.position.floored();
+        for (let y = from.y; y <= goal.y + 1; y++) world.set('air', from.x, y, from.z);
+        world.set('air', goal.x, goal.y, goal.z).set('air', goal.x, goal.y + 1, goal.z);
+        await goto(goal);
+    };
+    underFairPlay(t, bot, world);
+    assert.equal(await goToSurface(bot), true, bot.output);
+    // the ground level counts to within two blocks, as a shallow dip does
+    assert.ok(bot.entity.position.y >= 19, `out at y=${bot.entity.position.y}`);
+    assert.ok(goals.length > 1, `it looked again on the way up (${goals.length} walks)`);
+});
+
+test('in the Nether the bot goes to the open ground under the roof, not over it', async () => {
+    loadGameData();
+    const world = fixtureWorld({ min: [-8, 90, -8], max: [8, 132, 8] });
+    world.fill('netherrack', [-8, 90, -8], [8, 99, 8]);
+    world.fill('netherrack', [-8, 115, -8], [8, 126, 8]);
+    world.fill('bedrock', [-8, 127, -8], [8, 127, 8]);
+    // the bot is in a pit three blocks deep in the floor
+    world.fill('air', [0, 96, 0], [0, 99, 0]);
+    const { bot, goals } = walkingBot(world, [0.5, 96, 0.5], { arrives: false, game: { dimension: 'the_nether', minY: 0, height: 256 } });
+    await goToSurface(bot);
+    assert.ok(goals.length > 0, bot.output);
+    assert.equal(goals[0].y, 100, 'on the floor of the open space, not on the roof at 128');
+});

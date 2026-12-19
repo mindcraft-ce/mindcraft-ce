@@ -4,6 +4,7 @@ import { getKey } from '../utils/keys.js';
 import { markTextRequest, asBlocks } from './prompt_cache.js';
 import { isFreshTurn } from './prompt_layout.js';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
+import { BRAIN_DISCONNECTED, NO_CLAUDE_RESPONSE, VISION_UNSUPPORTED } from './failure_replies.js';
 
 export class Claude {
     static prefix = 'anthropic';
@@ -71,16 +72,16 @@ export class Claude {
                     break;
                 }
                 console.warn(`No text content found in the response (stop_reason ${resp.stop_reason}, attempt ${attempt} of 2).`);
-                res = 'No response from Claude.';
+                res = NO_CLAUDE_RESPONSE;
                 // A reply cut off at max_tokens would be cut off again.
                 if (resp.stop_reason !== 'end_turn') break;
             }
         }
         catch (err) {
             if (err.message.includes("does not support image input")) {
-                res = "Vision is only supported by certain models.";
+                res = VISION_UNSUPPORTED;
             } else {
-                res = "My brain disconnected, try again.";
+                res = BRAIN_DISCONNECTED;
             }
             console.log(err);
         }
@@ -89,13 +90,10 @@ export class Claude {
 
     async sendVisionRequest(turns, systemMessage, imageBuffer) {
         const imageMessages = [...turns];
+        // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
             role: "user",
             content: [
-                {
-                    type: "text",
-                    text: systemMessage
-                },
                 {
                     type: "image",
                     source: {

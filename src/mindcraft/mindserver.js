@@ -2,10 +2,9 @@ import { Server } from 'socket.io';
 import express from 'express';
 import http from 'http';
 import path from 'path';
-import os from 'os';
 import { fileURLToPath } from 'url';
 import * as mindcraft from './mindcraft.js';
-import { readFileSync, existsSync, mkdtempSync, cpSync, rmSync, mkdirSync } from 'fs';
+import { readFileSync, existsSync, copyFileSync, renameSync, rmSync } from 'fs';
 import {
     isAuthorizedControlRequest,
     resolveControlToken,
@@ -42,26 +41,27 @@ const settings_spec = JSON.parse(readFileSync(path.join(__dirname, 'public/setti
 const bot_messages = Object.create(null);
 
 // The session: the agents and all they have on disk, saved under a name (see sessions.js). `name` is the save the
-// work in progress belongs to, null until it is saved or one is loaded.
-const session = { name: null, saved: null, world: null, autosave: false, busy: false, loading: false };
+// work in progress belongs to, null until it is saved or one is loaded. `world` is the one it was last saved or
+// loaded with, kept for a save of a session that has no agents to work it out from. `autosave_error` is
+// the error message of the last save the MindServer made by itself, when it failed, and null once one succeeds.
+const session = { name: null, saved: null, world: null, autosave: false, autosave_error: null, busy: false, loading: false };
 const WAKE_MESSAGE = 'Your session was loaded from a save. Carry on from where you left off.';
 const LOADED_NOTE = 'Your session was loaded from a save. Time has passed since your last turn, and the world may have changed.';
 let autosave_ms = 30000;
+// How long a command run from the page may take before the page is told the agent did not answer. Actions stop
+// themselves after code_timeout_mins (10 by default), so this is longer than any action that ends on its own.
+const RUN_COMMAND_MS = 15 * 60000;
+let run_command_ms = RUN_COMMAND_MS;
 let autosave_timer = null;
-let agent_control = mindcraft; // what starts and stops agent processes. A test puts a stand-in here
+// What creates, starts, stops and destroys agent processes: mindcraft.js, or a stand-in a test passes to
+// createMindServer. Every handler goes through it: createAgent, destroyAgentAndWait, startAgent, stopAgent,
+// setRestartMessage and getAgentProcess.
+let agent_control = mindcraft;
 let restore_session = sessions.restoreSession; // a test can inject a restore failure here
 const pending_agent_ops = new Set(); // names with an in-flight create/destroy
-const WORLD_KEYS = ['host', 'port', 'minecraft_version', 'auth'];
-const worldOf = (settings) => cleanWorld(settings);
-function cleanWorld(world) {
-    if (!world || typeof world !== 'object' || Array.isArray(world)) return {};
-    const clean = {};
-    for (const key of WORLD_KEYS) {
-        if (world[key] !== undefined) clean[key] = world[key];
-    }
-    return clean;
-}
-const sessionStatus = () => ({ name: session.name, saved: session.saved, autosave: session.autosave, busy: session.busy });
+const sessionStatus = () => ({
+    name: session.name, saved: session.saved, autosave: session.autosave, autosave_error: session.autosave_error, busy: session.busy,
+});
 
 const BASE_PROFILES = ['survival', 'assistant', 'creative', 'god_mode'];
 
@@ -84,14 +84,17 @@ export function profileDefaults(base_profile, profile_options = null) {
     // mirror Prompter: explicit xml format or the legacy use_xml_prompts flag (profile overrides settings)
     const xml = format === 'xml' || (options.use_xml_prompts ?? rootSettings.use_xml_prompts ?? false);
     const promptType = use_tools ? 'tools' : 'commands';
+    // with LF line ends, as a textarea gives them: the page tells a default prompt from an edited one by comparing
+    // the two, and a checkout can have the files with CRLF
+    const prompt = (folder, key) => readFileSync(path.join(defaults_dir, folder, `${key}.xml`), 'utf8').replace(/\r\n/g, '\n');
     const overrides = {};
     if (xml || use_tools) {
         for (const key of ['conversing', 'coding', 'saving_memory', 'bot_responder', 'image_analysis'])
-            overrides[key] = readFileSync(path.join(defaults_dir, promptType, `${key}.xml`), 'utf8');
+            overrides[key] = prompt(promptType, key);
     }
     if (use_brain) {
         for (const key of ['brain_agent', 'rp_agent', 'task_agent', 'executor_agent', 'code_agent'])
-            overrides[key] = readFileSync(path.join(defaults_dir, 'tools', `${key}.xml`), 'utf8');
+            overrides[key] = prompt('tools', key);
     }
     return { ...default_profile, ...base, ...overrides };
 }
@@ -100,7 +103,11 @@ function emitToControl(event, ...args) {
     if (io) io.to(CONTROL_ROOM).emit(event, ...args);
 }
 
-/** Saves all the agents as the session of this name. `world` is where they are, the first agent's server if not given. */
+/**
+ * Saves all the agents as the session of this name. The session's world is worked out from the agents' settings
+ * on every save, the first agent's server, so that it follows their settings as they are edited. A `world` given
+ * with a save from the page is put over it for that save.
+ */
 function saveSessionNow(name, world = null) {
     if (pending_agent_ops.size > 0) throw new Error('An agent operation is in progress.');
     // connected: not stopped by hand. Not whether it is in the game this moment, which a restart or the MindServer
@@ -110,7 +117,7 @@ function saveSessionNow(name, world = null) {
         settings: agent_connections[agent].settings,
         connected: !agent_connections[agent].stopped,
     }));
-    world = cleanWorld(world ?? (agents.length ? worldOf(agents[0].settings) : session.world));
+    world = { ...(agents.length ? sessions.cleanWorld(agents[0].settings) : session.world), ...sessions.cleanWorld(world) };
     const firehose = firehoseInfo();
     // a session that was not the one in use autosaves from here on, unless it was saved with autosave off
     const taken_up = name !== session.name;
@@ -119,7 +126,7 @@ function saveSessionNow(name, world = null) {
         name, agents, world, conversations: bot_messages,
         firehose: { file: firehose.file, id: firehose.id }, meta: { autosave },
     });
-    Object.assign(session, { name, saved: saved.saved, world });
+    Object.assign(session, { name, saved: saved.saved, world, autosave_error: null });
     if (taken_up) runAutosave(autosave);
     emitToControl('session-status', sessionStatus());
     return saved;
@@ -130,33 +137,43 @@ function savedAutosave(name) {
     try { return sessions.readSession(name, false)?.autosave ?? true; } catch { return true; }
 }
 
-/** Snapshots the working bots folder and firehose so a failed load can put them back. */
-function backupWorkingState() {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-load-'));
-    const botsBackup = path.join(dir, 'bots');
-    const hasBots = existsSync(sessions.dirs.bots);
-    if (hasBots) cpSync(sessions.dirs.bots, botsBackup, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+/**
+ * Sets aside what a load replaces, so that a failed load can put it back: the working folders of the session's
+ * agents (`names`), and of the running agents the load ends that are not in the session (`ended`), whose memory
+ * would otherwise come back to a new agent of the same name, as after an end with remove. Each is moved aside
+ * whole by a rename (see sessions.setAsideAgents), which costs the same however big it is and needs no room.
+ * The firehose is copied, beside it. Fills in `backup` as it goes: a step that throws leaves in it all that was
+ * done before.
+ */
+function backupWorkingState(backup, names, ended = []) {
     const info = firehoseInfo();
-    let firehoseBackup = null;
+    backup.firehose = { file: info.file, id: info.id, copy: null };
     if (info.file && existsSync(info.file)) {
-        firehoseBackup = path.join(dir, 'firehose.jsonl');
-        cpSync(info.file, firehoseBackup, { preserveTimestamps: true });
+        const copy = `${info.file}.before-load`;
+        copyFileSync(info.file, copy);
+        backup.firehose.copy = copy;
     }
-    return { dir, botsBackup, hasBots, firehose: { ...info, backup: firehoseBackup } };
+    sessions.setAsideAgents(names, 'replaced', backup.set_aside);
+    sessions.setAsideAgents(ended.filter(name => !names.includes(name)), 'removed', backup.set_aside);
 }
 
+/** Puts back what backupWorkingState set aside, after a failed load. */
 function restoreWorkingState(backup) {
-    if (!backup) return;
-    const bots = sessions.dirs.bots;
-    if (existsSync(bots)) rmSync(bots, { recursive: true, force: true });
-    if (backup.hasBots) cpSync(backup.botsBackup, bots, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
-    else mkdirSync(bots, { recursive: true });
-    if (backup.firehose?.file) {
-        if (backup.firehose.backup && existsSync(backup.firehose.backup)) {
-            resumeFirehose(backup.firehose.file, backup.firehose.backup, backup.firehose.id);
-        } else {
-            startFirehose(backup.firehose.file);
-        }
+    const attempt = (what, step) => {
+        try { step(); } catch (err) { console.error(`Could not put back ${what}: ${err.message}`); }
+    };
+    // the folders the load wrote are copies of the save, which still has them
+    for (const name of backup.restored) {
+        attempt(`the folder of ${name}`, () => rmSync(path.join(sessions.dirs.bots, name), { recursive: true, force: true }));
+    }
+    for (const { name, aside } of backup.set_aside) {
+        attempt(`the folder of ${name} (it is in ${aside})`, () => renameSync(aside, path.join(sessions.dirs.bots, name)));
+    }
+    if (backup.firehose_replaced && backup.firehose?.file) {
+        attempt('the firehose', () => {
+            if (backup.firehose.copy) resumeFirehose(backup.firehose.file, backup.firehose.copy, backup.firehose.id);
+            else startFirehose(backup.firehose.file);
+        });
         emitToControl('firehose-reset');
     }
 }
@@ -175,19 +192,30 @@ async function loadSessionNow(name, world = {}, copy = false, wake = false, note
     const loaded_note = note ? `${LOADED_NOTE}
 Note from the user: ${note}` : LOADED_NOTE;
     // Validate the session fully before anything running is touched.
-    sessions.validateSession(name);
+    let target = sessions.validateSession(name);
     const loaded = copy ? sessions.copySession(name, sessions.nextCopyName(name)) : name;
-    if (copy) sessions.validateSession(loaded);
+    // a copy made for this load is only kept if the load succeeds
+    const dropCopy = () => {
+        if (!copy) return;
+        try { sessions.removeSession(loaded); }
+        catch (err) { console.error(`Could not remove the copy ${loaded}: ${err.message}`); }
+    };
+    if (copy) {
+        try { target = sessions.validateSession(loaded); }
+        catch (error) { dropCopy(); throw error; }
+    }
     const clone = (value) => {
         try { return JSON.parse(JSON.stringify(value)); } catch { return value; }
     };
-    const working_backup = backupWorkingState();
+    // what a failed load puts back (see backupWorkingState): `restored` names the folders the load wrote
+    const backup = { set_aside: [], restored: [], firehose: null, firehose_replaced: false };
     const previous = {
-        working_backup,
+        backup,
         name: session.name,
         saved: session.saved,
         world: session.world,
         autosave: session.autosave,
+        autosave_error: session.autosave_error,
         agents: Object.keys(agent_connections).map(agent => ({
             name: agent,
             settings: clone(agent_connections[agent].settings),
@@ -200,18 +228,22 @@ Note from the user: ${note}` : LOADED_NOTE;
     runAutosave(false);
     session.loading = true;
     try {
-        await Promise.all(Object.keys(agent_connections).map(agent => agent_control.destroyAgentAndWait(agent)));
-        for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
+        // the agents are stopped first, so that what they write as they exit is in what is set aside
+        const ended = Object.keys(agent_connections);
+        await Promise.all(ended.map(agent => agent_control.destroyAgentAndWait(agent)));
+        for (const agent of ended) delete agent_connections[agent];
+        const names = target.agents.map(agent => agent.name);
+        backupWorkingState(backup, names, ended);
+        backup.restored = names;
         const restored = restore_session(loaded);
         for (const group of Object.keys(bot_messages)) delete bot_messages[group];
         Object.assign(bot_messages, restored.conversations);
+        backup.firehose_replaced = true;
         resumeFirehose(firehoseInfo().file, sessions.sessionFirehose(loaded), restored.session.firehose_id);
         emitToControl('firehose-reset');
-        const where = cleanWorld(restored.session.world);
-        for (const key of WORLD_KEYS) {
-            if (world?.[key] !== undefined && world[key] !== null && world[key] !== '') where[key] = world[key];
-        }
-        Object.assign(session, { name: loaded, saved: restored.session.saved, world: where });
+        // each agent connects where its own saved settings say, unless the load names a world for them all
+        const where = sessions.cleanWorld(world);
+        Object.assign(session, { name: loaded, saved: restored.session.saved, autosave_error: null, world: { ...sessions.cleanWorld(restored.session.world), ...where } });
         runAutosave(restored.session.autosave ?? true); // on, unless the session was saved with it off
         const failed = [];
         for (const agent of restored.session.agents) {
@@ -222,8 +254,10 @@ Note from the user: ${note}` : LOADED_NOTE;
             // from the settings it was saved with, not from its profile file: what was changed on the page is in them
             // and with its memory, but without a prompt: it comes back as it was and waits to be spoken to. (One that
             // was following a goal of its own takes it up again.) That it was loaded is in its recent behaviors log,
-            // which it reads with its next prompt. A restart after this prompts it as any restart does
-            const settings = { ...agent.settings, ...where };
+            // which it reads with its next prompt. A restart after this prompts it as any restart does. Its settings
+            // say it loads its memory, as it is created to: they are what the page shows and sends back when they
+            // are edited, and what a stopped agent's first start then goes by
+            const settings = { ...agent.settings, ...where, load_memory: true };
             if (!settings.profile || typeof settings.profile !== 'object' || Array.isArray(settings.profile)
                 || !sessions.validAgentName(settings.profile.name) || settings.profile.name !== agent.name) {
                 failed.push(`${agent.name}: invalid settings`);
@@ -248,13 +282,15 @@ Note from the user: ${note}` : LOADED_NOTE;
         if (failed.length > 0) throw new Error(`Could not restore agents: ${failed.join('; ')}`);
         agentsStatusUpdate();
         emitToControl('session-status', sessionStatus());
-        return { name: loaded, failed };
+        // the folders that were replaced stay set aside: the page can say where they went
+        return { name: loaded, failed, set_aside: backup.set_aside.map(entry => path.basename(entry.aside)) };
     } catch (error) {
         await restorePreviousSession(previous);
+        dropCopy();
         throw error;
     } finally {
         session.loading = false;
-        rmSync(working_backup.dir, { recursive: true, force: true });
+        if (backup.firehose?.copy) rmSync(backup.firehose.copy, { force: true });
     }
 }
 
@@ -267,15 +303,16 @@ async function restorePreviousSession(previous) {
         }));
     } catch { /* keep going with the rollback */ }
     for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
-    Object.assign(session, { name: previous.name, saved: previous.saved, world: previous.world });
+    Object.assign(session, { name: previous.name, saved: previous.saved, world: previous.world, autosave_error: previous.autosave_error });
     runAutosave(false);
-    restoreWorkingState(previous.working_backup);
+    restoreWorkingState(previous.backup);
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
     Object.assign(bot_messages, previous.bot_messages || {});
     let restore_failed = false;
     for (const agent of previous.agents) {
         try {
-            const result = await agent_control.createAgent(agent.settings, {
+            // with its memory, which its settings say as they do for a loaded agent
+            const result = await agent_control.createAgent({ ...agent.settings, load_memory: true }, {
                 load_memory: true,
                 init_message: null,
                 note: null,
@@ -298,26 +335,34 @@ async function restorePreviousSession(previous) {
 
 /**
  * Ends the session: what is running is no longer tied to a save, and autosave goes off. With `save` it is saved a
- * last time first. With `remove` every agent is then stopped and taken off the page, and the firehose and the
- * conversations start again, so that what comes next begins with nothing. Without it the agents carry on as they
- * are, in the working folder, as an unsaved session.
+ * last time first. With `remove` every agent is then stopped and taken off the page, their working folders are
+ * set aside (bots/<agent>.removed-<time>), and the firehose and the conversations start again, so that what comes
+ * next begins with nothing. Without it the agents carry on as they are, in the working folder, as an unsaved
+ * session. Returns {ended, saved, removed, set_aside}: set_aside names the folders that were set aside.
  */
 async function endSessionNow(save = true, remove = false) {
     const ended = session.name;
     if (!ended) throw new Error('There is no session to end.');
-    if (save) saveSessionNow(ended, session.world);
+    if (save) saveSessionNow(ended);
     runAutosave(false); // stopped, not switched off: the session keeps the choice it was saved with
+    const set_aside = [];
     if (remove) {
-        await Promise.all(Object.keys(agent_connections).map(agent => agent_control.destroyAgentAndWait(agent)));
-        for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
+        const removed = Object.keys(agent_connections);
+        await Promise.all(removed.map(agent => agent_control.destroyAgentAndWait(agent)));
+        for (const agent of removed) delete agent_connections[agent];
+        for (const agent of removed) {
+            // one folder that can't be moved does not keep the session from ending
+            try { set_aside.push(...sessions.setAsideAgents([agent], 'removed').map(entry => path.basename(entry.aside))); }
+            catch (err) { console.error(`Could not set aside the folder of ${agent}: ${err.message}`); }
+        }
         for (const group of Object.keys(bot_messages)) delete bot_messages[group];
         startFirehose(firehoseInfo().file);
         emitToControl('firehose-reset');
         agentsStatusUpdate();
     }
-    Object.assign(session, { name: null, saved: null, world: null });
+    Object.assign(session, { name: null, saved: null, world: null, autosave_error: null });
     emitToControl('session-status', sessionStatus());
-    return { ended, saved: !!save, removed: !!remove };
+    return { ended, saved: !!save, removed: !!remove, set_aside };
 }
 
 /**
@@ -327,8 +372,15 @@ async function endSessionNow(save = true, remove = false) {
 function setAutosave(on) {
     runAutosave(on);
     if (!session.name || session.busy || session.loading || pending_agent_ops.size > 0) return;
-    try { saveSessionNow(session.name, session.world); }
-    catch (err) { console.error(`Saving ${session.name} failed: ${err.message}`); }
+    try { saveSessionNow(session.name); }
+    catch (err) { autosaveFailed(err); }
+}
+
+/** Notes a save the MindServer made by itself that failed, for the page to show: nothing else would hear of it. */
+function autosaveFailed(err) {
+    console.error(`Autosave of ${session.name} failed: ${err.message}`);
+    session.autosave_error = String(err?.message || err) || 'Autosave failed.';
+    emitToControl('session-status', sessionStatus());
 }
 
 /** While autosave is on, the session is saved over itself every half minute. This starts and stops that. */
@@ -341,8 +393,8 @@ function runAutosave(on) {
             // Skip while a load/rollback or an agent create/destroy is in progress: saving a changing live set
             // could drop saved agents. An intentionally empty session (last agent destroyed) still saves.
             if (session.busy || session.loading || pending_agent_ops.size > 0 || !session.name) return;
-            try { saveSessionNow(session.name, session.world); }
-            catch (err) { console.error(`Autosave of ${session.name} failed: ${err.message}`); }
+            try { saveSessionNow(session.name); }
+            catch (err) { autosaveFailed(err); }
         }, autosave_ms);
         autosave_timer.unref?.();
     }
@@ -398,6 +450,12 @@ export function sanitizeDisplayText(value) {
     return String(value ?? '').replaceAll('<', '＜');
 }
 
+/** The settings the MindServer holds for an agent (the object itself), or null for one it doesn't have. */
+export function getAgentSettings(agentName) {
+    if (typeof agentName !== 'string' || !Object.hasOwn(agent_connections, agentName)) return null;
+    return agent_connections[agentName].settings ?? null;
+}
+
 export function registerAgent(settings, viewer_port, process_token) {
     const name = settings?.profile?.name;
     if (!sessions.validAgentName(name)) throw new Error(`Invalid agent name: ${String(name ?? '')}`);
@@ -410,8 +468,13 @@ export function registerAgent(settings, viewer_port, process_token) {
     return agentConnection;
 }
 
-export function logoutAgent(agentName) {
+/**
+ * Marks an agent as out of the game when its process has exited. `process_token` is that process's: an agent
+ * created again under the same name has a new one, and the late exit of the old process leaves it alone.
+ */
+export function logoutAgent(agentName, process_token) {
     if (typeof agentName !== 'string' || !Object.hasOwn(agent_connections, agentName)) return;
+    if (agent_connections[agentName].process_token !== process_token) return;
     clearAgentWatchdog(agentName);
     if (agent_connections[agentName]) {
         agent_connections[agentName].in_game = false;
@@ -446,7 +509,7 @@ export function clearAgentWatchdog(agentName) {
  *     long to wait, where an agent's AgentProcess is found, and the AgentProcess watched (by default the
  *     one found now; one being started isn't found until its start returns)
  */
-export function startAgentWatchdog(agentName, { delayMs = agentWatchdogMs(), processOf = mindcraft.getAgentProcess, agentProcess = processOf(agentName) } = {}) {
+export function startAgentWatchdog(agentName, { delayMs = agentWatchdogMs(), processOf = name => agent_control.getAgentProcess(name), agentProcess = processOf(agentName) } = {}) {
     clearAgentWatchdog(agentName);
     const connection = agent_connections[agentName];
     const child = agentProcess?.process;
@@ -467,6 +530,8 @@ export function startAgentWatchdog(agentName, { delayMs = agentWatchdogMs(), pro
 }
 
 function isAgentSocketAuthorized(socket, agentName) {
+    // the name comes from the client: anything but a string could throw when it is used as a key
+    if (typeof agentName !== 'string' || !Object.hasOwn(agent_connections, agentName)) return false;
     const connection = agent_connections[agentName];
     if (!connection?.process_token) return false;
     return isAuthorizedControlRequest(socket.handshake.auth?.agentToken, connection.process_token);
@@ -482,6 +547,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
     agent_control = options.agent_control ?? mindcraft;
     restore_session = options.restoreSession ?? sessions.restoreSession;
     autosave_ms = options.autosave_ms ?? 30000;
+    run_command_ms = options.run_command_ms ?? RUN_COMMAND_MS;
     // a MindServer on another port than the usual one keeps a firehose file of its own
     startFirehose(path.join(sessions.dirs.bots, port === 8080 ? 'firehose.jsonl' : `firehose_${port}.jsonl`));
 
@@ -490,7 +556,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         if (shutdownRequested) return;
         shutdownRequested = true;
         console.log('Shutting down');
-        for (const agentName in agent_connections) mindcraft.stopAgent(agentName);
+        for (const agentName in agent_connections) agent_control.stopAgent(agentName);
         setTimeout(() => {
             console.log('Exiting MindServer');
             globalThis.process.exit(0);
@@ -706,7 +772,8 @@ export function createMindServer(host_public = false, port = 8080, options = {})
 
         const requireAgent = (agentName, callback) => {
             if (isAgentSocketAuthorized(socket, agentName)) return true;
-            const error = `Unauthorized agent process '${agentName}'.`;
+            const error = typeof agentName === 'string'
+                ? `Unauthorized agent process '${agentName}'.` : 'Unauthorized agent process.';
             if (typeof callback === 'function') callback({ error });
             else socket.emit('agent-auth-error', { error });
             return false;
@@ -750,6 +817,8 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 if (session.busy) throw new Error('A session is being saved or loaded.');
                 if (pending_agent_ops.size > 0) throw new Error('An agent operation is in progress.');
                 if (!sessions.validName(name)) throw new Error('A name is letters, digits, _ . and -');
+                const twin = sessions.caseTwin(name);
+                if (twin) throw new Error(`${twin} exists. Session names must differ by more than case.`);
                 if (sessions.sessionExists(name) && name !== session.name && !overwrite) {
                     callback?.({ success: false, exists: true, error: `${name} exists.` });
                     return;
@@ -767,16 +836,18 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (session.busy) return callback?.({ success: false, error: 'A session is being saved or loaded.' });
             if (pending_agent_ops.size > 0) return callback?.({ success: false, error: 'An agent operation is in progress.' });
             session.busy = true;
+            let answer;
             try {
-                const loaded = await loadSessionNow(name, world, copy, wake, note);
-                callback?.({ success: true, ...loaded });
+                answer = { success: true, ...await loadSessionNow(name, world, copy, wake, note) };
             } catch (err) {
                 console.error(`Loading session ${name} failed:`, err);
-                callback?.({ success: false, error: err.message });
+                answer = { success: false, error: err.message };
             } finally {
                 session.busy = false;
                 emitToControl('session-status', sessionStatus());
             }
+            // answered once the status is settled, so a page that acts on the answer has been told it is
+            callback?.(answer);
         });
 
         socket.on('end-session', async (options, callback) => {
@@ -785,14 +856,16 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (session.busy) return callback?.({ success: false, error: 'A session is being saved or loaded.' });
             if (pending_agent_ops.size > 0) return callback?.({ success: false, error: 'An agent operation is in progress.' });
             session.busy = true;
+            let answer;
             try {
-                callback?.({ success: true, ...await endSessionNow(save, remove) });
+                answer = { success: true, ...await endSessionNow(save, remove) };
             } catch (err) {
-                callback?.({ success: false, error: err.message });
+                answer = { success: false, error: err.message };
             } finally {
                 session.busy = false;
                 emitToControl('session-status', sessionStatus());
             }
+            callback?.(answer); // after the settled status, as for a load
         });
 
         socket.on('set-autosave', (on, callback) => {
@@ -848,11 +921,8 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             try {
                 returned = await agent_control.createAgent(settings);
                 if (!returned?.success && Object.hasOwn(agent_connections, name)) {
-                    try {
-                        if (typeof agent_control.destroyAgentAndWait === 'function') await agent_control.destroyAgentAndWait(name);
-                        else if (agent_control.destroyAgent) agent_control.destroyAgent(name);
-                        else mindcraft.destroyAgent(name);
-                    } catch { /* best effort cleanup of a failed create */ }
+                    try { await agent_control.destroyAgentAndWait(name); }
+                    catch { /* best effort cleanup of a failed create */ }
                     delete agent_connections[name];
                 }
             } finally {
@@ -863,12 +933,14 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         });
 
         socket.on('get-settings', (agentName, callback) => {
+            // an agent process may ask this, so the callback is checked like the name: whatever the client sent
+            if (typeof callback !== 'function') callback = null;
             if (!controlAuthorized() && !requireAgent(agentName, callback)) return;
             const conn = agentConnection(agentName);
             if (conn) {
                 callback?.({ settings: conn.settings });
             } else {
-                callback?.({ error: `Agent '${agentName}' not found.` });
+                callback?.({ error: typeof agentName === 'string' ? `Agent '${agentName}' not found.` : 'Agent not found.' });
             }
         });
 
@@ -910,12 +982,12 @@ export function createMindServer(host_public = false, port = 8080, options = {})
 
         socket.on('chat-message', (agentName, json) => {
             if (!curAgentName || !requireAgent(curAgentName)) return;
-            const target = agent_connections[agentName];
+            const target = agentConnection(agentName);
             if (!target?.socket) {
-                console.warn(`Agent ${curAgentName} tried to send a message to unavailable agent ${agentName}`);
+                console.warn(`Agent ${curAgentName} tried to send a message to unavailable agent ${typeof agentName === 'string' ? agentName : '?'}`);
                 return;
             }
-            console.log(`${curAgentName} sending message to ${agentName}: ${json.message}`);
+            console.log(`${curAgentName} sending message to ${agentName}: ${json?.message}`);
             target.socket.emit('chat-message', curAgentName, json);
         });
 
@@ -947,9 +1019,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             }
             agent.setSettings(settings);
             const first = typeof settings.init_message === 'string' && settings.init_message.trim() ? settings.init_message : null;
-            const agentProcess = (typeof agent_control.getAgentProcess === 'function'
-                ? agent_control.getAgentProcess(agentName)
-                : mindcraft.getAgentProcess(agentName));
+            const agentProcess = agent_control.getAgentProcess(agentName);
             if (!agent.socket && agentProcess?.setInitialOptions) {
                 // Apply only to a stopped agent: keep the edited first message for its first start.
                 const current = agentProcess.initial_options || {};
@@ -960,13 +1030,13 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 });
             }
             if (agent.socket) {
-                mindcraft.setRestartMessage(agentName, first);
+                agent_control.setRestartMessage(agentName, first);
                 agent.socket.emit('restart-agent');
             }
             else if (options?.start) {
                 agent.stopped = false;
-                mindcraft.setRestartMessage(agentName, first);
-                mindcraft.startAgent(agentName);
+                agent_control.setRestartMessage(agentName, first);
+                agent_control.startAgent(agentName);
             }
             callback?.({ success: true });
         });
@@ -996,7 +1066,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 return;
             }
             agent.stopped = true; // kept with the session
-            mindcraft.stopAgent(agentName);
+            agent_control.stopAgent(agentName);
             callback?.({ success: true });
         });
 
@@ -1010,7 +1080,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 return;
             }
             agent.stopped = false;
-            mindcraft.startAgent(agentName);
+            agent_control.startAgent(agentName);
             callback?.({ success: true });
         });
 
@@ -1026,8 +1096,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             pending_agent_ops.add(agentName);
             clearAgentWatchdog(agentName);
             try {
-                if (typeof agent_control.destroyAgentAndWait === 'function') await agent_control.destroyAgentAndWait(agentName);
-                else await mindcraft.destroyAgentAndWait(agentName);
+                await agent_control.destroyAgentAndWait(agentName);
                 if (agent_connections[agentName] === agent) delete agent_connections[agentName];
                 agentsStatusUpdate();
                 callback?.({ success: true });
@@ -1044,7 +1113,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             console.log('Killing all agents');
             for (const agentName in agent_connections) {
                 agent_connections[agentName].stopped = true;
-                mindcraft.stopAgent(agentName);
+                agent_control.stopAgent(agentName);
             }
             callback?.({ success: true });
         });
@@ -1112,7 +1181,21 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (!command || typeof command !== 'object') return callback?.({ error: 'The command has no "name".' });
             const { from, ...rest } = command;
             const source = typeof from === 'string' && from.trim() ? from : 'ADMIN';
-            agent.socket.emit('run-command', source, rest, (res) => callback?.(res));
+            // the answer comes once, whichever is first: the agent's, its disconnecting (a restart or a crash,
+            // after which it never will), or the time allowed running out
+            const agent_socket = agent.socket;
+            let answered = false;
+            const answer = (res) => {
+                if (answered) return;
+                answered = true;
+                agent_socket.off('disconnect', onDisconnect);
+                callback?.(res);
+            };
+            const onDisconnect = () => answer({ error: `${agentName} disconnected before it answered.` });
+            agent_socket.once('disconnect', onDisconnect);
+            agent_socket.timeout(run_command_ms).emit('run-command', source, rest, (err, res) => {
+                answer(err ? { error: `${agentName} did not answer within ${Math.round(run_command_ms / 1000)} s.` } : res);
+            });
         });
 
         // switches one of an agent's modes. it is kept in the agent's profile here too, so a restart does not undo it
@@ -1217,12 +1300,12 @@ export function createMindServer(host_public = false, port = 8080, options = {})
 
         // the Records pages can show a saved session without loading it: its conversations as {records}, and a
         // page of its firehose (see firehosePage), both read from the save
-        socket.on('get-saved-firehose', (name, options, callback) => {
+        socket.on('get-saved-firehose', async (name, options, callback) => {
             if (typeof options === 'function') [options, callback] = [{}, options];
             if (!requireControl(callback)) return;
             try {
                 sessions.readSession(name);
-                callback?.(savedFirehosePage(sessions.sessionFirehose(name), options ?? {}));
+                callback?.(await savedFirehosePage(sessions.sessionFirehose(name), options ?? {}));
             } catch (err) { callback?.({ error: err.message }); }
         });
 
@@ -1275,8 +1358,11 @@ function agentsStatusUpdate(socket) {
             viewer_error: conn.viewer_error,
             socket_connected: !!conn.socket,
             view_on: conn.view_on,
+            // what the page draws a card with, so it keeps no copy of the agent's settings that can go stale
             host: conn.settings?.host,
             port: conn.settings?.port,
+            minecraft_version: conn.settings?.minecraft_version,
+            render_bot_view: conn.settings?.render_bot_view === true,
         });
     }
 
@@ -1367,7 +1453,7 @@ export function closeMindServer() {
     }
     agent_listeners.clear();
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
-    Object.assign(session, { name: null, saved: null, world: null, autosave: false, busy: false, loading: false });
+    Object.assign(session, { name: null, saved: null, world: null, autosave: false, autosave_error: null, busy: false, loading: false });
     closeFirehose();
     restore_session = sessions.restoreSession;
     const closing = io;

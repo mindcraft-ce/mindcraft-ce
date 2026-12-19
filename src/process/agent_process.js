@@ -19,6 +19,28 @@ export function buildAgentArgs({ name, port, load_memory = false, init_message =
     return args;
 }
 
+/**
+ * What an agent prints goes to this console, and is added to its output.log, which is never cut short or written
+ * over here: each start and each end gets a line of its own in it. The closing line is written once the child has
+ * 'close'd, when its output has been read to the end. On 'exit' its pipes can still hold the last lines, which
+ * after a crash are often the stack trace.
+ */
+export function pipeOutput(child, file) {
+    let output = null;
+    try {
+        mkdirSync(path.dirname(file), { recursive: true });
+        output = createWriteStream(file, { flags: 'a' });
+        output.on('error', () => { output = null; });
+        output.write(`\n---- ${new Date().toISOString()} started ----\n`);
+    } catch { output = null; }
+    child.stdout?.on('data', (data) => { process.stdout.write(data); output?.write(data); });
+    child.stderr?.on('data', (data) => { process.stderr.write(data); output?.write(data); });
+    child.once('close', (code, signal) => {
+        output?.end(`---- ${new Date().toISOString()} exited with code ${code} and signal ${signal} ----\n`);
+        output = null;
+    });
+}
+
 export class AgentProcess {
     constructor(name, port, process_token) {
         this.name = name;
@@ -31,6 +53,7 @@ export class AgentProcess {
         this.restart_message = undefined;
         this.initial_options = null;
         this.has_started = false;
+        this.pending_start = null;
     }
 
     /** What a restart prompts the agent with: what was set for the next one (restart_message), once, or that it was restarted. */
@@ -67,25 +90,13 @@ export class AgentProcess {
             env: agentEnv,
         });
 
-        // what the agent prints goes to this console as before, and is added to bots/<name>/output.log, which is
-        // never cut short or written over here: each start and each exit gets a line of its own in it
-        let output = null;
-        try {
-            const dir = path.join(dirs.bots, this.name);
-            mkdirSync(dir, { recursive: true });
-            output = createWriteStream(path.join(dir, 'output.log'), { flags: 'a' });
-            output.on('error', () => { output = null; });
-            output.write(`\n---- ${new Date().toISOString()} started ----\n`);
-        } catch { output = null; }
-        agentProcess.stdout?.on('data', (data) => { process.stdout.write(data); output?.write(data); });
-        agentProcess.stderr?.on('data', (data) => { process.stderr.write(data); output?.write(data); });
+        pipeOutput(agentProcess, path.join(dirs.bots, this.name, 'output.log'));
 
         let last_restart = Date.now();
         agentProcess.on('exit', (code, signal) => {
             console.log(`Agent process exited with code ${code} and signal ${signal}`);
-            output?.end(`---- ${new Date().toISOString()} exited with code ${code} and signal ${signal} ----\n`);
             this.running = false;
-            logoutAgent(this.name);
+            logoutAgent(this.name, this.process_token);
 
             if (this.restartRequested) {
                 this.restartRequested = false;
@@ -140,6 +151,7 @@ export class AgentProcess {
 
     stop() {
         this.restartRequested = false;
+        this.pending_start = null; // a start still waiting on its server is called off (see mindcraft.startAgent)
         this._stopCurrent();
     }
 

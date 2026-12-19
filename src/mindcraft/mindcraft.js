@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { createMindServer, registerAgent, numStateListeners } from './mindserver.js';
+import { createMindServer, registerAgent, numStateListeners, getAgentSettings } from './mindserver.js';
 import { AgentProcess } from '../process/agent_process.js';
 import { getServer } from './mcserver.js';
 import open from 'open';
@@ -59,6 +59,31 @@ export async function init(host_public=false, port=8080, auto_open_ui=true) {
 }
 
 /**
+ * Works out, in place in an agent's settings, the Minecraft server it is to connect to: the host and port as the
+ * server answers (port -1 searches the LAN), and the version as the server reports it when it is 'auto'. Done
+ * before every start that isn't a restart of a running agent, so the agent's process reads them resolved. If the
+ * server can't be reached, the settings are left as they were asked for ('auto', -1), so the next start looks
+ * again; the agent tries to connect anyway, and works out an 'auto' version itself when it does.
+ */
+async function resolveServer(settings) {
+    const requested_version = settings.minecraft_version;
+    let server;
+    try {
+        server = await getServer(settings.host, settings.port, requested_version);
+    } catch (error) {
+        console.warn(`Could not reach the Minecraft server at ${settings.host}:${settings.port}: ${error.message}`);
+        console.warn(`The agent ${settings.profile?.name ?? ''} will try to connect anyway; its next start will look for the server again.`);
+        return;
+    }
+    settings.host = server.host;
+    settings.port = server.port;
+    // Keep an explicitly configured client version: behind a protocol-translating
+    // proxy the detected version is the backend server version, which the client
+    // cannot speak directly.
+    settings.minecraft_version = requested_version === 'auto' ? server.version : requested_version;
+}
+
+/**
  * Registers an agent and starts its process. options.load_memory and options.init_message take the place of the
  * settings' own for this start only, and are not kept in them: init_message null starts it without a prompt.
  * options.note is put in its recent behaviors log, which it reads with its next prompt. options.start false registers
@@ -91,12 +116,12 @@ export async function createAgent(settings, options = {}) {
     const agentIndex = agent_count++;
     const viewer_port = 3000 + agentIndex;
     const process_token = randomBytes(32).toString('hex');
-    registerAgent(settings, viewer_port, process_token);
     let load_memory = options.load_memory ?? (settings.load_memory || false);
     let init_message = options.init_message !== undefined ? options.init_message : (settings.init_message || null);
     const initial_options = { load_memory, init_message, note: options.note ?? null };
 
     if (options.start === false) {
+        registerAgent(settings, viewer_port, process_token);
         const agentProcess = new AgentProcess(agent_name, mindserver_port, process_token);
         agentProcess.count_id = agentIndex;
         agentProcess.setInitialOptions(initial_options);
@@ -105,22 +130,10 @@ export async function createAgent(settings, options = {}) {
     }
 
     try {
-        try {
-            const requested_version = settings.minecraft_version;
-            const server = await getServer(settings.host, settings.port, requested_version);
-            settings.host = server.host;
-            settings.port = server.port;
-            // Keep an explicitly configured client version: behind a protocol-translating
-            // proxy the detected version is the backend server version, which the client
-            // cannot speak directly.
-            settings.minecraft_version = requested_version === 'auto' ? server.version : requested_version;
-        } catch (error) {
-            console.warn(`Error getting server:`, error);
-            if (settings.minecraft_version === "auto") {
-                settings.minecraft_version = null;
-            }
-            console.warn(`Attempting to connect anyway...`);
-        }
+        await resolveServer(settings);
+        // put on the page only now: the page reads an agent's settings as soon as it is listed, keeps them, and
+        // sends them back when they are edited, so it must never see a server still to be worked out
+        registerAgent(settings, viewer_port, process_token);
         const agentProcess = new AgentProcess(agent_name, mindserver_port, process_token);
         agentProcess.count_id = agentIndex;
         agentProcess.setInitialOptions(initial_options);
@@ -151,13 +164,27 @@ export function setRestartMessage(agentName, message) {
     if (process) process.restart_message = message === undefined ? undefined : message;
 }
 
-export function startAgent(agentName) {
-    const process = getAgentProcess(agentName);
-    if (process) {
-        process.forceRestart();
-    }
-    else {
+/**
+ * Starts an agent's process, or restarts it if it is running, once its server is resolved (resolveServer) in the
+ * settings the MindServer holds for it: one created stopped, maybe with port -1, connects like one created
+ * started. A stop or a destroy while the server is being asked cancels the start. Never rejects.
+ */
+export async function startAgent(agentName) {
+    const agentProcess = getAgentProcess(agentName);
+    if (!agentProcess) {
         console.error(`Cannot start agent ${agentName}; not found`);
+        return;
+    }
+    const ticket = {};
+    agentProcess.pending_start = ticket;
+    try {
+        const settings = getAgentSettings(agentName);
+        if (settings) await resolveServer(settings);
+        if (agentProcess.pending_start !== ticket || getAgentProcess(agentName) !== agentProcess) return;
+        agentProcess.pending_start = null;
+        agentProcess.forceRestart();
+    } catch (error) {
+        console.error(`Could not start agent ${agentName}:`, error);
     }
 }
 

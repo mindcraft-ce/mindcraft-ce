@@ -5,6 +5,9 @@
 import { Vec3 } from 'vec3';
 import { onTick } from '../utils/tick.js';
 import { worldQueries } from './library/world_queries.js';
+import { metadataField } from './library/mobs.js';
+import { onActionCleanup } from './action_context.js';
+import { holdHand, itemInUse, noteItemUse, noteItemRelease } from './hand.js';
 
 // Every entity and local block lookup goes through the fair-play provider, like the modes and skills do.
 const knownEntities = bot => worldQueries().entities(bot);
@@ -33,10 +36,39 @@ function reflexOn(bot, mode) {
     try { return bot.modes.isOn(mode); } catch (err) { return false; }
 }
 
+// Reflexes an action can pause by name, as it pauses a mode: one that stands the bot in a hollow block on purpose
+// pauses 'hollow_blocks'. The pause lasts until the action ends (or until unpauseReflex), so an action that is
+// stopped can not leave a reflex off.
+const PAUSABLE = ['hollow_blocks'];
+const pausedReflexes = new WeakMap(); // bot -> Set of paused reflex names
+function reflexNamed(name) {
+    if (!PAUSABLE.includes(name)) throw new Error(`Unknown reflex "${name}".`);
+    return name;
+}
+
+/** Pauses a reflex for the action that is running, or until unpauseReflex when no action is. */
+export function pauseReflex(bot, name) {
+    reflexNamed(name);
+    let paused = pausedReflexes.get(bot);
+    if (!paused) pausedReflexes.set(bot, paused = new Set());
+    paused.add(name);
+    onActionCleanup(bot, () => unpauseReflex(bot, name));
+}
+
+export function unpauseReflex(bot, name) {
+    pausedReflexes.get(bot)?.delete(reflexNamed(name));
+}
+
+function reflexPaused(bot, name) {
+    return pausedReflexes.get(bot)?.has(name) ?? false;
+}
+
 // (x1b) Out of a hollow block. A composter, a cauldron and a hopper are open boxes: a bot that walks or falls on
 // to one is inside it, on a floor a little above its bottom, with walls it can not walk through. The pathfinder
-// does not plan a step on to one any more, but a bot can still be knocked or dropped into one, or start in one.
-// Whenever its feet are in one it jumps and walks out over the side that is open, whatever else is steering it.
+// plans paths over them, and climbs out of one as the next step of its path, so while it is walking a path the
+// reflex leaves the bot to it. Otherwise (the bot knocked or dropped into one, started in one, or left standing in
+// one) it jumps and walks out over the side that is open, whatever else is steering it, unless the action that is
+// running has paused it.
 // Nearly always this returns at its first test: one block type looked up a tick.
 const HOLLOW = ['composter', 'cauldron', 'water_cauldron', 'lava_cauldron', 'powder_snow_cauldron', 'hopper'];
 const HOLLOW_SET = new Set(HOLLOW);
@@ -44,18 +76,24 @@ function watchHollows(bot) {
     let way_out = null; // { x, z } the cell it is leaving by, while it is getting out
     const cell = new Vec3(0, 0, 0);
     const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    // Whatever stops it steering, it lets go of the keys it was holding, or the next action walks with them down.
+    const letGo = () => {
+        if (!way_out) return;
+        way_out = null;
+        bot.setControlState('jump', false);
+        bot.setControlState('forward', false);
+    };
     onTick(bot, 'hollow blocks', () => {
-        if (!reflexOn(bot, 'self_preservation')) return;
+        if (!reflexOn(bot, 'self_preservation') || reflexPaused(bot, 'hollow_blocks')) return letGo();
         const entity = bot.entity;
-        if (!entity) return;
+        if (!entity) return letGo();
         const pos = entity.position;
         cell.set(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
         const here = localBlock(bot, cell);
-        if (!here || !HOLLOW_SET.has(here.name)) {
-            if (way_out) { way_out = null; bot.setControlState('jump', false); bot.setControlState('forward', false); }
-            return;
-        }
-        if (bot.game?.gameMode === 'creative' || bot.game?.gameMode === 'spectator') return;
+        if (!here || !HOLLOW_SET.has(here.name)) return letGo();
+        if (bot.game?.gameMode === 'creative' || bot.game?.gameMode === 'spectator') return letGo();
+        // The pathfinder ran first this tick and has set the keys for its own step: they stay as it left them.
+        if (bot.pathfinder?.isMoving()) { way_out = null; return; }
         if (!way_out) {
             // a side with room over it for the bot, and nothing bad to come down in
             const free = (x, y, z) => { const block = localBlock(bot, new Vec3(x, y, z)); return !!block && block.boundingBox !== 'block'; };
@@ -109,13 +147,14 @@ function watchFireballs(bot) {
     bot.on('entityGone', (entity) => { if (entity) balls.delete(entity.id); });
     onTick(bot, 'fireballs', () => {
         if (balls.size === 0 || !bot.entity || bot.health <= 0 || !reflexOn(bot, 'self_defense')) return;
-        const entities = knownEntities(bot);
+        // by id: a provider may hand out another object for the same entity (a stand-in for one just out of view)
+        const seen = new Set(knownEntities(bot).map(entity => entity.id));
         const eye = bot.entity.position.offset(0, 1.62, 0);
         const middle = bot.entity.position.offset(0, 0.9, 0);
         let coming = null, coming_distance = REACT;
         for (const [id, ball] of balls) {
             const entity = ball.entity;
-            if (entity.isValid === false || !entities.includes(entity)) { balls.delete(id); continue; }
+            if (entity.isValid === false) { balls.delete(id); continue; }
             ball.speed = Math.min(1.9, (ball.speed + 0.1) * 0.95);
             const pos = entity.position;
             if (pos.x !== ball.seen.x || pos.y !== ball.seen.y || pos.z !== ball.seen.z) {
@@ -139,6 +178,8 @@ function watchFireballs(bot) {
                 if (dir) ball.at = ball.at.plus(dir.scaled(ball.speed));
             }
             if (ball.done) continue;
+            // one the bot can't see right now is followed, and answered once it is seen again
+            if (!seen.has(id)) continue;
             const to_bot = middle.minus(ball.at);
             if (ball.dir) {
                 // not for the bot: it passes more than three blocks off, or it is past and going away
@@ -158,7 +199,7 @@ function watchFireballs(bot) {
         for (const key of ['forward', 'back', 'left', 'right', 'sprint', 'jump']) bot.setControlState(key, false);
         if (bot.entity.onGround) { bot.entity.velocity.x = 0; bot.entity.velocity.z = 0; }
         const shooter = coming.shooter;
-        const back_to = shooter && shooter.isValid !== false && entities.includes(shooter) ? shooter.position.offset(0, (shooter.height ?? 4) / 2, 0) : coming.from;
+        const back_to = shooter && shooter.isValid !== false && seen.has(shooter.id) ? shooter.position.offset(0, (shooter.height ?? 4) / 2, 0) : coming.from;
         try { bot.lookAt(back_to, true)?.catch?.(() => {}); } catch (err) { /* gone already */ }
         if (coming.looked >= 1 && coming_distance < SWING) {
             try { bot.attack(coming.entity); coming.swung = true; } catch (err) { /* gone already */ }
@@ -207,8 +248,8 @@ function watchSwoopers(bot) {
 //   - while something is in the air and coming at the bot, the bot is turned to it, whatever it was doing, and
 //     whoever was walking it is held for those ticks. Then it is let go.
 // The shield has to be in the off hand already: putting it there is not a thing to do on a tick. The hand is only
-// taken when nothing else is using an item (a bow being drawn, a meal), and anything that wants the main hand
-// while this has the shield up gets it: see the wrap of activateItem below. A fight that has raised the shield
+// taken when nothing else is using an item (a bow being drawn, a meal: hand.js), and anything that wants the main
+// hand while this has the shield up gets it: see the wrap of activateItem. A fight that has raised the shield
 // itself keeps it; this only turns the bot for what is in the air.
 const THROWN = new Set(['arrow', 'spectral_arrow', 'trident', 'small_fireball', 'shulker_bullet', 'wither_skull', 'llama_spit']);
 const AIMERS = new Set(['skeleton', 'stray', 'bogged', 'pillager', 'piglin', 'drowned', 'illusioner']);
@@ -219,16 +260,20 @@ function watchProjectiles(bot) {
     let quiet = 0;          // ticks since there was anything to hold it up for
     let count = 0;
     let aimer = null;       // the mob taking aim at the bot, looked for five times a second
+    // The ids of what the bot knows of, looked up with the aimer, and at once when something is thrown: asking
+    // for the whole list is a sight test for each entity under fair play, too dear for every tick. By id, since
+    // a provider may hand out another object for the same entity
+    let seen = new Set();
+    let look_now = false;
 
-    // What the server has in use is kept here and not read from bot.usingHeldItem: mineflayer drops that flag at
-    // any entity's status packet and when the item in the main hand changes, while the server keeps the shield up.
-    // A meal or a bow started then is ignored by the server, with nothing ever lowering the shield again.
-    let meal = false;       // a meal is being eaten
-    let main_at = 0;        // when the main hand's item was last put to use
-    // installReflexes runs before mineflayer injects its inventory plugin on inject_allowed, when
-    // activateItem/deactivateItem/consume do not exist on the bot yet. Wrap them as soon as they are present:
+    // What the server has in use is told to hand.js from these wraps, and not read from bot.usingHeldItem:
+    // mineflayer drops that flag at any entity's status packet and when the item in the main hand changes, while
+    // the server keeps the shield up. A meal or a bow started then is ignored by the server, with nothing ever
+    // lowering the shield again.
+    // installReflexes runs before mineflayer injects its plugins on inject_allowed, when activateItem,
+    // deactivateItem, consume and the auto-eat do not exist on the bot yet. Wrap them as soon as they are present:
     // immediately on a bot that already has them (tests, late installs), otherwise when injection finishes.
-    const methods = { activate: null, deactivate: null, consume: null };
+    const methods = { activate: null, deactivate: null, consume: null, autoEat: null };
     const wrapItemMethods = () => {
         if (!methods.activate && typeof bot.activateItem === 'function') {
             const original = methods.activate = bot.activateItem;
@@ -236,26 +281,37 @@ function watchProjectiles(bot) {
                 // a bow while the shield is up: the server would ignore it, so the shield comes down first
                 if (!offHand && off_hand && typeof methods.deactivate === 'function') methods.deactivate.call(bot);
                 off_hand = !!offHand;
-                if (!offHand) { mine = false; main_at = Date.now(); }
+                if (!offHand) mine = false;
+                noteItemUse(bot, offHand);
                 return original.call(bot, offHand);
             };
         }
         if (!methods.deactivate && typeof bot.deactivateItem === 'function') {
             const original = methods.deactivate = bot.deactivateItem;
-            bot.deactivateItem = () => { mine = false; off_hand = false; main_at = 0; return original.call(bot); };
+            bot.deactivateItem = () => { mine = false; off_hand = false; noteItemRelease(bot); return original.call(bot); };
         }
         // mineflayer's consume starts the meal itself, not through bot.activateItem
         if (!methods.consume && typeof bot.consume === 'function') {
             const original = methods.consume = bot.consume;
             bot.consume = async () => {
                 if (off_hand && typeof methods.deactivate === 'function') methods.deactivate.call(bot);
-                off_hand = false; mine = false; meal = true;
-                try { return await original.call(bot); } finally { meal = false; }
+                off_hand = false; mine = false;
+                const release = holdHand(bot, 'eat');
+                try { return await original.call(bot); } finally { release(); }
+            };
+        }
+        // the auto-eat presses the button itself and waits for the server to say the meal is eaten, which can be
+        // later than a press is taken to last: the whole meal holds the hand, and when it is over so is the press
+        if (!methods.autoEat && typeof bot.autoEat?.eat === 'function') {
+            const original = methods.autoEat = bot.autoEat.eat;
+            bot.autoEat.eat = async (...args) => {
+                const release = holdHand(bot, 'eat');
+                try { return await original.apply(bot.autoEat, args); } finally { release(); noteItemRelease(bot); }
             };
         }
     };
     wrapItemMethods();
-    if (!methods.activate || !methods.deactivate || !methods.consume)
+    if (!methods.activate || !methods.deactivate || !methods.consume || !methods.autoEat)
         bot.once?.('inject_allowed', wrapItemMethods);
 
     // The server sends a projectile's place only now and then (an arrow's once a second, a fireball's twice) and
@@ -265,6 +321,7 @@ function watchProjectiles(bot) {
     bot.on('entitySpawn', (entity) => {
         if (!entity || !THROWN.has(entity.name)) return;
         flying.set(entity.id, { entity, seen: entity.position.clone(), at: entity.position.clone(), dir: null, speed: 0, age: 0, quiet: 0 });
+        look_now = true;
     });
     bot.on('entityGone', (entity) => { if (entity) flying.delete(entity.id); });
 
@@ -275,14 +332,14 @@ function watchProjectiles(bot) {
         if (!bot.world?.raycast) return true;
         return !bot.world.raycast(from, way.scaled(1 / length), length);
     };
-    const findAimer = () => {
+    const findAimer = (known) => {
         const eye = bot.entity.position.offset(0, 1.62, 0);
         let found = null, found_distance = 24;
-        for (const entity of knownEntities(bot)) {
+        for (const entity of known) {
             if (entity === bot.entity || entity.isValid === false) continue;
             let aiming;
-            if (entity.name === 'blaze') aiming = !!((entity.metadata?.[16] ?? 0) & 1); // alight: about to shoot
-            else if (AIMERS.has(entity.name)) aiming = !!((entity.metadata?.[8] ?? 0) & 1); // its hand is in use
+            if (entity.name === 'blaze') aiming = !!((metadataField(entity, 'flags') ?? 0) & 1); // alight: about to shoot
+            else if (AIMERS.has(entity.name)) aiming = !!((metadataField(entity, 'living_entity_flags') ?? 0) & 1); // its hand is in use
             else continue;
             if (!aiming) continue;
             const distance = entity.position.distanceTo(bot.entity.position);
@@ -301,16 +358,19 @@ function watchProjectiles(bot) {
         if (!reflexOn(bot, 'self_defense') || !shield || !shield.name.includes('shield')) { lower(); return; }
         // the bow duel has its own shield and its own facing, between all the archers at once: left to it
         if (bot.in_duel) { if (mine) lower(); return; }
-        const entities = knownEntities(bot);
-        if (count++ % 4 === 0) aimer = findAimer();
-        else if (aimer && (aimer.isValid === false || !entities.some(entity => entity.id === aimer.id))) aimer = null;
+        if (count++ % 4 === 0 || look_now) {
+            const known = knownEntities(bot);
+            seen = new Set(known.map(entity => entity.id));
+            aimer = findAimer(known);
+            look_now = false;
+        } else if (aimer?.isValid === false) aimer = null;
 
         // what is in the air and will be at the bot within three quarters of a second
         const middle = bot.entity.position.offset(0, 0.9, 0);
         let coming = null, coming_in = 15;
         for (const [id, shot] of flying) {
             const entity = shot.entity;
-            if (entity.isValid === false || !entities.includes(entity)) { flying.delete(id); continue; }
+            if (entity.isValid === false) { flying.delete(id); continue; }
             const gathers = GATHERS.has(entity.name);
             const pos = entity.position;
             shot.age++;
@@ -343,7 +403,8 @@ function watchProjectiles(bot) {
                 if (shot.dir) shot.at = shot.at.plus(shot.dir.scaled(shot.speed));
             }
             if (gathers) shot.speed = Math.min(1.9, (shot.speed + 0.1) * 0.95);
-            if (!shot.dir || shot.speed < 0.1) continue;
+            // one the bot can't see is followed, and answered once it is seen again
+            if (!shot.dir || shot.speed < 0.1 || !seen.has(id)) continue;
             const to_bot = middle.minus(shot.at);
             const distance = to_bot.norm();
             const along = to_bot.dot(shot.dir);
@@ -354,8 +415,9 @@ function watchProjectiles(bot) {
             if (ticks < coming_in) { coming = shot; coming_in = ticks; }
         }
 
-        // a bow being drawn, a meal: left alone. A bow is taken to be drawn for a second and a half when the flag falls
-        const busy_hand = meal || (!off_hand && (bot.usingHeldItem || Date.now() - main_at < 1500));
+        // another use of the hand (a bow being drawn, a meal): left alone. A shield already up is turned
+        const use = itemInUse(bot);
+        const busy_hand = !!use && use !== 'shield';
         if (!coming && !aimer) {
             if (mine && ++quiet > 8) lower();
             return;

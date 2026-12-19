@@ -216,7 +216,7 @@ export const queryList = [
             const others = bots.filter(b => !seen.has(b));
 
             // every entity by type, nearest first, each with the id a command can take and where it is
-            const MAX_LISTED = 6; // of one type: a herd is not listed whole
+            const MAX_LISTED = 6; // of one type: a herd is not listed whole. Villagers are, since trading takes their ids
             const byType = new Map();
             const dropped = []; // items on the ground are only counted: there can be a great many
             for (const entity of world.getNearbyEntities(bot, range)) {
@@ -227,16 +227,17 @@ export const queryList = [
                 byType.get(entity.name).push(entity);
             }
             for (const [entityType, entities] of byType) {
-                const listed = entities.slice(0, MAX_LISTED).map(entity => {
+                const shown = entityType === 'villager' ? entities.length : MAX_LISTED;
+                const listed = entities.slice(0, shown).map(entity => {
                     const { x, y, z } = entity.position.floored();
                     let note = '';
-                    if (entityType === 'villager') {
-                        const baby = entity.metadata && (entity.metadata[16] === true || entity.metadata[16] === 1);
-                        note = baby ? ' (baby, cannot trade)' : ` (${world.getVillagerProfession(entity)})`;
+                    const villager = mc.villagerOf(entity);
+                    if (villager) {
+                        note = villager.baby ? ' (baby, cannot trade)' : ` (${world.getVillagerProfession(entity)})`;
                     }
                     return `id ${entity.id}${note} at (${x}, ${y}, ${z}), ${Math.round(entity.position.distanceTo(bot.entity.position))} away`;
                 });
-                const more = entities.length > MAX_LISTED ? `, and ${entities.length - MAX_LISTED} more further away` : '';
+                const more = entities.length > shown ? `, and ${entities.length - shown} more further away` : '';
                 res += `\n- entities: ${entities.length} ${entityType}(s): ${listed.join('; ')}${more}`;
             }
 

@@ -36,8 +36,12 @@ export class Agent {
     // Where Cartography's map feed takes its chunks from (the `source` option in topography/feed.js).
     // Set before start(); null keeps the default, the columns the server has sent the bot.
     feedSource = null;
-    // What players said within settings.listen_cooldown of each other, waiting to be answered together.
-    player_messages = [];
+    // Player messages come in through receiveMessage, one at a time and in order (intake is the chain that
+    // keeps that order). Chat said within settings.listen_cooldown of the first message is answered once,
+    // for the last message (waiting_answer); a stop or a typed command bumps player_message_generation and
+    // cancels that answer.
+    intake = Promise.resolve();
+    waiting_answer = null;
     player_message_timer = null;
     player_message_generation = 0;
 
@@ -46,10 +50,8 @@ export class Agent {
         this.count_id = count_id;
         this.prompting = 0;
         this._disconnectHandled = false;
-        if (this.player_message_timer) clearTimeout(this.player_message_timer);
-        this.player_message_generation = (this.player_message_generation ?? 0) + 1;
-        this.player_messages = [];
-        this.player_message_timer = null;
+        this.cancelWaitingAnswer();
+        this.intake = Promise.resolve();
 
         // Initialize components
         this.actions = new ActionManager(this);
@@ -178,8 +180,7 @@ export class Agent {
                     console.warn('received whisper from other bot??')
                 }
                 else {
-                    let translation = await handleEnglishTranslation(message);
-                    await this.gatherMessage(username, translation);
+                    await this.receiveMessage(username, message);
                 }
             } catch (error) {
                 console.error('Error handling message:', error);
@@ -230,15 +231,17 @@ export class Agent {
             await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state);
         }
         if (note) this.bot.modes.behavior_log += note + '\n';
-        if (save_data?.last_sender) {
-            this.last_sender = save_data.last_sender;
-            if (convoManager.otherAgentInGame(this.last_sender)) {
-                const msg_package = {
-                    message: `You have restarted and this message is auto-generated. Continue the conversation with me.`,
-                    start: true
-                };
-                convoManager.receiveFromBot(this.last_sender, msg_package);
-            }
+        const last_sender = save_data?.last_sender;
+        if (last_sender) this.last_sender = last_sender;
+        // A bot it was talking to that is in the game picks the conversation up. Otherwise (no last sender, or
+        // one not in the game yet, as when agents of a session start one after another) the start-up message
+        // is used.
+        if (last_sender && convoManager.otherAgentInGame(last_sender)) {
+            const msg_package = {
+                message: `You have restarted and this message is auto-generated. Continue the conversation with me.`,
+                start: true
+            };
+            convoManager.receiveFromBot(last_sender, msg_package);
         }
         else if (init_message) {
             await this.handleMessage('system', init_message, 2);
@@ -280,14 +283,6 @@ export class Agent {
             return false;
         }
 
-        let used_command = false;
-        if (max_responses === null) {
-            max_responses = settings.max_commands === -1 ? Infinity : settings.max_commands;
-        }
-        if (max_responses === -1) {
-            max_responses = Infinity;
-        }
-
         const self_prompt = source === 'system' || source === this.name;
         const from_other_bot = convoManager.isOtherAgent(source);
 
@@ -309,10 +304,12 @@ export class Agent {
         // Now translate the message
         message = await handleEnglishTranslation(message);
         console.log('received message from', source, ':', message);
+        this.storeMessage(source, message);
+        return await this.answerMessage(source, message, max_responses, legacyStopGeneration, onResult);
+    }
 
-        const checkInterrupt = () => legacyStopGeneration !== this.legacyStopGeneration ||
-            this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
-        
+    /** Puts a message into history, after what the bot did since the last one (the behavior log). */
+    storeMessage(source, message) {
         let behavior_log = this.bot.modes.flushBehaviorLog().trim();
         if (behavior_log.length > 0) {
             const MAX_LOG = 500;
@@ -320,12 +317,34 @@ export class Agent {
                 behavior_log = '...' + behavior_log.substring(behavior_log.length - MAX_LOG);
             }
             behavior_log = 'Recent behaviors log: \n' + behavior_log;
-            await this.history.add('system', behavior_log);
+            this.history.add('system', behavior_log);
         }
-
-        // Handle other user messages
-        await this.history.add(source, message);
+        this.history.add(source, message);
         this.history.save();
+    }
+
+    /**
+     * Prompts the model to answer source's message, which is already in history, and carries out the commands
+     * it gives.
+     * @param {number|null} max_responses - how many model turns it may take; null for settings.max_commands.
+     * @param {number} legacyStopGeneration - legacyStopGeneration when the message came in; a stop since then
+     * ends the answer.
+     * @param {Function|null} onResult - called with how the answer went (see handleMessage).
+     * @returns {Promise<boolean>} whether the model used a command.
+     */
+    async answerMessage(source, message, max_responses=null, legacyStopGeneration=this.legacyStopGeneration, onResult=null) {
+        let used_command = false;
+        if (max_responses === null) {
+            max_responses = settings.max_commands === -1 ? Infinity : settings.max_commands;
+        }
+        if (max_responses === -1) {
+            max_responses = Infinity;
+        }
+        const self_prompt = source === 'system' || source === this.name;
+        const from_other_bot = convoManager.isOtherAgent(source);
+
+        const checkInterrupt = () => legacyStopGeneration !== this.legacyStopGeneration ||
+            this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
 
         if (!self_prompt && this.self_prompter.isActive()) // message is from user during self-prompting
             max_responses = 1; // force only respond to this message, then let self-prompting take over
@@ -424,6 +443,7 @@ export class Agent {
      * @returns {Promise<any>} what the command reported.
      */
     async runUserCommand(source, commandName, run, message = null) {
+        this.cancelWaitingAnswer();
         if (['!stop', '!restart', '!clearChat'].includes(commandName)) this.agentSystem?.cancelTask();
         if (commandName === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
         this.routeResponse(source, `*${source} used ${commandName.substring(1)}*`);
@@ -500,52 +520,50 @@ export class Agent {
     }
 
     /**
-     * Takes what a player said. The model is asked settings.listen_cooldown milliseconds after the first message,
-     * with everything said in that time before it as one prompt, so several messages in a row cost one answer.
-     * A typed !command is not held back, and with a cooldown of 0 nothing is. An immediate command invalidates
-     * any older batch waiting on the timer (putting what was said into history), so a delay can never make an
-     * older message run after a newer command such as !stop.
+     * The one way in for what players say: in-game chat, whispers, and chat sent from the MindServer page.
+     * Each message passes here once, in the order it was said. Chat goes into history at once, and the
+     * listen_cooldown only decides when the model answers: settings.listen_cooldown milliseconds after the
+     * first message, once, for everything said in that time. A typed !command runs at once. A command or a
+     * stop from any route cancels an answer still waiting (cancelWaitingAnswer), so an older message is
+     * never answered after a newer command such as !stop; what was said stays in history.
+     * @returns {Promise<any>} settles once the message is handled; for a command, once it has run.
      */
-    async gatherMessage(source, message) {
-        const cooldown = settings.listen_cooldown ?? 1000;
-        const command = containsCommand(message);
-        if (!(cooldown > 0) || command) {
-            if (command) {
-                const pending = this._invalidatePlayerMessages();
-                for (const m of pending) await this.history.add(m.source, m.message);
-            }
+    async receiveMessage(source, message) {
+        // Translating can take a while; the chain makes each message wait for the one said before it.
+        const translated = this.intake.then(() => handleEnglishTranslation(message));
+        this.intake = translated.catch(() => {});
+        message = await translated;
+
+        if (containsCommand(message)) {
+            this.cancelWaitingAnswer();
             return await this.handleMessage(source, message);
         }
-        this.player_messages ??= [];
-        this.player_messages.push({ source, message });
+        console.log('received message from', source, ':', message);
+        this.storeMessage(source, message);
+        const cooldown = settings.listen_cooldown ?? 1000;
+        if (!(cooldown > 0)) return await this.answerMessage(source, message);
+
+        this.waiting_answer = { source, message };
+        if (this.player_message_timer) return;
         const generation = this.player_message_generation;
-        this.player_message_timer ??= setTimeout(async () => {
+        this.player_message_timer = setTimeout(() => {
             this.player_message_timer = null;
-            const messages = this.player_messages.splice(0);
-            const last = messages.pop();
-            if (!last || generation !== this.player_message_generation) return;
-            try {
-                // earlier messages go into history as they were said; the last one is what gets answered
-                for (const m of messages) {
-                    if (generation !== this.player_message_generation) return;
-                    await this.history.add(m.source, m.message);
-                }
-                if (generation !== this.player_message_generation) return;
-                await this.handleMessage(last.source, last.message);
-            } catch (error) {
-                console.error('Error handling message:', error);
-            }
+            const waiting = this.waiting_answer;
+            this.waiting_answer = null;
+            if (!waiting || generation !== this.player_message_generation) return;
+            this.answerMessage(waiting.source, waiting.message)
+                .catch(error => console.error('Error handling message:', error));
         }, cooldown);
     }
 
-    /** Drops any chat batch waiting on the cooldown timer and returns its messages. */
-    _invalidatePlayerMessages() {
+    /** Drops the answer still waiting on the listen_cooldown, if any. What was said is already in history. */
+    cancelWaitingAnswer() {
         this.player_message_generation = (this.player_message_generation ?? 0) + 1;
         if (this.player_message_timer) {
             clearTimeout(this.player_message_timer);
             this.player_message_timer = null;
         }
-        return (this.player_messages ?? []).splice(0);
+        this.waiting_answer = null;
     }
 
     startEvents() {
@@ -661,7 +679,7 @@ export class Agent {
 
     isIdle() {
         // an action that is waiting for another to stop is about to run: the gap between the two is not idleness
-        return !this.taskAgent?.is_running && !this.actions.executing && !this.actions.waiting;
+        return !this.taskAgent?.is_running && !this.actions.executing && !this.actions.waitingToStart;
     }
 
     /**

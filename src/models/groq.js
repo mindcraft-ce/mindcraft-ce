@@ -1,5 +1,6 @@
 import Groq from 'groq-sdk'
 import { getKey } from '../utils/keys.js';
+import { BRAIN_DISCONNECTED, VISION_UNSUPPORTED } from './failure_replies.js';
 
 // THIS API IS NOT TO BE CONFUSED WITH GROK!
 // Go to grok.js for that. :)
@@ -62,9 +63,9 @@ export class GroqCloudAPI {
         }
         catch(err) {
             if (err.message.includes("content must be a string")) {
-                res = "Vision is only supported by certain models.";
+                res = VISION_UNSUPPORTED;
             } else {
-                res = "My brain disconnected, try again.";
+                res = BRAIN_DISCONNECTED;
             }
             console.log(err);
         }

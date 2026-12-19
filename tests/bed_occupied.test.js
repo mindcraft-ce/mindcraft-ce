@@ -19,7 +19,11 @@ function botAmong(blocks) {
         output: '', interrupt_code: false, isSleeping: false,
         entity: { position: new Vec3(0.5, 64, 0.5) },
         modes: { isOn: name => name === 'cheat', pause: () => {} },
-        chat: () => {},
+        // The server moves the bot on a /tp.
+        chat: message => {
+            const [command, , x, y, z] = message.split(' ');
+            if (command === '/tp') bot.entity.position = new Vec3(Number(x), Number(y), Number(z));
+        },
         // Like mineflayer's: the blocks the predicate takes, nearest first.
         findBlocks: ({ matching, count = 1 }) => blocks.filter(matching)
             .sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))

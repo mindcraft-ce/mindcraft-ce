@@ -1,6 +1,7 @@
 import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
+import { BRAIN_DISCONNECTED, VISION_UNSUPPORTED } from './failure_replies.js';
 
 // OpenAI's o-series reasoning models (o1, o3, o4-mini, ...) and GPT-5 reject a stop sequence. The family
 // is matched as a whole part of the name, at its start or after a provider prefix ("openai/gpt-5",
@@ -96,10 +97,10 @@ export class GPT {
                 return await this.sendRequest(turns.slice(1), systemMessage, stop_seq);
             } else if (err.message.includes('image_url')) {
                 console.log(err);
-                res = 'Vision is only supported by certain models.';
+                res = VISION_UNSUPPORTED;
             } else {
                 console.log(err);
-                res = 'My brain disconnected, try again.';
+                res = BRAIN_DISCONNECTED;
             }
         }
         return res;
@@ -108,16 +109,15 @@ export class GPT {
     sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
         const dataUrl = `data:image/jpeg;base64,${imageBuffer.toString('base64')}`;
+        // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
             role: "user",
             content: this.url ? [
-                { type: "text", text: systemMessage },
                 {
                     type: "image_url",
                     image_url: { url: dataUrl }
                 }
             ] : [
-                { type: "input_text", text: systemMessage },
                 {
                     type: "input_image",
                     image_url: dataUrl

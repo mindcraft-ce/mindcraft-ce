@@ -58,7 +58,7 @@ test('createAgent rejects unsafe names and stores stopped initial options on the
     assert.deepEqual(process.initial_options, { load_memory: true, init_message: '', note: 'session note' });
     const calls = [];
     process.start = (...args) => { calls.push(args); process.has_started = true; };
-    mindcraft.startAgent(name);
+    await mindcraft.startAgent(name);
     assert.deepEqual(calls, [[true, '', 0, 'session note']]);
 
     // an edited empty init_message suppresses the default restart prompt
@@ -66,7 +66,7 @@ test('createAgent rejects unsafe names and stores stopped initial options on the
     process.running = false;
     process.restart_message = undefined;
     mindcraft.setRestartMessage(name, null);
-    mindcraft.startAgent(name);
+    await mindcraft.startAgent(name);
     assert.equal(calls.at(-1)[1], null);
     mindcraft.destroyAgent(name);
 });

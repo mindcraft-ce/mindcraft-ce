@@ -44,9 +44,9 @@ test('a plain conversation reply is added to history and saved after it is route
 
 test('isIdle is false while an action is waiting to take over', () => {
     const agent = new Agent();
-    agent.actions = { executing: false, waiting: 1 };
+    agent.actions = { executing: false, waitingToStart: true };
     assert.equal(agent.isIdle(), false);
-    agent.actions.waiting = 0;
+    agent.actions.waitingToStart = false;
     assert.equal(agent.isIdle(), true);
 });
 

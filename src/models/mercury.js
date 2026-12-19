@@ -1,6 +1,7 @@
 import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
+import { BRAIN_DISCONNECTED, VISION_UNSUPPORTED } from './failure_replies.js';
 
 export class Mercury {
     static prefix = 'mercury';
@@ -51,10 +52,10 @@ export class Mercury {
                 return await this.sendRequest(turns.slice(1), systemMessage, stop_seq);
             } else if (err.message.includes('image_url')) {
                 console.log(err);
-                res = 'Vision is only supported by certain models.';
+                res = VISION_UNSUPPORTED;
             } else {
                 console.log(err);
-                res = 'My brain disconnected, try again.';
+                res = BRAIN_DISCONNECTED;
             }
         }
         return res;
@@ -62,10 +63,10 @@ export class Mercury {
 
     async sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
+        // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
             role: "user",
             content: [
-                { type: "text", text: systemMessage },
                 {
                     type: "image_url",
                     image_url: {

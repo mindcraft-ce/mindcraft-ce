@@ -34,7 +34,7 @@ index fb2766a..8ab5291 100644
        }
        if (!windowCraftingTable.type.startsWith('minecraft:crafting')) {
 diff --git a/node_modules/mineflayer/lib/plugins/digging.js b/node_modules/mineflayer/lib/plugins/digging.js
-index 5ae5552..f0cabd2 100644
+index 5ae5552..a340535 100644
 --- a/node_modules/mineflayer/lib/plugins/digging.js
 +++ b/node_modules/mineflayer/lib/plugins/digging.js
 @@ -152,10 +152,10 @@ function inject (bot) {
@@ -52,7 +52,24 @@ index 5ae5552..f0cabd2 100644
      }
  
      const eventName = `blockUpdate:${block.position}`
-@@ -244,6 +244,9 @@ function inject (bot) {
+@@ -191,9 +191,14 @@ function inject (bot) {
+ 
+     function onBlockUpdate (oldBlock, newBlock) {
+       // vanilla server never actually interrupt digging, but some server send block update when you start digging
+-      // so ignore block update if not air
++      // so ignore block update if the block is still the one being dug, or has only turned into another solid
++      // block (redstone ore lights up when it is hit, and is a block of its own before 1.13).
++      // A dug block doesn't always become air: ice over water and a waterlogged block become water, and that is
++      // the end of the dig as well.
+       // All block update listeners receive (null, null) when the world is unloaded. So newBlock can be null.
+-      if (newBlock?.type !== 0) return
++      const gone = newBlock && (newBlock.type === 0 ||
++        (newBlock.type !== currentBlock.type && newBlock.boundingBox === 'empty'))
++      if (!gone) return
+       bot.removeListener(eventName, onBlockUpdate)
+       clearInterval(swingInterval)
+       clearTimeout(waitTimeout)
+@@ -244,6 +249,9 @@ function inject (bot) {
        enchantments = enchantments.concat(helmetEnchantments)
      }
  

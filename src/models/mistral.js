@@ -1,6 +1,7 @@
 import { Mistral as MistralClient } from '@mistralai/mistralai';
 import { getKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
+import { BRAIN_DISCONNECTED, VISION_UNSUPPORTED } from './failure_replies.js';
 
 export class Mistral {
     static prefix = 'mistral';
@@ -58,9 +59,9 @@ export class Mistral {
             result = response.choices[0].message.content;
         } catch (err) {
             if (err.message.includes("A request containing images has been given to a model which does not have the 'vision' capability.")) {
-                result = "Vision is only supported by certain models.";
+                result = VISION_UNSUPPORTED;
             } else {
-                result = "My brain disconnected, try again.";
+                result = BRAIN_DISCONNECTED;
             }
             console.log(err);
         }
@@ -70,10 +71,10 @@ export class Mistral {
 
     async sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
+        // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
             role: "user",
             content: [
-                { type: "text", text: systemMessage },
                 {
                     type: "image_url",
                     imageUrl: `data:image/jpeg;base64,${imageBuffer.toString('base64')}`

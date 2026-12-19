@@ -190,7 +190,17 @@
             showSessions();
             restart();
         });
-        socket.on('session-status', showSessions);
+        // the bots of the session in use change when a session is loaded or ended, and the live view starts again
+        // then: a load or an end is over when the MindServer is no longer busy, and either can keep the name
+        let sessionNow = null;
+        function onSessionStatus(state) {
+            const was = sessionNow;
+            sessionNow = state ?? null;
+            showSessions();
+            if (viewing || !was || !state) return;
+            if (state.name !== was.name || (was.busy && !state.busy)) restart();
+        }
+        socket.on('session-status', onSessionStatus);
 
         const USER_COLORS = ['#5fa8e0', '#c58be0', '#e08bb0', '#5fc8c0', '#e0c05f', '#8f9be8'];
         function userColor(who) {
@@ -326,7 +336,9 @@
                 const before = turns.length ? turns.at(-1).n : -1;
                 const changed = res.turns.some(turn => !have.has(turn.n) || have.get(turn.n).live !== turn.live || have.get(turn.n).content !== turn.content) || res.total !== total;
                 for (const turn of res.turns) have.set(turn.n, turn);
-                let list = [...have.values()].sort((a, b) => a.n - b.n);
+                // a history can get shorter: a session was loaded, the bot was made again, or a compaction was
+                // counted twice for a moment. Turns from its total on are no longer its turns
+                let list = [...have.values()].filter(turn => turn.n < res.total).sort((a, b) => a.n - b.n);
                 // what came is not next to what is shown: more than a page was added since. Start from the newest
                 if (!older && !first && res.turns.length && res.turns[0].n > before + 1) list = res.turns;
                 turns = list;

@@ -52,13 +52,13 @@ const ALLOWED = [
     },
     {
         file: 'src/agent/library/skills.js',
-        line: 'return known === undefined ? null : known === bot.entities[entity.id];',
-        why: 'Tells a mob attackEntity sees from a stand-in for one that just slipped out of view, both found through world.*, so a kill is claimed only for a death the bot watched. It learns nothing about where anything is.',
+        line: 'if (!bot.interrupt_code) rememberUnreached(bot, [...attempts].filter(([id, tries]) => tries >= TRIES && bot.entities[id]).map(([id]) => id));',
+        why: 'Notes which of the items the pickup had all its tries at, all found through world.*, are still lying there, so they are not tried again at once. Only "is it gone" again.',
     },
     {
         file: 'src/agent/library/skills.js',
-        line: 'if (!seen || bot.entities[entity.id]) {',
-        why: 'The same fight: whether the mob the bot was watching is gone, which is how its death shows. Only "is it gone", for a mob already found fairly.',
+        line: 'return known === undefined ? null : known === bot.entities[entity.id];',
+        why: 'Tells a mob attackEntity sees from a stand-in for one that just slipped out of view, both found through world.*, so a kill is claimed only for a death the bot watched. It learns nothing about where anything is.',
     },
     {
         file: 'src/agent/library/skills.js',

@@ -8,11 +8,12 @@ import { plugin as pvp } from 'mineflayer-pvp';
 import { plugin as collectblock } from 'mineflayer-collectblock';
 import { loader as autoEat } from 'mineflayer-auto-eat';
 import plugin from 'mineflayer-armor-manager';
-import { watchAggro } from '../agent/library/mobs.js';
+import { watchAggro, watchDeaths } from '../agent/library/mobs.js';
 import { startTickPhase } from './tick.js';
 // Which mobs are enemies depends on what they have done to the bot, which is kept in mobs.js. The names stay here
 // for the many callers of mc.isHostile.
-export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, noteAggro } from '../agent/library/mobs.js';
+export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, isLitCreeper, noteAggro, metadataField, hasDied } from '../agent/library/mobs.js';
+import { metadataField } from '../agent/library/mobs.js';
 const armorManager = plugin;
 let mc_version = settings.minecraft_version;
 let mcdata = null;
@@ -60,25 +61,6 @@ function enableFabricRegistrySync(bot) {
  * @typedef {string} BlockName
 */
 
-// Woods whose trees have logs. Newer woods are listed with the version that added them; on an older
-// version their names match nothing, so the list can run ahead of the game.
-export const WOOD_TYPES = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry',
-    'pale_oak', // 1.21.4+
-    'poplar'];  // 26.3+
-export const MATCHING_WOOD_BLOCKS = [
-    'log',
-    'planks',
-    'sign',
-    'boat',
-    'fence_gate',
-    'door',
-    'fence',
-    'slab',
-    'stairs',
-    'button',
-    'pressure_plate',
-    'trapdoor'
-];
 export const WOOL_COLORS = [
     'white',
     'orange',
@@ -191,6 +173,7 @@ export function initBot(username) {
 
     const bot = createBot(options);
     watchAggro(bot);
+    watchDeaths(bot);
     // what acts before the pathfinder and the other plugins in a tick: see tick.js
     startTickPhase(bot, 'early');
     bot._client.on('login', packet => {
@@ -279,10 +262,44 @@ export function actsWhenClicked(blockName) {
     return ACTS_WHEN_CLICKED.has(blockName) || ACTS_WHEN_CLICKED_ENDINGS.some(ending => blockName.endsWith(ending));
 }
 
+// A villager's job, by the number its villager data gives.
+const VILLAGER_PROFESSIONS = ['Unemployed', 'Armorer', 'Butcher', 'Cartographer', 'Cleric', 'Farmer', 'Fisherman',
+    'Fletcher', 'Leatherworker', 'Librarian', 'Mason', 'Nitwit', 'Shepherd', 'Toolsmith', 'Weaponsmith'];
+
+/**
+ * What a villager is, read from its entity: { baby, profession, level }, or null for an entity that is no
+ * villager. The profession is null when it can't be known: a baby the server sent no job for.
+ */
+export function villagerOf(entity) {
+    if (entity?.name !== 'villager') return null;
+    const metadata = entity.metadata ?? {};
+    // The protocol sends whether it is a baby as a boolean, and some versions as a number.
+    const baby_field = metadataField(entity, 'baby');
+    const baby = baby_field === true || baby_field === 1;
+    // The job and level are kept together, in entry 18 of the metadata up to Minecraft 1.21 and in 19
+    // from 26.1, which added an entry before it. So look for the entry shaped like villager data. It is never
+    // a bare number: from 26.1 entry 18 is a count that runs down while a villager shakes its head, so it is
+    // not read as a job.
+    const data = Object.values(metadata)
+        .find(value => value && typeof value === 'object' && value.villagerProfession !== undefined);
+    if (data) return { baby, profession: VILLAGER_PROFESSIONS[data.villagerProfession] ?? 'Unknown', level: data.level || 1 };
+    // A server sends only the entries that differ from what a new mob starts with, and a villager starts
+    // with no job, as a novice. So a grown villager the server sent no job for has none.
+    if (entity.metadata && !baby) return { baby, profession: 'Unemployed', level: 1 };
+    return { baby, profession: null, level: null };
+}
+
 // The three air blocks Minecraft has. A plain name test (includes('air')) also matches *_stairs.
 const AIR_BLOCKS = new Set(['air', 'cave_air', 'void_air']);
 export function isAir(blockName) {
     return AIR_BLOCKS.has(blockName);
+}
+
+// Snow in each of its block forms: a layer, a full block, and powder snow. All of them break by hand in a moment,
+// though a layer and a block drop nothing without a shovel.
+const SNOW_BLOCKS = new Set(['snow', 'snow_block', 'powder_snow']);
+export function isSnow(blockName) {
+    return SNOW_BLOCKS.has(blockName);
 }
 
 // The game's own names carry a `minecraft:` namespace, which models often write. The data is keyed by the

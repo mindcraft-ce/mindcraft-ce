@@ -1,5 +1,6 @@
 import OpenAIApi from 'openai';
 import { strictFormat } from '../utils/text.js';
+import { BRAIN_DISCONNECTED } from './failure_replies.js';
 
 export class LMStudio {
     static prefix = 'lmstudio';
@@ -40,7 +41,7 @@ export class LMStudio {
                 return await this.sendRequest(turns.slice(1), systemMessage, stop_seq);
             } else {
                 console.log(err);
-                res = 'My brain disconnected, try again.';
+                res = BRAIN_DISCONNECTED;
             }
         }
         return res;
@@ -48,10 +49,10 @@ export class LMStudio {
 
     async sendVisionRequest(messages, systemMessage, imageBuffer) {
         const imageMessages = [...messages];
+        // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
             role: 'user',
             content: [
-                { type: 'text', text: systemMessage },
                 {
                     type: 'image_url',
                     image_url: { url: `data:image/jpeg;base64,${imageBuffer.toString('base64')}` }

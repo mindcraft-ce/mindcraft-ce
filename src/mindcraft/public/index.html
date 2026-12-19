@@ -139,6 +139,7 @@
         .session .session-name.unsaved { color: var(--amber); }
         .session .autosave.off { opacity: 0.45; cursor: default; }
         .session .session-saved { font-size: 12px; color: var(--muted); white-space: nowrap; }
+        .session .session-saved.error { color: var(--red); }
         .form-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; }
         .form-rows > label { color: var(--muted); font-size: 13px; }
         .form-rows input:not([type="checkbox"]), .form-rows select { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; min-width: 0; width: 100%; }
@@ -336,6 +337,7 @@
 
         /* the agent's latest message, beside the History title */
         .inv-toggle .last { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .inv-toggle .last.error { color: var(--red); }
         .history { margin: 0 6px 6px; white-space: normal; padding: 6px 8px; max-height: 380px; overflow: auto; background: var(--panel); border-radius: 6px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.4; }
         .history-wrap[hidden] { display: none; }
         .history-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 8px 5px; font-size: 12px; color: var(--muted); }
@@ -672,10 +674,7 @@
         <div class="dialog-body">
             <div class="form-rows">
                 <label for="saveName">Name</label><input type="text" id="saveName" maxlength="64" spellcheck="false" autocomplete="off">
-                <label for="saveHost">Host</label><input type="text" id="saveHost" spellcheck="false" autocomplete="off">
-                <label for="savePort">Port</label><input type="number" id="savePort">
-                <label for="saveVersion">Version</label><input type="text" id="saveVersion" spellcheck="false" autocomplete="off">
-                <label for="saveAuth">Auth</label><select id="saveAuth"><option>offline</option><option>microsoft</option></select>
+                <label title="The session's world is the first agent's server, worked out again on every save. To change it, change the agents' settings">World</label><span class="inline" id="saveWorld"></span>
             </div>
             <p class="warn" id="saveWarn"></p>
         </div>
@@ -756,7 +755,8 @@
             <div id="settingsFields"></div>
         </div>
         <div class="dialog-foot">
-            <button id="saveProfileBtn" style="margin-right: auto" title="Download file with agent's name, model, and prompts">Save profile</button>
+            <button id="saveProfileBtn" title="Download file with agent's name, model, and prompts">Save profile</button>
+            <span class="status" id="settingsStatus"></span>
             <button id="discardSettingsBtn">Discard changes</button>
             <button id="applyOnlyBtn" disabled hidden title="Keep the changes for when it is next connected">Apply</button>
             <button class="primary" id="applySettingsBtn" disabled>Apply and restart</button>
@@ -889,7 +889,6 @@
         const socket = io({ path: window.location.pathname + 'socket.io' });
         const agentsEl = document.getElementById('agents');
         let settingsSpec = {};
-        const agentSettings = Object.create(null);
         const lastMessage = Object.create(null);
         const inventoryOpen = Object.create(null);
         const views = Object.create(null); // name -> { url, status, at }
@@ -911,14 +910,13 @@
         socket.on('connect', () => {
             setServerStatus('online');
             socket.emit('listen-to-agents');
-            Object.keys(agentSettings).forEach(name => delete agentSettings[name]);
         });
         socket.on('disconnect', () => setServerStatus('offline'));
         socket.on('connect_error', () => setServerStatus('offline'));
 
         // ---- item icons ----
         function iconUrls(item, agent) {
-            const version = agentSettings[agent]?.minecraft_version;
+            const version = currentAgents.find(a => a.name === agent)?.minecraft_version;
             const versions = [...new Set([version && version !== 'auto' ? String(version) : null, '1.21.8'].filter(Boolean))];
             // first the icon as the inventory draws it (a block as a little cube, a chest as a chest), rendered by
             // rendermite and served from its CDN. the plain textures after it are what shows offline, or for an item it lacks
@@ -953,7 +951,7 @@
         // CE's browser viewer is an iframe on port 3000+index when render_bot_view is on; the eye can hide/show it.
         // The agent reports viewer_available=false when the optional prismarine-viewer is missing or failed.
         function viewerPortOf(agent) {
-            return agent?.in_game && agentSettings[agent.name]?.render_bot_view === true
+            return agent?.in_game && agent.render_bot_view === true
                 && agent.viewer_available !== false && agent.viewerPort != null
                 ? agent.viewerPort : null;
         }
@@ -1000,17 +998,23 @@
             if (btn) { btn.innerHTML = minimized[n] ? ICON.maximize : ICON.minimize; btn.title = minimized[n] ? 'Maximize' : 'Minimize'; }
         }
 
-        // the agent only renders its view while it is shown here, so hiding it frees the CPU and memory it takes
+        // hiding the view takes the iframe off the agent's viewer, so the viewer stops streaming to this page and the
+        // browser stops drawing it. The agent's viewer stays up, ready for when the view is shown again
         function toggleView(n) {
             const agent = currentAgents.find(a => a.name === n);
             if (!agent) return;
-            agent.view_on = !agent.view_on;
-            if (!agent.view_on) {
+            const on = agent.view_on = !agent.view_on;
+            if (!on) {
                 if (views[n]?.url) URL.revokeObjectURL(views[n].url);
                 delete views[n];
             }
-            socket.emit('set-view', n, agent.view_on);
             applyView(n);
+            agentRequest('set-view', n, on).then(res => {
+                if (res?.success !== false) return;
+                // turned down: the view goes back to how the MindServer still has it
+                const now = currentAgents.find(a => a.name === n);
+                if (now?.view_on === on) { now.view_on = !on; applyView(n); }
+            });
         }
 
         function cardHTML(agent) {
@@ -1216,12 +1220,12 @@
         // every shown agent in the game stops what it is doing and stands still, as the hand on its card does
         function stayAllAgents() { shownAgents().filter(a => a.in_game).forEach(a => stayAgent(a.name)); }
         function restartAllAgents() { shownAgents().filter(a => a.in_game || a.socket_connected).forEach(a => restartAgent(a.name)); }
-        function disconnectAllAgents() { shownAgents().forEach(a => socket.emit('stop-agent', a.name)); }
+        function disconnectAllAgents() { shownAgents().forEach(a => disconnectAgent(a.name)); }
         function removeAllAgents() {
             const agents = shownAgents();
             if (!agents.length) return;
             const what = filterText() ? `${agents.length} agent${agents.length === 1 ? '' : 's'} (${agents.map(a => a.name).join(', ')})` : `all ${agents.length} agents`;
-            if (confirm(`Remove ${what}? Their processes stop and they leave this page.`)) agents.forEach(a => socket.emit('destroy-agent', a.name));
+            if (confirm(`Remove ${what}? Their processes stop and they leave this page.`)) agents.forEach(a => agentRequest('destroy-agent', a.name));
         }
         // one message to every agent in the game that the filter leaves
         function sendToAll() {
@@ -1273,6 +1277,7 @@
             const prev = Object.fromEntries(currentAgents.map(a => [a.name, a]));
             currentAgents = inOrder(agents);
             if (!agents.length) {
+                historyBoxes.disconnect();
                 agentsEl.innerHTML = `<div class="empty-state">No agents<button class="primary" onclick="openCreateDialog()">New agent</button></div>`;
                 return;
             }
@@ -1284,8 +1289,11 @@
                 if (old && !changed) { applyView(agent.name); continue; }
                 delete commandSpecs[agent.name]; // a restart can change which commands it has
                 const draft = old ? agentEl(agent.name, 'input')?.value : '';
+                const old_history = agentEl(agent.name, 'history');
+                if (old_history) historyBoxes.unobserve(old_history);
                 if (old) old.outerHTML = cardHTML(agent);
                 else agentsEl.insertAdjacentHTML('beforeend', cardHTML(agent));
+                historyBoxes.observe(agentEl(agent.name, 'history'));
                 if (draft && agentEl(agent.name, 'input')) agentEl(agent.name, 'input').value = draft;
                 if (window.lastStates?.[agent.name]) applyState(agent.name, window.lastStates[agent.name]);
                 applyView(agent.name);
@@ -1294,6 +1302,9 @@
             for (const el of [...agentsEl.querySelectorAll('[data-agent]')]) {
                 const name = el.dataset.agent;
                 if (!agents.find(a => a.name === name)) {
+                    const history = el.querySelector('[data-part="history"]');
+                    if (history) historyBoxes.unobserve(history);
+                    delete historyFromEnd[name];
                     el.remove();
                     delete inventoryOpen[name];
                     delete minimized[name];
@@ -1305,11 +1316,12 @@
             layoutColumns();
         }
 
-        socket.on('agents-status', async (agents) => {
-            await Promise.all(agents.filter(a => !agentSettings[a.name]).map(a => fetchAgentSettings(a.name)));
+        // drawn as it comes, with nothing to wait for, so each update is drawn in the order it was sent
+        function onAgentsStatus(agents) {
             renderAgents(agents);
             drawSession();
-        });
+        }
+        socket.on('agents-status', onAgentsStatus);
 
         // ---- the session ----
         // The agents and all they have on disk, saved under a name and loaded again later. The MindServer does the
@@ -1332,7 +1344,14 @@
             name.textContent = sessionState.name ? `Session: ${sessionState.name}` : 'Unsaved Session';
             name.classList.toggle('unsaved', !sessionState.name);
             name.title = sessionState.name ? '' : 'Nothing here is saved yet';
-            byId('savedText').textContent = sessionState.name && sessionState.saved ? `saved ${new Date(sessionState.saved).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
+            // a failing autosave says so in place of the time of the last save, which grows older with every try
+            const failed = sessionState.name && typeof sessionState.autosave_error === 'string' && sessionState.autosave_error
+                ? sessionState.autosave_error : '';
+            const saved = byId('savedText');
+            saved.textContent = failed ? 'autosave failed'
+                : sessionState.name && sessionState.saved ? `saved ${new Date(sessionState.saved).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
+            saved.title = failed ? `${failed}${sessionState.saved ? `\nLast saved ${new Date(sessionState.saved).toLocaleString()}` : ''}` : '';
+            saved.classList.toggle('error', !!failed);
         }
         socket.on('session-status', (state) => { sessionState = state; drawSession(); });
 
@@ -1347,10 +1366,15 @@
             if (!byId(prefix + 'Auth').value) byId(prefix + 'Auth').value = 'offline';
         }
 
-        function openSaveDialog() {
-            const first = agentSettings[currentAgents[0]?.name] ?? {};
+        // The world a session is saved with is the MindServer's to work out: the first agent's server, again on every
+        // save and autosave. So the dialog shows it, as it is now, and has nothing to edit that the next save would undo
+        async function openSaveDialog() {
+            const first = currentAgents[0] ? (await askSettings(currentAgents[0].name)).settings : null;
+            if (saveDialog.open) return; // clicked again while the first was asked for
             byId('saveName').value = sessionState.name ?? '';
-            fillWorld('save', first);
+            byId('saveWorld').textContent = first
+                ? [`${first.host ?? '?'}:${first.port ?? '?'}`, first.minecraft_version, first.auth].filter(Boolean).join(' · ')
+                : 'unknown';
             byId('saveStatus').textContent = '';
             byId('saveStatus').classList.remove('error');
             socket.emit('get-sessions', (res) => { sessionList = res?.sessions ?? []; drawSaveWarn(); });
@@ -1360,26 +1384,30 @@
         }
         function drawSaveWarn() {
             const name = byId('saveName').value.trim();
-            const over = sessionList.some(s => sameName(s.name, name)) && !sameName(name, sessionState.name);
+            // as the MindServer has it: a session is saved over by its exact name, and a name that differs from
+            // another session's only in case is refused, since on some systems the two are one folder
+            const twin = sessionList.find(s => s.name !== name && sameName(s.name, name))?.name;
+            const over = !twin && sessionList.some(s => s.name === name) && name !== sessionState.name;
             const worlds = new Set(currentAgents.map(a => `${a.host}:${a.port}`));
             byId('saveWarn').textContent = [
+                twin ? `${twin} exists. Names must differ by more than case.` : '',
                 over ? `Overwrites ${name}.` : '',
                 worlds.size > 1 ? `Servers differ. Using ${currentAgents[0].name}'s.` : '',
             ].filter(Boolean).join(' ');
             byId('saveGo').textContent = over ? 'Overwrite' : 'Save';
-            byId('saveGo').disabled = !name;
+            byId('saveGo').disabled = !name || !!twin;
         }
         byId('saveName').addEventListener('input', drawSaveWarn);
         byId('saveName').addEventListener('keydown', (event) => { if (event.key === 'Enter') saveSession(); });
         function saveSession() {
             const name = byId('saveName').value.trim();
-            if (!name) return;
+            if (!name || byId('saveGo').disabled) return; // Enter in the name box as well as the button
             const status = byId('saveStatus');
             status.classList.remove('error');
             status.textContent = 'Saving…';
             // a save is only written over when this window said it would be: the button read Overwrite
             const overwrite = byId('saveGo').textContent === 'Overwrite';
-            socket.emit('save-session', { name, world: readWorld('save'), overwrite }, (res) => {
+            socket.emit('save-session', { name, overwrite }, (res) => {
                 if (res?.exists) {
                     // one this page had not heard of: say so, and let the button be pressed again
                     sessionList.push({ name, agents: [], saved: 0 });
@@ -1395,11 +1423,27 @@
 
         function toggleAutosave(box) {
             if (!sessionState.name) { box.checked = false; return; }
-            socket.emit('set-autosave', box.checked);
+            socket.emit('set-autosave', box.checked, (res) => {
+                if (res?.success !== false) return; // the MindServer sends the new session status
+                // turned down: the box goes back to how the session is, and says why beside it
+                drawSession();
+                const saved = byId('savedText');
+                saved.textContent = saved.title = res.error || 'Autosave was not changed.';
+                saved.classList.add('error');
+            });
+        }
+
+        // A load, or an end that removes the bots, moves the bots' folders that were there aside, whole: nothing is
+        // deleted. The MindServer names where each went, and the dialog says so once, in place of closing. Null when
+        // nothing was set aside
+        function setAsideNote(set_aside, what) {
+            if (!Array.isArray(set_aside) || !set_aside.length) return null;
+            return `${what} The bot folders that were there were moved aside, not deleted. They are in the bots folder as ${set_aside.join(', ')}. Only the newest few of each bot are kept: older ones are deleted.`;
         }
 
         function openEndDialog() {
             if (!sessionState.name) return;
+            byId('endGo').hidden = false;
             byId('endTitle').textContent = `End ${sessionState.name}`;
             byId('endSave').checked = true;
             byId('endRemove').checked = false;
@@ -1415,11 +1459,15 @@
             socket.emit('end-session', { save: byId('endSave').checked, remove: byId('endRemove').checked }, (res) => {
                 byId('endGo').disabled = false;
                 if (!res?.success) { status.textContent = res?.error || 'Not ended.'; status.classList.add('error'); return; }
-                endDialog.close();
+                const note = setAsideNote(res.set_aside, `Ended ${res.ended}.`);
+                if (!note) return endDialog.close();
+                status.textContent = note;
+                byId('endGo').hidden = true;
             });
         }
 
         function openLoadDialog() {
+            byId('loadGo').hidden = false;
             byId('loadStatus').textContent = '';
             byId('loadStatus').classList.remove('error');
             byId('loadName').innerHTML = '';
@@ -1464,7 +1512,10 @@
                 if (!res?.success) { status.textContent = res?.error || 'Not loaded.'; status.classList.add('error'); return; }
                 if (res.failed?.length) { status.textContent = `Not started: ${res.failed.join('; ')}`; status.classList.add('error'); return; }
                 byId('loadNote').value = '';
-                loadDialog.close();
+                const note = setAsideNote(res.set_aside, `Loaded ${res.name}.`);
+                if (!note) return loadDialog.close();
+                status.textContent = note;
+                byId('loadGo').hidden = true;
             });
         }
 
@@ -1472,7 +1523,7 @@
         socket.on('bot-output', (name, message) => {
             lastMessage[name] = message;
             const el = agentEl(name, 'message');
-            if (el) { el.textContent = message; el.title = message; }
+            if (el) { el.textContent = message; el.title = message; el.classList.remove('error'); }
             if (historyOpen[name]) loadHistory(name);
         });
 
@@ -1568,16 +1619,14 @@
                 if (!box) return;
                 const key = JSON.stringify([readableCommands, res?.error ?? [res?.system_prompt, res?.turns]]);
                 if (box.dataset.key === key) { showTyping(n); return; }
-                const first = box.dataset.key === undefined;
+                if (box.dataset.key === undefined) historyFromEnd[n] = 0; // a new box opens on the newest
                 box.dataset.key = key;
                 if (res?.error || !res?.turns) { box.innerHTML = `<span class="none">${esc(res?.error || 'no history')}</span>`; return; }
                 // stays on the newest unless scrolled up to read, and then stays where it was read from the end
-                const fromEnd = box.scrollHeight - box.scrollTop;
-                const atEnd = first || fromEnd - box.clientHeight < 30;
                 const prompt = res.system_prompt ? `<details class="turn prompt" ${promptOpen[n] ? 'open' : ''} ontoggle='promptOpen[${esc(JSON.stringify(n))}] = this.open'><summary class="who">system prompt</summary>${esc(res.system_prompt)}</details>` : '';
                 box.innerHTML = prompt + (res.turns.length ? res.turns.map(t => turnHTML(n, t)).join('')
                     : '<span class="none">nothing in context yet</span>');
-                box.scrollTop = atEnd ? box.scrollHeight : box.scrollHeight - fromEnd;
+                placeHistory(n);
                 showTyping(n);
             });
         }
@@ -1589,10 +1638,33 @@
             const bubble = box.querySelector('.typing');
             if (!thinkingNow[n]) { bubble?.remove(); return; }
             if (bubble) return;
-            const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
             box.insertAdjacentHTML('beforeend', `<div class="turn assistant typing" title="Waiting for the model"><span class="who">${esc(n)}</span><span class="dots"><i></i><i></i><i></i></span></div>`);
-            if (atEnd) box.scrollTop = box.scrollHeight;
+            if (!historyFromEnd[n]) placeHistory(n);
         }
+        // How far each agent's history is scrolled up from its newest turn, 0 at the end. It is kept here as the box
+        // is scrolled, not read from the box when needed: a box that is hidden (its section closed, its card
+        // minimized or showing only its view) loses its place and reads as scrolled to the top
+        const historyFromEnd = {};
+        function placeHistory(n) {
+            const box = agentEl(n, 'history');
+            if (!box || !box.clientHeight) return; // hidden: placed when it shows again
+            box.scrollTop = box.scrollHeight - box.clientHeight - (historyFromEnd[n] ?? 0);
+        }
+        // a scroll in a history box that is showing, by the user or by placeHistory
+        function onHistoryScroll(event) {
+            const box = event.target;
+            if (box.dataset?.part !== 'history' || !box.clientHeight) return;
+            const away = box.scrollHeight - box.scrollTop - box.clientHeight;
+            historyFromEnd[box.closest('article[data-agent]').dataset.agent] = away < 30 ? 0 : away;
+        }
+        agentsEl.addEventListener('scroll', onHistoryScroll, true); // scroll events don't bubble: caught on the way down
+        // a history box that shows again, or changes size, goes back to where it was read
+        function onHistoryResize(entries) {
+            for (const entry of entries) {
+                if (entry.target.clientHeight) placeHistory(entry.target.closest('article[data-agent]')?.dataset.agent);
+            }
+        }
+        const historyBoxes = new ResizeObserver(onHistoryResize);
         function toggleHistory(n) {
             historyOpen[n] = !historyOpen[n];
             const box = agentEl(n, 'historyWrap');
@@ -1681,7 +1753,10 @@
             const e = st.inventory?.equipment;
             const hands = agentEl(name, 'hands');
             const armor = agentEl(name, 'armor');
-            if (hands && armor && e) {
+            // only rebuilt when it changes, as the inventory is: a rebuild loads each icon again from the first of its sources
+            const worn = e && JSON.stringify(e);
+            if (hands && armor && e && hands.dataset.key !== worn) {
+                hands.dataset.key = worn;
                 // the off hand on the left and the main hand on the right, as the game draws them
                 hands.innerHTML = slotHTML(e.offHand, 1, 'off hand', name) + slotHTML(e.mainHand, 1, 'main hand', name);
                 armor.innerHTML = [
@@ -1748,7 +1823,7 @@
             if (eye) {
                 const available = !!port;
                 const on = !!agent?.view_on;
-                const unavailable = agent && agentSettings[name]?.render_bot_view === true && agent.viewer_available === false;
+                const unavailable = agent && agent.render_bot_view === true && agent.viewer_available === false;
                 if (eye.dataset.on !== String(on) || eye.disabled !== !available) {
                     eye.dataset.on = String(on);
                     eye.innerHTML = on ? EYE : EYE_OFF;
@@ -1776,6 +1851,9 @@
                 if (iframeShowing) {
                     const src = `${window.location.protocol}//${window.location.hostname || 'localhost'}:${port}`;
                     if (frame.getAttribute('src') !== src) frame.src = src;
+                } else if (frame.hasAttribute('src')) {
+                    // a hidden iframe would stay connected and the viewer would keep streaming to it
+                    frame.removeAttribute('src');
                 }
             }
             const status = !wanted ? null : v.status ? v.status : stale ? 'view not responding' : null;
@@ -1807,19 +1885,36 @@
         }
 
         // ---- actions ----
-        function restartAgent(n) { socket.emit('restart-agent', n); }
-        function disconnectAgent(n) { socket.emit('stop-agent', n); }
+        // what the MindServer turned down for an agent, said on its card where its last message shows, until the
+        // agent says something new
+        function showRefusal(name, error) {
+            const el = agentEl(name, 'message');
+            if (!el) return;
+            el.textContent = el.title = error || 'The MindServer turned this down.';
+            el.classList.add('error');
+        }
+        // a request about one agent, answered with {success} or {success: false, error}. The MindServer turns one
+        // down while a session is saved or loaded, or while that agent is being made or removed
+        function agentRequest(event, n, ...args) {
+            return new Promise(resolve => socket.emit(event, n, ...args, (res) => {
+                if (res?.success === false) showRefusal(n, res.error);
+                resolve(res);
+            }));
+        }
+        function restartAgent(n) { agentRequest('restart-agent', n); }
+        function disconnectAgent(n) { agentRequest('stop-agent', n); }
         function startAgent(n, btn) {
             if (btn) { btn.disabled = true; btn.title = 'Joining…'; }
-            socket.emit('start-agent', n);
+            const tryAgain = () => { if (btn?.isConnected) { btn.disabled = false; btn.title = 'Connect'; } };
+            agentRequest('start-agent', n).then(res => { if (res?.success === false) tryAgain(); });
             // the card is redrawn when it joins. if it never does, let it be tried again
             setTimeout(() => {
                 const a = currentAgents.find(x => x.name === n);
-                if (btn?.isConnected && a && !a.in_game && !a.socket_connected) { btn.disabled = false; btn.title = 'Connect'; }
+                if (a && !a.in_game && !a.socket_connected) tryAgain();
             }, 10000);
         }
         function removeAgent(n) {
-            if (confirm(`Remove ${n}? Its process stops and it leaves this page.`)) socket.emit('destroy-agent', n);
+            if (confirm(`Remove ${n}? Its process stops and it leaves this page.`)) agentRequest('destroy-agent', n);
         }
         function confirmShutdown() {
             if (confirm('Shut down? This stops all agents and the mindserver.')) socket.emit('shutdown');
@@ -1874,12 +1969,8 @@
         function setMode(n, mode, box) {
             box.disabled = true;
             socket.emit('set-mode', n, mode, box.checked, res => {
-                if (res?.modes) {
-                    // the mindserver keeps it in the profile so a restart does not undo it: keep this page's copy of the profile in step
-                    const profile = agentSettings[n] && (agentSettings[n].profile ??= {});
-                    if (profile) profile.modes = Object.fromEntries(res.modes.map(m => [m.name, m.on]));
-                    return applyModes(n, res.modes);
-                }
+                // the mindserver keeps it in the profile, so a restart does not undo it
+                if (res?.modes) return applyModes(n, res.modes);
                 // it did not take: put the box back as it was
                 if (box.isConnected) { box.disabled = false; box.checked = !box.checked; box.closest('.mode').title = res?.error || 'could not change it'; }
             });
@@ -1981,11 +2072,13 @@
             const result = agentEl(n, 'cmdResult');
             const params = {};
             for (const p of command.params) {
-                const input = form.elements[p.name];
+                // by namedItem: a param named length, item or namedItem would read the collection's own member
+                const input = form.elements.namedItem(p.name);
                 if (!input) continue;
+                const kind = form.elements.namedItem(`${p.name}__kind`);
                 if (input.type === 'checkbox') params[p.name] = input.checked;
                 else if (input.value === '') continue; // left out, so an optional param gets its default
-                else if (form.elements[`${p.name}__kind`]) params[p.name] = { [form.elements[`${p.name}__kind`].value]: input.value.trim() };
+                else if (kind) params[p.name] = { [kind.value]: input.value.trim() };
                 else if (p.type === 'object' || p.type === 'array') {
                     try {
                         params[p.name] = JSON.parse(input.value);
@@ -2018,14 +2111,11 @@
         // ---- settings forms ----
         fetch('settings_spec.json').then(r => r.json()).then(spec => { settingsSpec = spec; });
 
-        function fetchAgentSettings(name) {
-            return new Promise((resolve) => {
-                if (agentSettings[name]) return resolve(agentSettings[name]);
-                socket.emit('get-settings', name, res => {
-                    if (res.settings) agentSettings[name] = res.settings;
-                    resolve(res.settings || null);
-                });
-            });
+        // an agent's settings as the MindServer has them now: {settings} or {error}. Asked for each time they are
+        // needed and not kept, since the MindServer changes them too (a mode the agent switched, a server it found)
+        // and a loaded session brings other agents under the same names
+        function askSettings(name) {
+            return new Promise(resolve => socket.emit('get-settings', name, res => resolve(res ?? { error: 'No answer.' })));
         }
 
         // builds one field per setting. values: current values, or the defaults
@@ -2071,18 +2161,30 @@
             }
         }
 
-        function readForm(prefix) {
+        // the settings as the form has them, each read by its type in the spec. A number, object or array field
+        // left empty is the setting's default. A field whose text is not of its type is left out, and why goes
+        // into `problems`, so that it is never sent as the text it holds
+        function readForm(prefix, problems = []) {
             const out = {};
             for (const [key, cfg] of Object.entries(settingsSpec)) {
                 if (key === 'profile') continue;
                 const input = byId(prefix + key);
                 if (!input) continue;
-                if (cfg.type === 'boolean') out[key] = input.checked;
-                else if (cfg.type === 'number') out[key] = Number(input.value);
-                else if (cfg.type === 'array' || cfg.type === 'object') {
-                    try { out[key] = JSON.parse(input.value); } catch { out[key] = input.value; }
+                const label = cfg.label ?? key;
+                if (cfg.type === 'boolean') { out[key] = input.checked; continue; }
+                if (cfg.type !== 'number' && cfg.type !== 'array' && cfg.type !== 'object') { out[key] = input.value; continue; }
+                const text = input.value.trim();
+                if (text === '') { out[key] = cfg.default === undefined ? undefined : JSON.parse(JSON.stringify(cfg.default)); continue; }
+                if (cfg.type === 'number') {
+                    if (Number.isFinite(Number(text))) out[key] = Number(text);
+                    else problems.push(`${label}: not a number`);
+                    continue;
                 }
-                else out[key] = input.value;
+                let value;
+                try { value = JSON.parse(text); } catch { problems.push(`${label}: not valid JSON`); continue; }
+                const fits = cfg.type === 'array' ? Array.isArray(value) : value !== null && typeof value === 'object' && !Array.isArray(value);
+                if (fits) out[key] = value;
+                else problems.push(`${label}: not a JSON ${cfg.type}`);
             }
             return out;
         }
@@ -2179,7 +2281,7 @@
             createCopy = null;
             if (choice.startsWith(COPY)) {
                 const name = choice.slice(COPY.length);
-                const res = await new Promise(resolve => socket.emit('get-settings', name, resolve));
+                const res = await askSettings(name);
                 if (byId('create-base_profile').value !== choice) return; // another was picked while this one was asked for
                 if (!res?.settings) return setCreateStatus(res?.error || `Could not read ${name}`, true);
                 const settings = res.settings;
@@ -2263,7 +2365,7 @@
             createCopy = null;
             // a new agent joins the server the first agent here is on, unless told otherwise
             const like = currentAgents[0];
-            const like_settings = like ? await fetchAgentSettings(like.name) : null;
+            const like_settings = like ? (await askSettings(like.name)).settings : null;
             const world = like ? { host: like.host ?? like_settings?.host, port: like.port ?? like_settings?.port,
                 auth: like_settings?.auth, minecraft_version: like_settings?.minecraft_version } : {};
             const value = (key) => world[key] ?? settingsSpec[key].default;
@@ -2324,7 +2426,10 @@
             e.target.value = '';
         });
         byId('createBtn').addEventListener('click', () => {
-            socket.emit('create-agent', { profile: readCreateProfile(), ...readForm('create-'), base_profile: createBase() }, res => {
+            const problems = [];
+            const settings = readForm('create-', problems);
+            if (problems.length) return setCreateStatus(problems.join('. '), true);
+            socket.emit('create-agent', { profile: readCreateProfile(), ...settings, base_profile: createBase() }, res => {
                 if (!res.success) return setCreateStatus(res.error || 'Could not create the agent', true);
                 createDialog.close();
             });
@@ -2431,7 +2536,20 @@
             markCoding('agent-');
             const model = byId('profile-model');
             const no_model = !!model && model.value.trim() === '' && !profileDefaults.model;
-            byId('applySettingsBtn').disabled = byId('applyOnlyBtn').disabled = no_model || !settingsChanged();
+            // a field that can't be read as its type is said under the form, and holds Apply back until it is fixed
+            const problems = [];
+            readForm('agent-', problems);
+            const status = byId('settingsStatus');
+            if (problems.length) {
+                status.textContent = problems.join('. ');
+                status.classList.add('error');
+                status.dataset.form = 'true';
+            } else if (status.dataset.form) {
+                status.textContent = '';
+                status.classList.remove('error');
+                delete status.dataset.form;
+            }
+            byId('applySettingsBtn').disabled = byId('applyOnlyBtn').disabled = no_model || problems.length > 0 || !settingsChanged();
             byId('applySettingsBtn').title = no_model ? 'The profile needs a model' : '';
         }
         // an agent that is not connected has no process to restart: its changes can be kept for later, or it can be started with them
@@ -2458,16 +2576,24 @@
             }
             buildProfileForm();
         }
+        // the dialog starts from the settings as they are when it opens, so what Apply sends back is not older than that
+        let settingsAsked = 0;
         async function openAgentSettings(name) {
+            const asked = ++settingsAsked; // a second click before the first is answered: only the last one opens
+            const { settings, error } = await askSettings(name);
+            if (asked !== settingsAsked) return;
+            if (!settings) return showRefusal(name, error || `Could not read ${name}'s settings.`);
+            const res = await new Promise(resolve => socket.emit('get-profile-defaults', settings.base_profile ?? settingsSpec.base_profile?.default, settings.profile || {}, resolve));
+            if (asked !== settingsAsked) return;
             settingsAgent = name;
             byId('settingsTitle').textContent = name;
-            const settings = await fetchAgentSettings(name);
-            originalSettings = JSON.parse(JSON.stringify(settings || {}));
-            const base_profile = originalSettings.base_profile ?? settingsSpec.base_profile?.default;
-            const res = await new Promise(resolve => socket.emit('get-profile-defaults', base_profile, originalSettings.profile || {}, resolve));
+            originalSettings = settings;
             profileDefaults = res?.defaults || {};
             buildSettingsForm();
             byId('settingsAdvanced').open = byId('settingsPromptsBox').open = false;
+            byId('settingsStatus').textContent = '';
+            byId('settingsStatus').classList.remove('error');
+            delete byId('settingsStatus').dataset.form;
             onSettingsInput();
             const offline = settingsAgentOffline();
             byId('applyOnlyBtn').hidden = !offline;
@@ -2480,11 +2606,21 @@
         });
         function applySettings(start) {
             if (!settingsAgent) return;
-            const edited = { profile: readProfileForm(), load_memory: originalSettings?.load_memory ?? settingsSpec.load_memory.default, ...readForm('agent-') };
-            socket.emit('set-agent-settings', settingsAgent, edited, { start });
-            agentSettings[settingsAgent] = edited;
-            applyView(settingsAgent);
-            settingsDialog.close();
+            const problems = [];
+            const settings = readForm('agent-', problems);
+            const status = byId('settingsStatus');
+            if (problems.length) { status.textContent = problems.join('. '); status.classList.add('error'); return; }
+            const edited = { profile: readProfileForm(), load_memory: originalSettings?.load_memory ?? settingsSpec.load_memory.default, ...settings };
+            status.textContent = 'Applying…';
+            status.classList.remove('error');
+            byId('applySettingsBtn').disabled = byId('applyOnlyBtn').disabled = true;
+            // closed only once the MindServer has taken the settings. Turned down, the dialog stays as it was, with why
+            socket.emit('set-agent-settings', settingsAgent, edited, { start }, (res) => {
+                if (res?.success) { status.textContent = ''; settingsDialog.close(); return; }
+                status.textContent = res?.error || 'Not applied.';
+                status.classList.add('error');
+                onSettingsInput();
+            });
         }
         // the profile as it is in the dialog, changes not yet applied included, as a file that Upload profile reads
         byId('saveProfileBtn').addEventListener('click', () => {

@@ -1,4 +1,5 @@
-import { openSync, writeSync, readSync, closeSync, mkdirSync, copyFileSync, existsSync, fstatSync, statSync, ftruncateSync, lstatSync } from 'fs';
+import { openSync, writeSync, readSync, closeSync, mkdirSync, copyFileSync, existsSync, fstatSync, ftruncateSync, lstatSync } from 'fs';
+import { open as openFile } from 'fs/promises';
 import path from 'path';
 import { randomUUID } from 'crypto';
 
@@ -9,7 +10,8 @@ import { randomUUID } from 'crypto';
 //
 // A line is only ever added at the end, so writing costs the same however long the file is. Where each line
 // starts is remembered (one number an event), so any stretch of the log is read with one small read of just those
-// bytes, and the file is never read whole except by a search, and once when a saved log is opened.
+// bytes. A search reads a bounded stretch per request (see pageOf), and a saved log is read whole once, when it
+// is first opened, without blocking.
 
 let fd = null;
 let file = null;
@@ -58,29 +60,60 @@ function parseEvent(text) {
     } catch { return null; }
 }
 
+/**
+ * Notes where a log's lines start and who is in it, from its bytes fed in order, a chunk at a time. done()
+ * returns the byte its last whole line ends at.
+ */
+function lineIndexer(offsets, senders) {
+    let line_start = 0, rest = Buffer.alloc(0);
+    return {
+        feed(bytes) {
+            const chunk = Buffer.concat([rest, bytes]);
+            let from = 0;
+            for (let end = chunk.indexOf(10, from); end >= 0; end = chunk.indexOf(10, from)) {
+                const parsed = parseEvent(chunk.toString('utf8', from, end));
+                if (parsed) {
+                    senders.add(String(parsed.from ?? ''));
+                    offsets.push(line_start);
+                }
+                line_start += end + 1 - from;
+                from = end + 1;
+            }
+            rest = chunk.subarray(from);
+        },
+        done: () => line_start,
+    };
+}
+
+const INDEX_CHUNK = 1 << 20;
+
 /** One pass over a log for where its lines start and who is in it. Returns the byte its last whole line ends at. */
 function indexLog(fd, offsets, senders) {
     const total = fstatSync(fd).size;
-    const buffer = Buffer.alloc(1 << 20);
-    let line_start = 0, rest = Buffer.alloc(0);
+    const buffer = Buffer.alloc(INDEX_CHUNK);
+    const indexer = lineIndexer(offsets, senders);
     for (let at = 0; at < total;) {
         const read = readSync(fd, buffer, 0, buffer.length, at);
         if (read <= 0) break;
-        const chunk = Buffer.concat([rest, buffer.subarray(0, read)]);
-        let from = 0;
-        for (let end = chunk.indexOf(10, from); end >= 0; end = chunk.indexOf(10, from)) {
-            const parsed = parseEvent(chunk.toString('utf8', from, end));
-            if (parsed) {
-                senders.add(String(parsed.from ?? ''));
-                offsets.push(line_start);
-            }
-            line_start += end + 1 - from;
-            from = end + 1;
-        }
-        rest = chunk.subarray(from);
+        indexer.feed(buffer.subarray(0, read));
         at += read;
     }
-    return line_start;
+    return indexer.done();
+}
+
+/** indexLog of an open FileHandle, a chunk at a time, letting the MindServer get on with other work between them. */
+async function indexLogAsync(handle, offsets, senders) {
+    const { size: total } = await handle.stat();
+    const buffer = Buffer.alloc(INDEX_CHUNK);
+    const indexer = lineIndexer(offsets, senders);
+    for (let at = 0; at < total;) {
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, at);
+        if (bytesRead <= 0) break;
+        indexer.feed(buffer.subarray(0, bytesRead));
+        at += bytesRead;
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    return indexer.done();
 }
 
 /** The file the log is in, the id of the log, and how many events it has. */
@@ -133,8 +166,9 @@ function readEvents(log, start, end) {
 /**
  * A page of the log, going back from an event: the last `limit` events before `before` (the end of the log if
  * it is not given) that are from one of `from` (anyone if empty) and have `text` in them (any case).
- * Returns {events, next, total, senders}: the events oldest first, and `next` to pass as `before` for the page
- * before this one, 0 when the start of the log has been reached.
+ * Returns {events, next, total, senders, partial}: the events oldest first, and `next` to pass as `before` for the
+ * page before this one, 0 when the start of the log has been reached. A filtered page reads so far back at most:
+ * `partial` says it stopped there with fewer events than `limit`, and that asking from `next` finds more, if any.
  */
 export function firehosePage(options = {}) {
     return pageOf({ fd, offsets, size, senders }, options);
@@ -142,28 +176,40 @@ export function firehosePage(options = {}) {
 
 // saved logs that were asked for: where their lines start, kept until the file changes. The few last asked for
 const saved_logs = new Map();
+// saved logs being read for the first time: requests that come meanwhile wait for the same read
+const indexing = new Map(); // file -> {mtime, bytes, done: Promise}
 
 /**
  * A page of a log that is not the one being written, like a session's saved one: the same as firehosePage, of
- * the file. Nothing follows such a log: its events are as they were when it was saved.
+ * the file. Nothing follows such a log: its events are as they were when it was saved. Resolves once the page is
+ * read; a log asked for the first time is read whole first, a chunk at a time.
  */
-export function savedFirehosePage(saved, options = {}) {
+export async function savedFirehosePage(saved, options = {}) {
     if (!existsSync(saved)) return { events: [], next: 0, total: 0, senders: [] };
     if (lstatSync(saved).isSymbolicLink()) throw new Error(`Refusing to follow symbolic link: ${saved}`);
-    const stat = statSync(saved);
-    let log = saved_logs.get(saved);
-    const read = openSync(saved, 'r');
+    // the file is open only for as long as the page takes: a save may write it over at any time
+    const handle = await openFile(saved, 'r');
     try {
-        if (!log || log.mtime !== stat.mtimeMs || log.bytes !== stat.size) {
-            log = { offsets: [], senders: new Set(), mtime: stat.mtimeMs, bytes: stat.size };
-            log.size = indexLog(read, log.offsets, log.senders);
+        const { mtimeMs: mtime, size: bytes } = await handle.stat();
+        let log = saved_logs.get(saved);
+        if (!log || log.mtime !== mtime || log.bytes !== bytes) {
+            let pending = indexing.get(saved);
+            if (!pending || pending.mtime !== mtime || pending.bytes !== bytes) {
+                const fresh = { offsets: [], senders: new Set(), mtime, bytes };
+                pending = {
+                    mtime, bytes,
+                    done: indexLogAsync(handle, fresh.offsets, fresh.senders).then(size => ({ ...fresh, size })),
+                };
+                indexing.set(saved, pending);
+                pending.done.finally(() => { if (indexing.get(saved) === pending) indexing.delete(saved); }).catch(() => {});
+            }
+            log = await pending.done;
             saved_logs.delete(saved);
             saved_logs.set(saved, log);
             while (saved_logs.size > 4) saved_logs.delete(saved_logs.keys().next().value);
         }
-        // the file is open only for as long as the page takes: a save may write it over at any time
-        return pageOf({ ...log, fd: read }, options);
-    } finally { closeSync(read); }
+        return pageOf({ ...log, fd: handle.fd }, options);
+    } finally { await handle.close(); }
 }
 
 /** Closes the working log. For tests and shutdown; the next log or event opens a file again. */
@@ -176,8 +222,20 @@ export function closeFirehose() {
     offsets.length = 0;
     senders.clear();
     saved_logs.clear();
+    indexing.clear();
 }
 
+/**
+ * How many events a filtered page reads at most. A search with few or no matches stops there and answers with
+ * what it has, and with `next` where to carry on from, instead of reading the whole log in one go while the
+ * MindServer can do nothing else.
+ */
+const MAX_SCAN = 20000;
+
+/**
+ * A page of a log {fd, offsets, size, senders}: see firehosePage. `partial` is true when a filtered page was cut
+ * short by MAX_SCAN before it was full and before the start of the log: asking again from `next` carries on.
+ */
 function pageOf(log, { before, limit = 200, from = [], text = '' } = {}) {
     const { offsets, senders } = log;
     const total = offsets.length;
@@ -187,9 +245,12 @@ function pageOf(log, { before, limit = 200, from = [], text = '' } = {}) {
     const needle = String(text ?? '').toLowerCase();
     const filtered = wanted || needle;
     const found = [];
-    // without a filter this is one read. with one, the log is read backwards a stretch at a time until the page is full
-    while (end > 0 && found.length < limit) {
-        const start = Math.max(0, end - (filtered ? 2000 : limit - found.length));
+    let scanned = 0;
+    // without a filter this is one read. with one, the log is read backwards a stretch at a time until the page is
+    // full, or MAX_SCAN events have been read
+    while (end > 0 && found.length < limit && scanned < MAX_SCAN) {
+        const start = Math.max(0, end - (filtered ? Math.min(2000, MAX_SCAN - scanned) : limit - found.length));
+        scanned += end - start;
         const events = readEvents(log, start, end);
         for (let i = events.length - 1; i >= 0 && found.length < limit; i--) {
             const event = events[i];
@@ -200,5 +261,6 @@ function pageOf(log, { before, limit = 200, from = [], text = '' } = {}) {
         }
         if (!events.length) break;
     }
-    return { events: found.reverse(), next: end, total, senders: [...senders].sort() };
+    const partial = !!filtered && found.length < limit && end > 0;
+    return { events: found.reverse(), next: end, total, senders: [...senders].sort(), partial };
 }

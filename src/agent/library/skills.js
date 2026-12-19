@@ -1,8 +1,10 @@
 import * as mc from "../../utils/mcdata.js";
 import * as world from "./world.js";
 import { worldQueries } from './world_queries.js';
-import { collectBlocks, blockTypes } from './mining.js';
-import { assertActionOwner, actionContext, onActionCleanup, cancellable } from '../action_context.js';
+import { collectBlocks, blockTypes, timedDig } from './mining.js';
+import { opening } from './windows.js';
+import { assertActionOwner, actionContext, onActionCleanup, cancellable, withoutAction } from '../action_context.js';
+import { holdHand } from '../hand.js';
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
 import settings from "../../../settings.js";
@@ -67,7 +69,7 @@ async function syncInventory(bot) {
 async function autoLight(bot) {
     if (!bot.entity || bot.entity.isInWater || bot.entity.onGround === false) return false;
     const pos = world.getPosition(bot);
-    if (queryBlock(bot, pos)?.name !== 'air') return false;
+    if (!mc.isAir(queryBlock(bot, pos)?.name)) return false;
     const below = queryBlock(bot, pos.offset(0, -1, 0));
     const s = below?.shapes;
     if (!below || below.boundingBox !== 'block' || !s || s.length !== 1 ||
@@ -116,25 +118,6 @@ async function equipHighestAttack(bot) {
 
 // ---- windows: chests, furnaces, crafting tables (y1d) ----
 
-/**
- * Runs something that opens a window, and calls the wait off the moment the action is interrupted. A server
- * that will not open a window says nothing, so the wait is all there is; uninterruptible, it got the agent
- * killed for not stopping. A window that turns up after the wait was given up is closed again.
- */
-async function opening(bot, open) {
-    const watch = setInterval(() => { if (bot.interrupt_code) bot.cancelWindowOpen?.(); }, 100);
-    try {
-        return await open();
-    } catch (err) {
-        const late = (window) => { try { bot.closeWindow(window); } catch (e) { /* gone already */ } };
-        bot.once?.('windowOpen', late);
-        setTimeout(() => bot.removeListener?.('windowOpen', late), 3000);
-        throw err;
-    } finally {
-        clearInterval(watch);
-    }
-}
-
 /** Whether a block is within a hand's reach of the bot's eyes, measured to the nearest point of the block. */
 function withinReach(bot, block, reach = 4.5) {
     const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0);
@@ -175,6 +158,7 @@ export async function craftRecipe(bot, itemName, num=1) {
      * Attempt to craft the given item name from a recipe. May craft many items.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {string} itemName, the item name to craft.
+     * @param {number} num, the number of times to craft the recipe, not the number of items: one craft of oak_planks makes 4. Defaults to 1.
      * @returns {Promise<boolean>} true if the recipe was crafted, false otherwise.
      * @example
      * await skills.craftRecipe(bot, "stick");
@@ -251,8 +235,13 @@ export async function craftRecipe(bot, itemName, num=1) {
 
     if (craftingTable && !withinReach(bot, craftingTable)) {
         const at = craftingTable.position;
-        await goToPosition(bot, at.x, at.y, at.z, 3);
+        const reached = await goToPosition(bot, at.x, at.y, at.z, 3);
         if (bot.interrupt_code) return false;
+        // A walk that ended short still counts when it brought the table within reach.
+        if (!reached && !withinReach(bot, craftingTable)) {
+            log(bot, `Could not get to the crafting table to craft ${itemName}.`);
+            return false;
+        }
     }
 
     console.log('crafting...');
@@ -261,6 +250,9 @@ export async function craftRecipe(bot, itemName, num=1) {
     // the others for the rest: sticks from oak planks and then birch planks.
     const inventory = world.getInventoryCounts(bot); //Items in the agents inventory
     const plan = mc.planCrafts(inventory, recipes.map(recipe => mc.ingredientsFromPrismarineRecipe(recipe)), num);
+    // The crafts made so far. An interrupt can come between any two of them, so what was planned is not what
+    // was made.
+    let crafted = 0;
     try {
         const oneAtATime = typeof bot._syncWindow === 'function';
         for (const step of plan.crafts) {
@@ -271,10 +263,12 @@ export async function craftRecipe(bot, itemName, num=1) {
                 for (let i = 0; i < step.num; i++) {
                     if (bot.interrupt_code) break;
                     await opening(bot, () => bot.craft(recipes[step.recipe], 1, craftingTable));
+                    crafted++;
                     if (i < step.num - 1) await syncInventory(bot);
                 }
             } else {
                 await bot.craft(recipes[step.recipe], step.num, craftingTable);
+                crafted += step.num;
             }
         }
         await syncInventory(bot);
@@ -284,6 +278,10 @@ export async function craftRecipe(bot, itemName, num=1) {
         if (placedTable) {
             await collectBlock(bot, 'crafting_table', 1);
         }
+        return false;
+    }
+    if (bot.interrupt_code) {
+        log(bot, `Crafting ${itemName} was stopped after ${crafted} of ${num} crafts. You now have ${world.getInventoryCounts(bot)[itemName] || 0} ${itemName}.`);
         return false;
     }
     if (plan.num < num) {
@@ -334,40 +332,74 @@ export async function wait(bot, milliseconds) {
     return true;
 }
 
+// How long a command's reply is waited for, and how long more lines of it are waited for once it has begun.
+const COMMAND_REPLY_MS = 1000;
+const COMMAND_MORE_LINES_MS = 100;
+
+// The translation keys of a server message and of the pieces it is made of.
+function translationKeys(message, keys = []) {
+    if (!message || typeof message !== 'object') return keys;
+    if (typeof message.translate === 'string') keys.push(message.translate);
+    for (const part of [...(message.with ?? []), ...(message.extra ?? [])]) translationKeys(part, keys);
+    return keys;
+}
+
+// Whether a system message reads as the reply to a command. Commands answer with their own messages
+// ("commands.fill.success", "argument.block.id.invalid", "command.unknown.command"), while deaths,
+// advancements and players joining have keys of their own. A message with no key at all is plain text, as
+// some servers and plugins send, and is taken unless it is a player joining or leaving.
+const COMMAND_REPLY_KEY = /^(commands?|arguments?|parsing|permissions)\./;
+function isCommandReply(text, position, message) {
+    if (position === 'chat' || position === 'game_info') return false;
+    const keys = translationKeys(message);
+    if (keys.length > 0) return keys.some(key => COMMAND_REPLY_KEY.test(key));
+    return !/(joined|left) the game$/.test(text);
+}
+
 export async function runCommand(bot, command) {
     assertActionOwner(bot);
     /**
-     * Run a server command like /fill, /setblock or /tp and get the server's reply. Needs cheats or operator permission. Prefer this over bot.chat for commands, since the reply says why a command failed. Errors are always reported. Success messages are too, unless the server has command feedback turned off, so an empty reply means the command did not fail.
+     * Run a server command like /fill, /setblock or /tp and get the server's reply. Needs cheat mode. Prefer this over bot.chat for commands, since the reply says why a command failed. Errors are always reported. Success messages are too, unless the server has command feedback turned off, so no reply does not by itself mean the command failed: check the world when it matters.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {string} command, the command to run, with or without the leading slash.
-     * @returns {Promise<string>} the server's reply, or an empty string if it did not reply.
+     * @returns {Promise<string|null>} the server's reply, or null when the command was not sent (cheat mode is off) or no reply came.
      * @example
      * let reply = await skills.runCommand(bot, '/fill 10 64 10 14 64 14 oak_planks');
-     * log(bot, reply); // "Successfully filled 25 block(s)"
+     * log(bot, reply ?? 'no reply'); // "Successfully filled 25 block(s)"
      **/
     if (!command.startsWith('/')) command = '/' + command;
+    if (!modeIsOn(bot, 'cheat')) {
+        log(bot, `Cannot run ${command}: commands need cheat mode, which is off.`);
+        return null;
+    }
     const replies = [];
-    const onMessage = (message, position) => {
-        // command replies are system messages, but so are things like players joining and leaving
-        if (position === 'chat' || /(joined|left) the game$/.test(message)) return;
-        replies.push(message);
+    const onMessage = (text, position, message) => {
+        if (isCommandReply(text, position, message)) replies.push(text);
     };
     bot.on('messagestr', onMessage);
     try {
         bot.chat(command);
-        // a reply arrives within a tick or two, then allow a moment for any extra lines
+        // a reply usually arrives within a tick or two, later on a busy server; then allow a moment for any
+        // extra lines
         const start = Date.now();
-        while (replies.length === 0 && Date.now() - start < 300 && !bot.interrupt_code) {
+        while (replies.length === 0 && Date.now() - start < COMMAND_REPLY_MS && !bot.interrupt_code) {
             await new Promise(resolve => setTimeout(resolve, 20));
         }
-        if (replies.length > 0) await new Promise(resolve => setTimeout(resolve, 50));
+        if (replies.length > 0) await new Promise(resolve => setTimeout(resolve, COMMAND_MORE_LINES_MS));
     } finally {
         bot.removeListener('messagestr', onMessage);
     }
+    if (replies.length === 0) {
+        log(bot, `${command} got no reply.`);
+        return null;
+    }
     const reply = replies.join('\n');
-    if (reply) log(bot, `${command} -> ${reply}`);
+    log(bot, `${command} -> ${reply}`);
     return reply;
 }
+
+// How long a /fill that got no reply is given to show its blocks.
+const FILL_SHOWS_MS = 2000;
 
 export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
     assertActionOwner(bot);
@@ -398,34 +430,41 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
 
     if (modeIsOn(bot, 'cheat')) {
         const reply = await runCommand(bot, `/fill ${min_x} ${min_y} ${min_z} ${max_x} ${max_y} ${max_z} ${blockType}`);
-        if (/successfully filled [1-9]\d* block\(s\)/i.test(reply)) {
+        if (/successfully filled [1-9]\d* block\(s\)/i.test(reply ?? '')) {
             log(bot, `Filled (${min_x}, ${min_y}, ${min_z}) to (${max_x}, ${max_y}, ${max_z}) with ${blockType}.`);
             return true;
         }
         // The reply can't be relied on (feedback off, a localized message, no-op or refused fill), so verify
         // every block in the box, not just its two corners.
-        await new Promise(resolve => setTimeout(resolve, 150));
-        let wrong = null;
-        for (let y = min_y; y <= max_y && !wrong; y++) {
-            for (let x = min_x; x <= max_x && !wrong; x++) {
-                for (let z = min_z; z <= max_z; z++) {
-                    const block = queryBlock(bot, new Vec3(x, y, z));
-                    if (!block || block.name !== block_name) {
-                        wrong = { block, position: new Vec3(x, y, z) };
-                        break;
+        const firstWrong = () => {
+            for (let y = min_y; y <= max_y; y++) {
+                for (let x = min_x; x <= max_x; x++) {
+                    for (let z = min_z; z <= max_z; z++) {
+                        const block = queryBlock(bot, new Vec3(x, y, z));
+                        if (!block || block.name !== block_name) return { block, position: new Vec3(x, y, z) };
                     }
                 }
             }
-        }
+            return null;
+        };
+        // A reply means the fill has run, and its blocks are in by now. With none, the server may only be slow,
+        // and the blocks are given a while to show up before the fill is called a failure.
+        const until = Date.now() + (reply === null ? FILL_SHOWS_MS : 0);
+        let wrong;
+        do {
+            await new Promise(resolve => setTimeout(resolve, 150));
+            wrong = firstWrong();
+        } while (wrong && Date.now() < until && !bot.interrupt_code);
+        const said = reply?.trim() ?? '';
         if (wrong) {
             const reason = wrong.block
                 ? `the block at ${wrong.position} is ${wrong.block.name}, not ${block_name}`
                 : `the block at ${wrong.position} could not be read`;
-            const serverSaid = reply.trim() && !/no blocks were filled/i.test(reply) ? ` Server said: ${reply.trim()}` : '';
+            const serverSaid = said && !/no blocks were filled/i.test(said) ? ` Server said: ${said}` : '';
             log(bot, `Fill failed, ${reason}.${serverSaid}`);
             return false;
         }
-        if (/no blocks were filled/i.test(reply)) log(bot, `That is not an error, the box was already ${block_name}.`);
+        if (/no blocks were filled/i.test(said)) log(bot, `That is not an error, the box was already ${block_name}.`);
         else log(bot, `Filled (${min_x}, ${min_y}, ${min_z}) to (${max_x}, ${max_y}, ${max_z}) with ${blockType}.`);
         return true;
     }
@@ -537,99 +576,99 @@ export async function smeltItem(bot, itemName, num=1, furnace_block=null) {
         furnace = await opening(bot, () => bot.openFurnace(furnaceBlock));
     } catch (err) {
         if (!bot.interrupt_code) log(bot, `The furnace at ${furnaceBlock.position} did not open.`);
+        if (placedFurnace) await collectBlock(bot, 'furnace', 1);
         return false;
     }
-    const leave = async () => {
+    // However the smelt ends, even with a take that throws (an inventory too full for the output), the window
+    // is closed and a furnace placed for it is taken back.
+    try {
+        // A furnace that burns with another kind of item in it is somebody's work: it and its output are left
+        // alone. A cold one only has leftovers in it. So the slots are read before anything is taken out.
+        let input_item = furnace.inputItem();
+        const other_input = input_item && input_item.type !== mc.getItemId(itemName) && input_item.count > 0;
+        if (other_input) {
+            const lit = queryBlock(bot, furnaceBlock.position)?.getProperties?.().lit;
+            if (lit === true || lit === 'true') {
+                log(bot, `The furnace is currently smelting ${mc.getItemName(input_item.type)}. Wait for it, use another furnace, or empty this one with !clearFurnace (skills.clearNearestFurnace in code).`);
+                return false;
+            }
+        }
+        // what the last one to use the furnace left in its output is taken out: of another kind it stops the
+        // furnace, and of the same kind it would be counted as smelted here
+        if (furnace.outputItem()) {
+            const left = await furnace.takeOutput();
+            if (left) log(bot, `Took ${left.count} ${left.name} that was already in the furnace's output.`);
+        }
+        if (other_input) {
+            const left = await furnace.takeInput();
+            log(bot, `Took ${left?.count ?? input_item.count} ${mc.getItemName(input_item.type)} that was left in the cold furnace's input.`);
+        }
+
+        // fuel the furnace
+        if (!furnace.fuelItem()) {
+            let fuel = mc.getSmeltingFuel(bot);
+            if (!fuel) {
+                log(bot, `You have no fuel to smelt ${itemName}, you need coal, charcoal, or wood.`);
+                return false;
+            }
+            log(bot, `Using ${fuel.name} as fuel.`);
+
+            const put_fuel = Math.ceil(num / mc.getFuelSmeltOutput(fuel.name));
+
+            if (fuel.count < put_fuel) {
+                log(bot, `You don't have enough ${fuel.name} to smelt ${num} ${itemName}; you need ${put_fuel}.`);
+                return false;
+            }
+            await furnace.putFuel(fuel.type, null, put_fuel);
+            log(bot, `Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
+            console.log(`Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
+        }
+        // put the items in the furnace
+        await furnace.putInput(mc.getItemId(itemName), null, num);
+        // wait for the items to smelt
+        let total = 0;
+        let smelted_item = null;
+        await new Promise(resolve => setTimeout(resolve, 200));
+        let last_collected = Date.now();
+        while (total < num) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            if (furnace.outputItem()) {
+                smelted_item = await furnace.takeOutput();
+                if (smelted_item) {
+                    total += smelted_item.count;
+                    last_collected = Date.now();
+                }
+            }
+            if (Date.now() - last_collected > 11000) {
+                break; // if nothing has been collected in 11 seconds, stop
+            }
+            if (bot.interrupt_code) {
+                break;
+            }
+        }
+        // take all remaining in input/fuel slots
+        if (furnace.inputItem()) {
+            await furnace.takeInput();
+        }
+        if (furnace.fuelItem()) {
+            await furnace.takeFuel();
+        }
+
+        if (total === 0) {
+            log(bot, `Failed to smelt ${itemName}.`);
+            return false;
+        }
+        if (total < num) {
+            log(bot, `Only smelted ${total} ${mc.getItemName(smelted_item.type)}.`);
+            return false;
+        }
+        log(bot, `Successfully smelted ${itemName}, got ${total} ${mc.getItemName(smelted_item.type)}.`);
+        return true;
+    } finally {
         try { await bot.closeWindow(furnace); } catch (err) { /* closed already */ }
         await syncInventory(bot);
         if (placedFurnace) await collectBlock(bot, 'furnace', 1);
-        return false;
-    };
-    // what the last one to use the furnace left in its output is taken out: of another kind it stops the
-    // furnace, and of the same kind it would be counted as smelted here
-    if (furnace.outputItem()) {
-        const left = await furnace.takeOutput();
-        if (left) log(bot, `Took ${left.count} ${left.name} that was already in the furnace's output.`);
     }
-    // check if the furnace is already smelting something
-    let input_item = furnace.inputItem();
-    if (input_item && input_item.type !== mc.getItemId(itemName) && input_item.count > 0) {
-        // a furnace that burns is somebody's work. A cold one only has leftovers in it
-        const lit = queryBlock(bot, furnaceBlock.position)?.getProperties?.().lit;
-        if (lit === true || lit === 'true') {
-            log(bot, `The furnace is currently smelting ${mc.getItemName(input_item.type)}. Wait for it, use another furnace, or empty this one with clearFurnace.`);
-            return await leave();
-        }
-        const left = await furnace.takeInput();
-        log(bot, `Took ${left?.count ?? input_item.count} ${mc.getItemName(input_item.type)} that was left in the cold furnace's input.`);
-    }
-
-    // fuel the furnace
-    if (!furnace.fuelItem()) {
-        let fuel = mc.getSmeltingFuel(bot);
-        if (!fuel) {
-            log(bot, `You have no fuel to smelt ${itemName}, you need coal, charcoal, or wood.`);
-            return await leave();
-        }
-        log(bot, `Using ${fuel.name} as fuel.`);
-
-        const put_fuel = Math.ceil(num / mc.getFuelSmeltOutput(fuel.name));
-
-        if (fuel.count < put_fuel) {
-            log(bot, `You don't have enough ${fuel.name} to smelt ${num} ${itemName}; you need ${put_fuel}.`);
-            return await leave();
-        }
-        await furnace.putFuel(fuel.type, null, put_fuel);
-        log(bot, `Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
-        console.log(`Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
-    }
-    // put the items in the furnace
-    await furnace.putInput(mc.getItemId(itemName), null, num);
-    // wait for the items to smelt
-    let total = 0;
-    let smelted_item = null;
-    await new Promise(resolve => setTimeout(resolve, 200));
-    let last_collected = Date.now();
-    while (total < num) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        if (furnace.outputItem()) {
-            smelted_item = await furnace.takeOutput();
-            if (smelted_item) {
-                total += smelted_item.count;
-                last_collected = Date.now();
-            }
-        }
-        if (Date.now() - last_collected > 11000) {
-            break; // if nothing has been collected in 11 seconds, stop
-        }
-        if (bot.interrupt_code) {
-            break;
-        }
-    }
-    // take all remaining in input/fuel slots
-    if (furnace.inputItem()) {
-        await furnace.takeInput();
-    }
-    if (furnace.fuelItem()) {
-        await furnace.takeFuel();
-    }
-
-    try { await bot.closeWindow(furnace); } catch (err) { /* closed already */ }
-    await syncInventory(bot);
-
-    if (placedFurnace) {
-        await collectBlock(bot, 'furnace', 1);
-    }
-    if (total === 0) {
-        log(bot, `Failed to smelt ${itemName}.`);
-        return false;
-    }
-    if (total < num) {
-        log(bot, `Only smelted ${total} ${mc.getItemName(smelted_item.type)}.`);
-        return false;
-    }
-    log(bot, `Successfully smelted ${itemName}, got ${total} ${mc.getItemName(smelted_item.type)}.`);
-    return true;
 }
 
 export async function clearNearestFurnace(bot, furnace_block=null) {
@@ -689,14 +728,24 @@ export function hasMeleeWeapon(bot) {
     return (bot.inventory?.items?.() ?? []).some(i => i.name.includes('sword') || (i.name.includes('axe') && !i.name.includes('pickaxe')));
 }
 
+/**
+ * True for an entity that is dead: what a fight with it can claim as a kill (see mc.hasDied). One the bot can't
+ * see right now is not dead, and nor is one the server took away without its dying (despawned, or gone out of
+ * the bot's tracking range): the fight has lost it.
+ */
+function entityDead(bot, entity) {
+    return mc.hasDied(entity);
+}
+
+/**
+ * True for an entity that is alive and that the bot knows of: something to go on fighting. Looked up by id, since
+ * a provider may hand out a stand-in for a mob that just slipped out of view, which is another object for the
+ * same mob. False both for one that is dead and for one the bot has lost track of (entityDead tells them apart).
+ */
 function entityAlive(bot, entity) {
     if (!entity || entity.isValid === false) return false;
-    const near = world.getNearbyEntities(bot, 128);
-    if (!near.includes(entity)) return false;
-    // (y1b) a mob is dead at the blow that takes its health to nothing, and has dropped what it drops. The server
-    // takes it away a second later, when it has fallen over: a second that used to be spent swinging at it
-    const health = entity.type === 'player' ? null : entity.metadata?.[9];
-    return !(typeof health === 'number' && health <= 0);
+    if (!world.getNearbyEntities(bot, 128).some(known => known.id === entity.id)) return false;
+    return !entityDead(bot, entity);
 }
 
 /** The look direction that lands a fully drawn arrow on a point, or null when it is out of reach. */
@@ -788,42 +837,52 @@ async function shootArrow(bot, entity) {
     if (!bow_item) return false;
     if (bot.heldItem?.name !== 'bow') await bot.equip(bow_item, 'hand');
     if (!bowAim(bot, aimPoint(entity))) return false;
-    bot.activateItem();
-    const start = Date.now();
-    let from = entity.position.clone(), from_t = start, vel = new Vec3(0, 0, 0);
-    let aim = null;
-    while (Date.now() - start < 1150) {
-        if (!entityAlive(bot, entity) || bot.interrupt_code) break;
-        const now = Date.now();
-        // (y2e) what will be on the bot in half a second is shot at now, half drawn: at that range the arrow does not
-        // miss, and a full draw is let go with the thing already there. A phantom comes down at 12 blocks a second
-        if (now - start >= 400) {
-            const to_bot = bot.entity.position.minus(entity.position);
-            const dist = to_bot.norm();
-            const nearing = dist > 0.1 ? vel.dot(to_bot) / dist * 20 : 0; // blocks a second
-            if (dist < 3.5 || (nearing > 1 && (dist - 3) / nearing < 0.5)) break;
+    // The draw holds the hand (hand.js), and the bow is let go however the shot ends. A stop mid-draw makes the
+    // next look throw, and a bow left drawn on the server takes the next use of the hand (a shield, a meal) and
+    // looses a stray arrow at the next release.
+    const releaseHand = holdHand(bot, 'bow');
+    let drawn = false, aim = null;
+    try {
+        bot.activateItem();
+        drawn = true;
+        const start = Date.now();
+        let from = entity.position.clone(), from_t = start, vel = new Vec3(0, 0, 0);
+        while (Date.now() - start < 1150) {
+            if (!entityAlive(bot, entity) || bot.interrupt_code) break;
+            const now = Date.now();
+            // (y2e) what will be on the bot in half a second is shot at now, half drawn: at that range the arrow does not
+            // miss, and a full draw is let go with the thing already there. A phantom comes down at 12 blocks a second
+            if (now - start >= 400) {
+                const to_bot = bot.entity.position.minus(entity.position);
+                const dist = to_bot.norm();
+                const nearing = dist > 0.1 ? vel.dot(to_bot) / dist * 20 : 0; // blocks a second
+                if (dist < 3.5 || (nearing > 1 && (dist - 3) / nearing < 0.5)) break;
+            }
+            if (now - from_t >= 300) {
+                vel = entity.position.minus(from).scaled(50 / (now - from_t)); // blocks a tick
+                if (entity.name !== 'phantom') vel.y = 0; // (y1a) a phantom comes down at the bot: its height is most of its movement
+                from = entity.position.clone(); from_t = now;
+            }
+            let point = aimPoint(entity);
+            aim = bowAim(bot, point);
+            if (aim) aim = bowAim(bot, point.plus(vel.scaled(aim.ticks))) ?? aim;
+            if (aim) await bot.look(aim.yaw, aim.pitch, true);
+            await new Promise(resolve => setTimeout(resolve, 50));
         }
-        if (now - from_t >= 300) {
-            vel = entity.position.minus(from).scaled(50 / (now - from_t)); // blocks a tick
-            if (entity.name !== 'phantom') vel.y = 0; // (y1a) a phantom comes down at the bot: its height is most of its movement
-            from = entity.position.clone(); from_t = now;
-        }
-        let point = aimPoint(entity);
-        aim = bowAim(bot, point);
-        if (aim) aim = bowAim(bot, point.plus(vel.scaled(aim.ticks))) ?? aim;
         if (aim) await bot.look(aim.yaw, aim.pitch, true);
-        await new Promise(resolve => setTimeout(resolve, 50));
+        await new Promise(resolve => setTimeout(resolve, 100));
+    } finally {
+        // outside the action: once it is stopped, what it asks of the bot is dropped (guardBotActions)
+        if (drawn) withoutAction(() => bot.deactivateItem());
+        releaseHand();
     }
-    if (aim) await bot.look(aim.yaw, aim.pitch, true);
-    await new Promise(resolve => setTimeout(resolve, 100));
-    bot.deactivateItem();
     await new Promise(resolve => setTimeout(resolve, 150));
     return !!aim;
 }
 
 /**
- * Fights an entity with the bow until it is dead, it comes into sword reach, the arrows run out or no shot can be made.
- * Returns 'dead', 'close', 'interrupted' or 'blocked'.
+ * Fights an entity with the bow until it is dead, it comes into sword reach, the arrows run out, no shot can be made
+ * or the bot loses track of it. Returns 'dead', 'close', 'interrupted', 'blocked' or 'lost'.
  */
 async function shootUntilDead(bot, entity, melee_range = 0, look_for_shot = true) {
     let blocked = 0;
@@ -846,7 +905,7 @@ async function shootUntilDead(bot, entity, melee_range = 0, look_for_shot = true
         blocked = 0;
         await shootArrow(bot, entity);
     }
-    return 'dead';
+    return entityDead(bot, entity) ? 'dead' : 'lost';
 }
 
 // ---- fighting archers ------------------------------------------------------------------------------------------
@@ -955,7 +1014,7 @@ function arrivesSoon(bot, e) {
 /**
  * (y2e) True when something that hits by hand will be on the bot before an arrow could be let go and the sword
  * taken, or a witch or a pillager has the bot inside its own reach: standing there with a bow is a duel they win,
- * and the bot with a sword runs at them (meleeFight) as it does at an archer when it has no shield.
+ * and the bot with a sword runs at them as it does at an archer when it has no shield.
  */
 export function walkerArrives(bot) {
     const me = bot.entity.position;
@@ -1130,7 +1189,7 @@ async function archerDuel(bot, wanted = null, range = 40, retreat_health = 0, al
                 let s = seen.get(e.id);
                 const seen_before = !!s;
                 if (!s) seen.set(e.id, s = { drawing: false, draw_start: 0, shot_at: 0, from: e.position.clone(), from_t: now, vel: new Vec3(0, 0, 0) });
-                const drawing = !!((e.metadata?.[8] ?? 0) & 1);
+                const drawing = !!((mc.metadataField(e, 'living_entity_flags') ?? 0) & 1);
                 const first = !seen_before;
                 // one already drawing when first seen may be about to let go
                 if (drawing && !s.drawing) { s.draw_start = first ? now - 700 : now; draws_seen++; }
@@ -1246,6 +1305,7 @@ export async function fightArchers(bot, stay = false) {
     /**
      * Fight the skeletons that have the bot in sight, with the bow and from behind the shield if there is one.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @param {boolean} stay, whether to fight only from where the bot stands, never stepping to a spot with a clearer shot. Defaults to false.
      * @returns {Promise<boolean>} true if no archer is left in sight.
      **/
     pauseMode(bot, 'self_defense');
@@ -1335,11 +1395,6 @@ async function duelRounds(bot, wanted = null, stay = false) {
 // ---- melee fighting --------------------------------------------------------------------------------------------
 
 const RANGED_MOBS = ['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'];
-const RUSH_FROM = 20;           // an archer is rushed under direct control from this far, with no shield
-const RUSH_WEAVE_OUTSIDE = 5;   // further than this from it, the rush slants to one side and the other
-const RUSH_WEAVE_MS = 900;
-const SPRINT_OUTSIDE = 3.6;     // the last blocks into any melee are sprinted down to this distance
-const CHASE_FROM = 12;          // (y1b) an animal that can do no harm is run at under direct control from this far
 
 /** Milliseconds between swings that hit at full strength with what is held. */
 function swingCooldown(bot) {
@@ -1360,20 +1415,6 @@ function safeToStand(bot, pos) {
     for (const b of [feet, head]) {
         if (b.boundingBox === 'block') return false;
         if (/lava|water|fire|cactus|berry|wither_rose|powder_snow|cobweb/.test(b.name)) return false;
-    }
-    return true;
-}
-
-/** True when the bot can walk straight to the entity over level safe ground and hit it on the way. */
-function clearWalk(bot, entity) {
-    const from = bot.entity.position, to = entity.position;
-    if (Math.abs(to.y - from.y) > 1.2) return false;
-    const delta = to.minus(from);
-    const steps = Math.max(1, Math.ceil(delta.norm() / 0.5));
-    for (let i = 1; i < steps; i++) {
-        const p = from.plus(delta.scaled(i / steps));
-        p.y = from.y + 0.01;
-        if (!safeToStand(bot, p)) return false;
     }
     return true;
 }
@@ -1447,6 +1488,20 @@ export function outmatched(bot, enemy) {
     if (hasBow(bot)) return false;
     // and whatever else is fought with fists in an archer's sight is fought under its arrows
     return RANGED_MOBS.includes(enemy.name) || !!archerInSight(bot, 16);
+}
+
+/**
+ * The creeper the bot should get away from before anything else, or null: one within 6 blocks that is closer
+ * than 5, has begun to swell, or that the bot has nothing to fight with. A hit only lights a creeper, and the
+ * blast goes round a shield to take the ground from under the bot. combat.js backs away from it, and defendSelf
+ * stops its fight for it, so that the back-away can start.
+ */
+export function creeperToFlee(bot) {
+    const creeper = world.getNearestEntityWhere(bot, entity => entity.name === 'creeper', 6);
+    if (!creeper) return null;
+    if (bot.entity.position.distanceTo(creeper.position) < 5 || mc.isLitCreeper(creeper)) return creeper;
+    // A minimal test bot may not have every method outmatched asks for; a real bot does.
+    try { return outmatched(bot, creeper) ? creeper : null; } catch (err) { return null; }
 }
 
 // ---- too many to fight on the ground: up a pillar, and fight from the top ----
@@ -1612,7 +1667,7 @@ function nextArrow(bot, range = 16) {
         let s = seen.get(e.id);
         const fresh = !s || now - s.at > 300; // not watched lately: a draw seen now may be nearly done
         if (!s) seen.set(e.id, s = { drawing: false, draw_start: 0, shot_at: 0, at: now });
-        const drawing = !!((e.metadata?.[8] ?? 0) & 1);
+        const drawing = !!((mc.metadataField(e, 'living_entity_flags') ?? 0) & 1);
         if (drawing && (!s.drawing || fresh)) s.draw_start = fresh ? now - 700 : now;
         if (!drawing && s.drawing && !fresh) s.shot_at = now;
         s.drawing = drawing; s.at = now;
@@ -1630,219 +1685,6 @@ async function weaponInHand(bot) {
     const held = bot.heldItem?.name ?? '';
     if (/sword|_axe/.test(held) || !hasMeleeWeapon(bot) || bot.targetDigBlock || bot.pathfinder.isBuilding()) return;
     try { await equipHighestAttack(bot); } catch (err) {/* the hand is busy: next swing */}
-}
-
-async function meleeFight(bot, pick, retreat_health = 0) {
-    let last_eat = 0;
-    let last_swing = bot._last_swing ?? 0;
-    let following = null, shield_up = false, last_pos = bot.entity.position.clone(), stuck_since = 0;
-    const lowerShield = () => { if (shield_up) { bot.deactivateItem(); shield_up = false; } };
-    const release = () => {
-        for (const c of ['forward', 'back', 'left', 'right', 'jump', 'sprint']) bot.setControlState(c, false);
-    };
-    const finish = (outcome) => {
-        release(); lowerShield();
-        bot.shielding_creeper = false;
-        if (following) { bot.pathfinder.setGoal(null); following = null; }
-        return outcome;
-    };
-    try {
-        while (true) {
-            if (bot.interrupt_code) return finish('interrupted');
-            if (retreat_health && bot.health < retreat_health) return finish('hurt');
-            const target = pick();
-            if (!target) return finish('done');
-            const me = bot.entity.position;
-            const dist = Math.hypot(target.position.x - me.x, target.position.z - me.z);
-            const dy = target.position.y - me.y;
-            const ranged = RANGED_MOBS.includes(target.name);
-            // (y1b) an animal that never hits back: no spacing to hold, nothing to back off from
-            const harmless = mc.isHarmless(target);
-            const now = Date.now();
-            bot.shielding_creeper = false;
-
-            // eat in the gaps of a fight: hungry with the enemy still far off, or hurt with it just out of reach
-            // never in an archer's sight: a meal is 1.6 s standing still, which is two arrows
-            if (bot.food < 20 && now - last_eat > 2500 && ((bot.food <= 17 && dist > 7) || (bot.health <= 9 && dist > 4.5)) && foodItem(bot) && !archerInSight(bot, 24)) {
-                release(); lowerShield();
-                if (following) { bot.pathfinder.setGoal(null); following = null; }
-                await eatNow(bot);
-                last_eat = Date.now();
-                continue;
-            }
-
-            // a creeper is not fought with a shield in the other hand: it is faced with the shield up until it has
-            // blown itself up, which the shield takes whole. hitting it means standing in its blast with the shield down
-            // (y2e) that is for a fuse the bot can not get away from: no room behind, or lit for most of a second and
-            // the creeper still within 5 blocks (the fuse burns a second and a half).
-            // Otherwise a creeper is fought with a shield as without one, below: hit and stepped back from. Standing
-            // behind the shield until it blew up left a crater every time, and the creeper was never killed
-            const fuse_lit = target.name === 'creeper' && (target.metadata?.[16] ?? -1) > 0;
-            if (!fuse_lit) target.lit_since = null;
-            else target.lit_since ??= now;
-            const room_behind = () => {
-                const away = new Vec3(me.x - target.position.x, 0, me.z - target.position.z);
-                const length = away.norm();
-                if (length < 0.1) return false;
-                return safeToStand(bot, me.plus(away.scaled(0.7 / length))) && safeToStand(bot, me.plus(away.scaled(1.4 / length)));
-            };
-            if (target.name === 'creeper' && dist <= 5 && Math.abs(dy) <= 2 && shieldInOffhand(bot) && fuse_lit && (now - target.lit_since > 800 || !room_behind())) {
-                if (following) { bot.pathfinder.setGoal(null); following = null; }
-                release();
-                bot.shielding_creeper = true;
-                await bot.lookAt(target.position.offset(0, (target.height ?? 1.7) * 0.8, 0), true);
-                if (!shield_up) { bot.activateItem(true); shield_up = true; }
-                // it only lights its fuse within 3 blocks, so step up to one that hangs back
-                bot.setControlState('forward', dist > 3.2 && safeToStand(bot, me.plus(new Vec3(-Math.sin(bot.entity.yaw), 0, -Math.cos(bot.entity.yaw)).scaled(0.8))));
-                last_pos = me.clone();
-                await new Promise(resolve => setTimeout(resolve, 50));
-                continue;
-            }
-
-            // without a shield a creeper is hit and stepped back from. its fuse is lit within 3 blocks, burns a
-            // second and a half, and goes out past 7: so with the fuse lit the bot backs off until it is out, and
-            // between swings it stands off beyond 4 blocks, coming in only for the blow
-            if (target.name === 'creeper' && Math.abs(dy) <= 3) { // (y2e) with a shield too
-                lowerShield();
-                const lit = (target.metadata?.[16] ?? -1) > 0;
-                const waiting = last_swing > 0 && now - last_swing < swingCooldown(bot) - 200;
-                if ((lit && dist < 7.5) || (waiting && dist < 4.2)) {
-                    if (following) { bot.pathfinder.setGoal(null); following = null; }
-                    await bot.lookAt(target.position.offset(0, (target.height ?? 1.7) * 0.8, 0), true);
-                    const yaw = bot.entity.yaw;
-                    const ahead = new Vec3(-Math.sin(yaw), 0, -Math.cos(yaw));
-                    const side = new Vec3(-ahead.z, 0, ahead.x);
-                    const can = (dir) => safeToStand(bot, me.plus(dir.scaled(0.7))) && safeToStand(bot, me.plus(dir.scaled(1.4)));
-                    const back = can(ahead.scaled(-1));
-                    const right = !back && can(side), left = !back && !right && can(side.scaled(-1));
-                    bot.setControlState('forward', false); bot.setControlState('sprint', false); bot.setControlState('jump', false);
-                    bot.setControlState('back', back); bot.setControlState('right', right); bot.setControlState('left', left);
-                    // nowhere to go: the only thing left is to kill it before it goes off
-                    if (dist <= 3.1 && now - last_swing >= swingCooldown(bot) && (!lit || (!back && !right && !left))) {
-                        await weaponInHand(bot);
-                        bot.attack(target);
-                        last_swing = bot._last_swing = Date.now();
-                    }
-                    last_pos = me.clone();
-                    await new Promise(resolve => setTimeout(resolve, 50));
-                    continue;
-                }
-            }
-
-            // (from m5c) an arrow is about to be let go at the bot from near: it is faced with the shield up until it
-            // has come. the shield is not held up otherwise: behind it the bot walks at a crawl, and the pathfinder
-            // does not face the archer
-            const arrow = shieldInOffhand(bot) ? nextArrow(bot) : null;
-            // with a walker in the bot's face as well, the shield is turned between the two so that it stops both; when
-            // they are to opposite sides the walker is fought on and the arrow taken: standing still lets the rest in
-            let shield_look = arrow ? headPoint(arrow.archer) : null;
-            const walker = arrow ? world.getNearestEntityWhere(bot, e => mc.isHostile(e) && !ARCHERS.includes(e.name) && e.name !== 'creeper', 3.5) : null;
-            if (walker) {
-                const a = Math.atan2(arrow.archer.position.x - me.x, arrow.archer.position.z - me.z);
-                let turn = Math.atan2(walker.position.x - me.x, walker.position.z - me.z) - a;
-                while (turn > Math.PI) turn -= 2 * Math.PI;
-                while (turn < -Math.PI) turn += 2 * Math.PI;
-                if (Math.abs(turn) > 2.4) shield_look = null;
-                else shield_look = me.offset(Math.sin(a + turn / 2) * 3, 1.6, Math.cos(a + turn / 2) * 3);
-            }
-            if (arrow && shield_look && arrow.due <= 700) {
-                if (following) { bot.pathfinder.setGoal(null); following = null; }
-                release();
-                await bot.lookAt(shield_look, true);
-                if (!shield_up) { bot.activateItem(true); shield_up = true; }
-                last_pos = me.clone();
-                await new Promise(resolve => setTimeout(resolve, 50));
-                continue;
-            }
-
-            // with nothing to stop an arrow, speed is the only defence against an archer: it is rushed under direct
-            // control from as far as the ground between is open, not walked up to
-            const exposed = ranged && !shieldInOffhand(bot);
-            if (dist > (exposed ? RUSH_FROM : harmless ? CHASE_FROM : 5) || !clearWalk(bot, target)) {
-                // too far or no straight way: let the pathfinder bring the bot in. swing anyway when something is in reach
-                // (y1b) the keys are let go once, when the pathfinder takes over, and are its own from then on. They
-                // used to be let go on every pass of this loop, 20 times a second and between two physics ticks: the
-                // pathfinder pressed forward after a tick, this let it go before the next, and the bot moved on the
-                // few ticks the two fell out of step, at under a block a second
-                if (following !== target) {
-                    release();
-                    bot.pathfinder.setMovements(new pf.Movements(bot));
-                    bot.pathfinder.setGoal(new pf.goals.GoalFollow(target, 2), true);
-                    following = target;
-                }
-                lowerShield();
-                if (dist <= 3.2 && Math.abs(dy) <= 2.5 && now - last_swing >= swingCooldown(bot)) {
-                    await weaponInHand(bot);
-                    await bot.lookAt(target.position.offset(0, (target.height ?? 1.8) * 0.8, 0), true);
-                    bot.attack(target);
-                    last_swing = bot._last_swing = Date.now();
-                }
-            }
-            else {
-                if (following) { bot.pathfinder.setGoal(null); following = null; }
-                lowerShield();
-                await bot.lookAt(target.position.offset(0, (target.height ?? 1.8) * 0.8, 0), true);
-                // hold the enemy between 2.4 and 2.9 blocks: inside the bot's reach of 3, outside a zombie's
-                const yaw = bot.entity.yaw;
-                const ahead = new Vec3(-Math.sin(yaw), 0, -Math.cos(yaw));
-                const side = new Vec3(-ahead.z, 0, ahead.x);
-                const can = (dir, d) => safeToStand(bot, me.plus(dir.scaled(d))) ;
-                let forward = false, back = false, left = false, right = false, sprint = false;
-                if (exposed) {
-                    // an archer backs off from whoever comes close and does not hit back by hand, so there is no
-                    // spacing to hold: stay on it. far off, run in at a slant that changes side, since it shoots at
-                    // where the bot is. close, with a second archer in sight, get behind the one being fought
-                    forward = dist > 1.8 && can(ahead, 0.8);
-                    sprint = dist > 3.2;
-                    let want = 0; // 1 is to the bot's right
-                    if (dist > RUSH_WEAVE_OUTSIDE) want = Math.floor(now / RUSH_WEAVE_MS) % 2 ? 1 : -1;
-                    else {
-                        const other = archerInSight(bot, 24, target);
-                        if (other) {
-                            const away = target.position.minus(other.position); away.y = 0;
-                            if (away.norm() > 0.5) {
-                                const shadow = target.position.plus(away.normalize().scaled(2.2));
-                                const across = shadow.minus(me).dot(side);
-                                if (Math.abs(across) > 0.4) want = across > 0 ? 1 : -1;
-                            }
-                        }
-                    }
-                    if (want > 0) right = can(side, 0.8);
-                    else if (want < 0) left = can(side.scaled(-1), 0.8);
-                }
-                else if (harmless) {
-                    // (y1b) run it down and stay on it: an animal that is hit bolts, faster than a walk, and comes
-                    // to a stop a few blocks on. The sprint is let go inside reach, since a blow struck at a
-                    // sprint throws it twice as far
-                    forward = dist > 1.7 && can(ahead, 0.8);
-                    sprint = dist > 2.8;
-                }
-                else if (dist > 2.9) { forward = can(ahead, 0.8); sprint = dist > SPRINT_OUTSIDE; }
-                else if (dist < 2.4) {
-                    if (can(ahead.scaled(-1), 0.7) && can(ahead.scaled(-1), 1.4)) back = true;
-                    else if (can(side, 0.7) && can(side, 1.4)) right = true;         // side is to the bot's right
-                    else if (can(side.scaled(-1), 0.7) && can(side.scaled(-1), 1.4)) left = true;
-                }
-                bot.setControlState('forward', forward); bot.setControlState('back', back);
-                bot.setControlState('left', left); bot.setControlState('right', right);
-                bot.setControlState('sprint', sprint && forward);
-                // hop over a low step in the way
-                const moved = me.distanceTo(last_pos) > 0.05;
-                if (forward && !moved) { if (!stuck_since) stuck_since = now; } else stuck_since = 0;
-                bot.setControlState('jump', !!(forward && stuck_since && now - stuck_since > 250));
-                if (dist <= 3.1 && now - last_swing >= swingCooldown(bot)) {
-                    await weaponInHand(bot);
-                    bot.attack(target);
-                    last_swing = bot._last_swing = Date.now();
-                }
-            }
-            last_pos = me.clone();
-            await new Promise(resolve => setTimeout(resolve, 50));
-        }
-    } catch (err) {
-        console.log('meleeFight error:', err?.message ?? err);
-        return finish(bot.interrupt_code ? 'interrupted' : 'done');
-    }
 }
 
 function archersAbout(bot, range = 36) {
@@ -1901,6 +1743,22 @@ async function takeCover(bot) {
 }
 
 
+// How far !attack looks for its target, and how far the fight then follows it: one distance for both, so a
+// target that was picked is within the fight's reach from the start. A bot with a bow looks further.
+function attackRange(bot) {
+    return hasBow(bot) ? 48 : 40;
+}
+
+/**
+ * Whether the bot may attack this entity at all. Every attack path asks before it picks or keeps a target, with
+ * the sword, the pvp plugin or the bow, so a rule about what is never attacked has this one place to go. The
+ * bot itself never is: it is in its own entity list, as a "player".
+ */
+export function mayAttack(bot, entity) {
+    if (!entity || entity === bot.entity) return false;
+    return entity.id === undefined || entity.id !== bot.entity?.id;
+}
+
 export async function attackNearest(bot, mobType, kill=true, entity=null) {
     assertActionOwner(bot);
     /**
@@ -1920,7 +1778,7 @@ export async function attackNearest(bot, mobType, kill=true, entity=null) {
     }
     pauseMode(bot, 'cowardice');
     // a baby piglin is never the one picked: it does no harm
-    const mob = entity ?? world.getNearbyEntities(bot, hasBow(bot) ? 48 : 40).find(entity => entity.name === mobType && !mc.isBabyPiglin(entity));
+    const mob = entity ?? world.getNearbyEntities(bot, attackRange(bot)).find(entity => entity.name === mobType && mayAttack(bot, entity) && !mc.isBabyPiglin(entity));
     if (mob) {
         // a neutral mob that is attacked on purpose is an enemy from here on, so the fight is seen through
         mc.noteAggro(mob, 60000);
@@ -1942,6 +1800,10 @@ export async function attackEntity(bot, entity, kill=true) {
      * await skills.attackEntity(bot, entity);
      **/
 
+    if (!mayAttack(bot, entity)) {
+        log(bot, `Refused to attack ${entity?.username || entity?.name || 'that'}.`);
+        return false;
+    }
     let pos = entity.position;
     await equipHighestAttack(bot);
 
@@ -1955,10 +1817,11 @@ export async function attackEntity(bot, entity, kill=true) {
         return true;
     }
 
-    pauseMode(bot, 'self_defense');
+    // aggression would go after other enemies and take the bot off this one. self_defense stays on: it answers
+    // what else comes at the bot during the fight, and gets it away when it is too hurt to go on
     pauseMode(bot, 'aggression');
-    // Ranged and flying targets, and bots without the pvp plugin, use the direct combat helpers. A plain melee
-    // kill keeps the pvp plugin loop CE pinned its sight/death semantics and tests on.
+    // Ranged and flying targets are fought with the bow. A melee kill goes through the pvp plugin's loop, which
+    // every bot loads (initBot).
     const ranged_target = hasBow(bot) && !(mc.isHarmless(entity) && hasMeleeWeapon(bot))
         && (ARCHERS.includes(entity.name) || FLYERS.includes(entity.name) || aloft(bot, entity) || !hasMeleeWeapon(bot));
     if (ranged_target) {
@@ -1966,7 +1829,7 @@ export async function attackEntity(bot, entity, kill=true) {
         if (ARCHERS.includes(entity.name)) {
             const duel = await duelRounds(bot, entity);
             if (duel === 'interrupted' || bot.interrupt_code) return false;
-            if (!entityAlive(bot, entity)) {
+            if (entityDead(bot, entity)) {
                 log(bot, `Successfully killed ${entity.name}.`);
                 return true;
             }
@@ -1983,6 +1846,10 @@ export async function attackEntity(bot, entity, kill=true) {
         const reachable = melee && await world.isClearPath(bot, entity);
         const outcome = await shootUntilDead(bot, entity, reachable ? 7 : 0, !melee);
         if (outcome === 'interrupted') return false;
+        if (outcome === 'lost') {
+            log(bot, `Lost sight of ${entity.username || entity.name}; it may still be alive.`);
+            return false;
+        }
         if (outcome === 'dead') {
             log(bot, `Successfully killed ${entity.name}.`);
             if (mc.isHarmless(entity) && !world.getNearestEntityWhere(bot, e => mc.isHostile(e) && !mc.isHarmless(e), 16)) {
@@ -1998,31 +1865,11 @@ export async function attackEntity(bot, entity, kill=true) {
         await equipHighestAttack(bot);
     }
 
-    if (!bot.pvp?.attack) {
-        // No pvp plugin: fight directly with the melee helper.
-        const pick = () => {
-            const creeper = world.getNearestEntityWhere(bot, e => e.name === 'creeper' && Math.abs(e.position.y - bot.entity.position.y) < 3, 6);
-            if (creeper) return creeper;
-            const near = world.getNearestEntityWhere(bot, e => mc.isHostile(e) && Math.abs(e.position.y - bot.entity.position.y) < 2.5, 4.5);
-            if (near) return near;
-            const archer = archersInSight(bot, 10).find(e => Math.abs(e.position.y - bot.entity.position.y) < 3);
-            if (archer) return archer;
-            return entityAlive(bot, entity) && bot.entity.position.distanceTo(entity.position) < 48 ? entity : null;
-        };
-        const outcome = await meleeFight(bot, pick, 0);
-        if (outcome !== 'done' || bot.interrupt_code) return false;
-        log(bot, `Successfully killed ${entity.username || entity.name}.`);
-        if (!world.getNearestEntityWhere(bot, e => mc.isHostile(e) && !mc.isHarmless(e), 10)) {
-            await pickupNearbyItems(bot);
-        }
-        return true;
-    }
-
     // Whether the bot knows of the mob (null when it doesn't), and if so whether it is the live mob in view
     // (true) or a stand-in for one that just slipped out of view (false). By id: a provider may hand out a
     // stand-in.
     const inView = () => {
-        const known = world.getNearbyEntities(bot, 24).find(e => e.id === entity.id);
+        const known = world.getNearbyEntities(bot, attackRange(bot)).find(e => e.id === entity.id);
         return known === undefined ? null : known === bot.entities[entity.id];
     };
     let seen = inView() === true;
@@ -2038,9 +1885,9 @@ export async function attackEntity(bot, entity, kill=true) {
     // The fight ends here either way, so the bot doesn't go on chasing a mob it can't see.
     await bot.pvp.stop();
     const name = entity.username || entity.name; // a player by name, not as "player"
-    // Killed: the server stopped tracking it while the bot was watching. Still tracked, or gone while out
-    // of view (or out of range), it may well be alive.
-    if (!seen || bot.entities[entity.id]) {
+    // Killed: it died while the bot was watching (see entityDead). Gone while out of view, or taken away by the
+    // server without dying (despawned, out of tracking range), it may well be alive.
+    if (!seen || !entityDead(bot, entity)) {
         log(bot, `Lost sight of ${name}; it may still be alive.`);
         return false;
     }
@@ -2049,13 +1896,14 @@ export async function attackEntity(bot, entity, kill=true) {
     return true;
 }
 
-export async function defendSelf(bot, range=9, retreat_health=0) {
+export async function defendSelf(bot, range=9, retreat_health=0, target=null) {
     assertActionOwner(bot);
     /**
      * Defend yourself from all nearby hostile mobs until there are no more.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {number} range, the range to look for mobs. Defaults to 8.
      * @param {number} retreat_health, stop fighting if health, out of 20, drops below this. Defaults to 0, which fights to the end.
+     * @param {Entity} target, an enemy to fight first, while it is within the range. Defaults to null: the nearest within range.
      * @returns {Promise<boolean>} true if the bot found any enemies and has killed them, false if no entities were found.
      * @example
      * await skills.defendSelf(bot);
@@ -2065,11 +1913,24 @@ export async function defendSelf(bot, range=9, retreat_health=0) {
     pauseMode(bot, 'cowardice');
     let attacked = false;
     // CE leaves creepers to the self-defense reflex's retreat; far cubes are ignored unless they hurt the bot.
-    const shouldFight = entity => mc.isHostile(entity) && entity.name !== 'creeper' && !farCube(bot, entity);
-    let enemy = world.getNearestEntityWhere(bot, shouldFight, range);
+    const shouldFight = entity => mc.isHostile(entity) && entity.name !== 'creeper' && !farCube(bot, entity) && mayAttack(bot, entity);
+    // the target it was given, for as long as it is alive, known and within the range; then the nearest in range.
+    // One that runs off past the range is let go, as any other enemy is: the fight is not a chase.
+    const nextEnemy = () => {
+        if (target && entityAlive(bot, target) && shouldFight(target)
+            && bot.entity.position.distanceTo(target.position) <= range) return target;
+        target = null;
+        return world.getNearestEntityWhere(bot, shouldFight, range);
+    };
+    let enemy = nextEnemy();
     while (enemy) {
+        if (creeperToFlee(bot)) {
+            await bot.pvp.stop();
+            log(bot, `Stopped fighting the ${enemy.name}: a creeper is too close.`);
+            return false;
+        }
         if (retreat_health && bot.health < retreat_health) {
-            await bot.pvp?.stop?.();
+            await bot.pvp.stop();
             log(bot, `Stopped fighting the ${enemy.name} at ${Math.round(bot.health)} health, too hurt to go on.`);
             return false;
         }
@@ -2090,13 +1951,13 @@ export async function defendSelf(bot, range=9, retreat_health=0) {
         bot.pvp.attack(enemy);
         attacked = true;
         await new Promise(resolve => setTimeout(resolve, 500));
-        enemy = world.getNearestEntityWhere(bot, shouldFight, range);
+        enemy = nextEnemy();
         if (bot.interrupt_code) {
             await bot.pvp.stop();
             return false;
         }
     }
-    await bot.pvp?.stop?.();
+    await bot.pvp.stop();
     if (attacked)
         log(bot, `Successfully defended self.`);
     else
@@ -2122,36 +1983,6 @@ function reserveBlocks(bot, names, minutes = 5) {
         for (const item of items)
             if (item.name.endsWith(family)) bot.reserved_blocks.set(item.name, until);
     }
-}
-
-/**
- * Fills a hole the bot just dug, at once and without walking: against whichever block beside the hole is solid.
- * @returns {Promise<boolean>} true if the hole is filled.
- */
-async function plugHole(bot, position, item) {
-    for (const face of [new Vec3(0, 1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1), new Vec3(0, -1, 0)]) {
-        const against = bot.blockAt(position.minus(face));
-        if (!against || against.boundingBox !== 'block') continue;
-        if (await placeAgainst(bot, against, face, item)) return true;
-    }
-    return bot.blockAt(position)?.boundingBox === 'block';
-}
-
-/**
- * Puts a block against one face of another, from where the bot stands, without walking.
- * @returns {Promise<boolean>} true if there is a solid block there now.
- */
-async function placeAgainst(bot, against, face, item) {
-    const cell = against.position.plus(face);
-    const feet = bot.entity.position.floored();
-    const on_bot = cell.x === feet.x && cell.z === feet.z && (cell.y === feet.y || cell.y === feet.y + 1);
-    if (item && !on_bot) {
-        try {
-            await bot.equip(item, 'hand');
-            await bot.placeBlock(against, face);
-        } catch (err) { /* refused, out of reach from here, or could not hold the block */ }
-    }
-    return bot.blockAt(cell)?.boundingBox === 'block';
 }
 
 export async function collectBlockResult(bot, blockType, num=1, exclude=null) {
@@ -2259,6 +2090,25 @@ async function stepToward(bot, item, maxMs = 800) {
 // What a step taken in water adds to the cost of a pick-up walk, in steps on dry ground.
 const WADING_COST = 4;
 
+// The items each bot's pickup could not get to (behind glass, in lava, across a gap), by entity id, with when it
+// gave up on them. They are left alone for a while: every caller (the item-collecting mode, a stay, following)
+// would otherwise send the bot at the same item again a second later.
+const UNREACHED_FOR_MS = 120000;
+const unreachedItems = new WeakMap();
+
+function gaveUpOn(bot, item) {
+    const at = unreachedItems.get(bot)?.get(item.id);
+    return at !== undefined && Date.now() - at < UNREACHED_FOR_MS;
+}
+
+function rememberUnreached(bot, ids) {
+    let unreached = unreachedItems.get(bot);
+    if (!unreached) unreachedItems.set(bot, unreached = new Map());
+    const now = Date.now();
+    for (const [id, at] of unreached) if (now - at >= UNREACHED_FOR_MS) unreached.delete(id);
+    for (const id of ids) unreached.set(id, now);
+}
+
 export async function pickupNearbyItems(bot, allowDig=false) {
     assertActionOwner(bot);
     /**
@@ -2292,12 +2142,13 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         // The block update can arrive before the drop entity; do not leave immediately.
         await new Promise(resolve => setTimeout(resolve, 350));
         const deadline = Date.now() + 7000;
+        const TRIES = 2; // a walk, then (with allowDig) a walk that may dig and place
         const attempts = new Map();
         const approaches = new Map();
         while (Date.now() < deadline && !bot.interrupt_code) {
             assertActionOwner(bot);
             const nearest = world.getNearestEntityWhere(bot, entity => entity.name === 'item' &&
-                (attempts.get(entity.id) || 0) < 2, 8);
+                (attempts.get(entity.id) || 0) < TRIES && !gaveUpOn(bot, entity), 8);
             if (!nearest) break;
             const tries = attempts.get(nearest.id) || 0;
             attempts.set(nearest.id, tries + 1);
@@ -2316,6 +2167,9 @@ export async function pickupNearbyItems(bot, allowDig=false) {
                 if (bot.interrupt_code) break;
             }
         }
+        // What had all its tries and is still lying there could not be reached. An item with a try left, which
+        // the time ran out for, or whose try was cut short by an interrupt, may yet be reachable.
+        if (!bot.interrupt_code) rememberUnreached(bot, [...attempts].filter(([id, tries]) => tries >= TRIES && bot.entities[id]).map(([id]) => id));
     } finally {
         unregister();
         if (!actionContext(bot)?.signal.aborted) restore();
@@ -2373,8 +2227,7 @@ export async function breakBlockAt(bot, x, y, z) {
                 return false;
             }
         }
-        await bot.collectBlock?.landFirst?.(block);
-        await bot.dig(block, true);
+        await timedDig(bot, block, true);
         log(bot, `Broke ${block.name} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
     }
     else {
@@ -2594,6 +2447,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     }
 
     // will throw error if an entity is in the way, and sometimes even if the block was placed
+    let releaseHand = null;
     try {
         if (item_name.includes('bucket')) {
             if (!await useToolOnBlock(bot, item_name, buildOffBlock)) return false;
@@ -2601,6 +2455,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
             return true;
         }
         else {
+            releaseHand = holdHand(bot, 'place'); // the block stays in hand until it is placed: see hand.js
             await bot.equip(block_item, 'hand');
             const explicitStairs = Object.keys(desiredProperties).length && item_name.endsWith('_stairs');
             if (explicitStairs) {
@@ -2648,6 +2503,8 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         const left = bot.inventory.findInventoryItem?.(item_name) ? '' : ` You have no ${item_name} left.`;
         log(bot, `Failed to place ${blockType} at ${target_dest}: ${err.message}.${left}`);
         return false;
+    } finally {
+        releaseHand?.();
     }
 }
 
@@ -2761,7 +2618,7 @@ export async function putInChest(bot, itemName, num=-1) {
     }
     let to_put = num === -1 ? item.count : Math.min(num, item.count);
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
-    const chestContainer = await bot.openContainer(chest);
+    const chestContainer = await opening(bot, () => bot.openContainer(chest));
     await chestContainer.deposit(item.type, null, to_put);
     await chestContainer.close();
     log(bot, `Successfully put ${to_put} ${itemName} in the chest.`);
@@ -2785,7 +2642,7 @@ export async function takeFromChest(bot, itemName, num=-1) {
         return false;
     }
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
-    const chestContainer = await bot.openContainer(chest);
+    const chestContainer = await opening(bot, () => bot.openContainer(chest));
     
     // Find all matching items in the chest
     let matchingItems = chestContainer.containerItems().filter(item => item.name === itemName);
@@ -2830,7 +2687,7 @@ export async function viewChest(bot) {
         return false;
     }
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
-    const chestContainer = await bot.openContainer(chest);
+    const chestContainer = await opening(bot, () => bot.openContainer(chest));
     let items = chestContainer.containerItems();
     if (items.length === 0) {
         log(bot, `The chest is empty.`);
@@ -3077,9 +2934,7 @@ const DEATH_MEMORY_MS = 2 * 60 * 1000;
 const DEATH_RADIUS = 10;
 
 export function rememberDeaths(bot) {
-    /**
-     * Start keeping the places of the bot's deaths. Called once, by the self_preservation mode.
-     **/
+    // Start keeping the places of the bot's deaths. Called once, by the self_preservation mode.
     if (bot.deathPlaces) return;
     bot.deathPlaces = [];
     bot.on?.('death', () => {
@@ -3100,23 +2955,19 @@ export function rememberDeaths(bot) {
 }
 
 export function nearRecentDeath(bot, position) {
-    /**
-     * Whether a position is near where the bot died a short while ago, or near what it was after when it died.
-     * @param {MinecraftBot} bot, reference to the minecraft bot.
-     * @param {Vec3} position, the position to ask about.
-     * @returns {boolean} true if it is.
-     **/
+    // Whether a position is near where the bot died a short while ago, or near what it was after when it died.
+    // @param {MinecraftBot} bot, reference to the minecraft bot.
+    // @param {Vec3} position, the position to ask about.
+    // @returns {boolean} true if it is.
     if (!bot.deathPlaces || bot.deathPlaces.length === 0 || !position) return false;
     const now = Date.now();
     return bot.deathPlaces.some(place => now < place.until && place.position.distanceTo(position) <= (place.radius || DEATH_RADIUS));
 }
 
 export function nearlyDrowned(bot) {
-    /**
-     * Called by the self_preservation mode when it has to end an action to get the bot to air. The second time
-     * that happens near the same block (within 1.5 blocks of it, while the bot is within 12 blocks of that target),
-     * that block is given up for 1 minute with a narrow radius (1.5) so reachable veins aren't locked out.
-     **/
+    // Called by the self_preservation mode when it has to end an action to get the bot to air. The second time
+    // that happens near the same block (within 1.5 blocks of it, while the bot is within 12 blocks of that target),
+    // that block is given up for 1 minute with a narrow radius (1.5) so reachable veins aren't locked out.
     const now = Date.now();
     if (!bot.deathPlaces || !bot.lastTarget || now - bot.lastTarget.time > 60000) return;
     const position = bot.lastTarget.position.clone();
@@ -3134,12 +2985,10 @@ function headFor(bot, position) {
 }
 
 export function ownAir(bot) {
-    /**
-     * Make bot.oxygenLevel the bot's own air. mineflayer sets it from the metadata of ANY entity that reports an
-     * air supply (lib/plugins/entities.js: no test that the entity is the bot), so beside another bot, or a mob
-     * in water, a drowning bot reads 20 and does nothing, and a dry one reads 0 and stops what it is doing.
-     * The bot's own value is kept with its entity, so read it from there. Called once, by the self_preservation mode.
-     **/
+    // Make bot.oxygenLevel the bot's own air. mineflayer sets it from the metadata of ANY entity that reports an
+    // air supply (lib/plugins/entities.js: no test that the entity is the bot), so beside another bot, or a mob
+    // in water, a drowning bot reads 20 and does nothing, and a dry one reads 0 and stops what it is doing.
+    // The bot's own value is kept with its entity, so read it from there. Called once, by the self_preservation mode.
     if (bot.ownAirSet) return;
     bot.ownAirSet = true;
     const keys = bot.registry.entitiesByName?.player?.metadataKeys;
@@ -3178,10 +3027,8 @@ export function ownAir(bot) {
 }
 
 export function isWaterBlock(block) {
-    /**
-     * Whether a block has water in it: water itself, the plants that only grow in it, and any waterlogged block.
-     * A flooded cave is full of waterlogged glow lichen, and a head in one of those is a head under water.
-     **/
+    // Whether a block has water in it: water itself, the plants that only grow in it, and any waterlogged block.
+    // A flooded cave is full of waterlogged glow lichen, and a head in one of those is a head under water.
     if (!block) return false;
     if (block.name === 'water' || block.name === 'bubble_column' || /seagrass|kelp/.test(block.name)) return true;
     if (block.boundingBox === 'block' || block.name === 'air' || block.name === 'cave_air') return false;
@@ -3310,9 +3157,7 @@ async function surface(bot, max_seconds, headInWater) {
 }
 
 export function waterOpensAbove(bot) {
-    /**
-     * Whether the water above the bot leads straight up to air, so swimming up reaches the surface.
-     **/
+    // Whether the water above the bot leads straight up to air, so swimming up reaches the surface.
     const feet = bot.entity.position.floored();
     for (let dy = 1; dy <= 20; dy++) {
         const block = queryBlock(bot, feet.offset(0, dy, 0));
@@ -3323,10 +3168,8 @@ export function waterOpensAbove(bot) {
 }
 
 export function waterDepthAbove(bot) {
-    /**
-     * (z1) How many blocks of water are over the bot's head when it leads straight up to air, as far as 40 up.
-     * -1 when it does not: something solid is in the way, or it is deeper than that.
-     **/
+    // (z1) How many blocks of water are over the bot's head when it leads straight up to air, as far as 40 up.
+    // -1 when it does not: something solid is in the way, or it is deeper than that.
     const feet = bot.entity.position.floored();
     for (let dy = 1; dy <= 40; dy++) {
         const block = queryBlock(bot, feet.offset(0, dy, 0));
@@ -3419,7 +3262,10 @@ async function getFree(bot) {
         const point = bot.entity.position.offset(0, height, 0);
         const block = queryBlock(bot, point);
         if (!block || !block.diggable) return null;
+        // cobweb and powder snow have no shape to be inside, yet a bot in either is held where it is
         if (block.name === 'cobweb') return block;
+        // a bot sunk in powder snow can't walk out of it, and freezes while it stays
+        if (block.name === 'powder_snow') return block;
         const local = point.minus(block.position);
         const inside = (block.shapes || []).some(([x1, y1, z1, x2, y2, z2]) =>
             local.x >= x1 && local.x <= x2 && local.y >= y1 && local.y <= y2 && local.z >= z1 && local.z <= z2);
@@ -3477,17 +3323,48 @@ export async function searchPath(bot, movements, goal, timeoutMs) {
 // that stopped for snow ended at the first snow layer in its way. So snow is dug whatever is in hand. Only snow:
 // another block the tool can't harvest still stops the walk, however quickly it would break, since digging it
 // wastes it (diamond ore with a gold pickaxe breaks in about a second and drops nothing).
-const SNOW = new Set(['snow', 'snow_block', 'powder_snow']);
-
 /**
  * Would goToPosition stop a walk that digs this block with the best tool the bot has: one it can't harvest, and
  * not snow? Route planning leaves such blocks out, so a route goes round stone the bot has no pickaxe for instead
  * of planning through it and being stopped at the first block, again on every try.
  */
 function walkStopsAt(bot, block) {
-    if (!block?.type || typeof block.canHarvest !== 'function' || SNOW.has(block.name)) return false;
+    if (!block?.type || typeof block.canHarvest !== 'function' || mc.isSnow(block.name)) return false;
     const tool = bot.pathfinder?.bestHarvestTool?.(block) ?? null;
     return !block.canHarvest(tool ? tool.type : null);
+}
+
+// The ways a route may move, tried in this order by goToGoal. A walk moves the way of the first search that found a
+// route.
+const ROUTE_WAYS = {
+    // a way that breaks nothing at all: through the doors, up the ladders. a dig costs the other searches
+    // little, so they would go through the wall of a house rather than walk round to its door
+    intact: () => ({ canDig: false, placeCost: 2 }),
+    // where that way comes down on farmland, which breaks it and its crop, a way that leaves no trace
+    traceless: () => ({ canDig: false, neverTrample: true, scafoldingBlocks: [], allow1by1towers: false }),
+    // digging, but not glass, and only where a way round would be much longer
+    nonDestructive: () => ({ placeCost: 2, digCost: 10, cantBreak: ['glass', 'glass_pane'] }),
+    // any way at all
+    destructive: () => ({}),
+};
+
+// Movements for a route search, or for a walk, moving one of the ROUTE_WAYS. Every search and every walk gets
+// Movements of its own built here: all of them price the same blocks out, and a setting made for one search can't
+// carry over to another, or to the walk.
+// None plans to dig through what goToPosition would stop digging (walkStopsAt): a block the bot has no tool to
+// harvest, which it would only stop in front of. Snow is dug by hand. This is a price on the dig, through the
+// pathfinder's break exclusions, which add up: at 100 the search leaves the block out, and another exclusion can
+// lower it again for a walk that takes the slow dig on purpose. noteNoTool, when given, is told each block left out.
+function routeMovements(bot, way, overrides = {}, noteNoTool = null) {
+    const { cantBreak = [], ...options } = { ...ROUTE_WAYS[way](), ...overrides };
+    const movements = Object.assign(new pf.Movements(bot), options);
+    for (const name of cantBreak) movements.blocksCantBreak.add(mc.getBlockId(name));
+    movements.exclusionAreasBreak?.push((block) => {
+        if (!walkStopsAt(bot, block)) return 0;
+        noteNoTool?.(block);
+        return 100;
+    });
+    return movements;
 }
 
 export async function goToGoal(bot, goal) {
@@ -3508,86 +3385,39 @@ export async function goToGoal(bot, goal) {
     if (bot.oxygenLevel === undefined || bot.oxygenLevel < 10)
         await swimToSurface(bot);
 
-    const nonDestructiveMovements = new pf.Movements(bot);
-    const dontBreakBlocks = ['glass', 'glass_pane'];
-    for (let block of dontBreakBlocks) {
-        nonDestructiveMovements.blocksCantBreak.add(mc.getBlockId(block));
-    }
-    nonDestructiveMovements.placeCost = 2;
-    nonDestructiveMovements.digCost = 10;
-
-    const destructiveMovements = new pf.Movements(bot);
     // the blocks a search wanted to dig and could not, for want of a tool, and how often: said when no path is found
     const no_tool = new Map();
+    // each search, and the walk, moves one of the ROUTE_WAYS
+    const movementsFor = (way, overrides) => routeMovements(bot, way, overrides,
+        block => no_tool.set(block.name, (no_tool.get(block.name) ?? 0) + 1));
 
-    // don't plan to dig through blocks the bot has no tool to harvest, it would only stop in front of them
-    if (bot.game?.gameMode !== 'creative' && typeof bot.inventory?.items === 'function') {
-        const held_types = bot.inventory.items().map(item => item.type);
-        const canHarvest = (block) => {
-            if (!block.harvestTools || held_types.some(type => block.harvestTools[type])) return true;
-            no_tool.set(block.name, (no_tool.get(block.name) ?? 0) + 1);
-            return false;
-        };
-        for (const movements of [nonDestructiveMovements, destructiveMovements]) {
-            const safeToBreak = movements.safeToBreak.bind(movements);
-            movements.safeToBreak = (block, ...rest) => safeToBreak(block, ...rest) && canHarvest(block);
-        }
-    }
-    // CE route planning also leaves out what goToPosition would stop digging (walkStopsAt)
-    const noteNoTool = (block) => {
-        if (block?.name) no_tool.set(block.name, (no_tool.get(block.name) ?? 0) + 1);
-    };
-    const stopAt = (block) => {
-        if (!walkStopsAt(bot, block)) return 0;
-        noteNoTool(block);
-        return 100;
-    };
-    for (const movements of [nonDestructiveMovements, destructiveMovements]) {
-        movements.exclusionAreasBreak?.push(stopAt);
-    }
-
-    let final_movements = destructiveMovements;
-
+    let walk_way = 'destructive';
     const pathfind_timeout = 1000;
     // a full search takes a while. under water that is breath, so look only briefly there
     const search_ms = bot.entity.isInWater ? 100 : pathfind_timeout;
-    // first a way that breaks nothing at all: through the doors, up the ladders. a dig costs the search only 10,
-    // so it would go through the wall of a house rather than walk round to its door
-    const intactMovements = new pf.Movements(bot);
-    intactMovements.canDig = false;
-    intactMovements.placeCost = 2;
-    intactMovements.exclusionAreasBreak?.push(stopAt);
-    // this search is the scout: it only marks its landings on farmland
-    intactMovements.trampleCost = 0;
-    // and where that way comes down on farmland, which breaks it and its crop, a way that leaves no trace
-    const traceless = new pf.Movements(bot);
-    traceless.canDig = false;
-    traceless.neverTrample = true;
-    traceless.scafoldingBlocks = [];
-    traceless.allow1by1towers = false;
-    traceless.exclusionAreasBreak?.push(stopAt);
-    const intact = bot.entity.isInWater ? null : await searchPath(bot, intactMovements, goal, pathfind_timeout / 2);
+    // the first search is the scout: landings on farmland cost it nothing, it only marks them
+    const intact = bot.entity.isInWater ? null : await searchPath(bot, movementsFor('intact', { trampleCost: 0 }), goal, pathfind_timeout / 2);
     if (bot.interrupt_code) return false;
     const over_farmland = intact?.status === 'success' && intact.path?.some(move => move.trampling ||
         queryBlock(bot, new Vec3(move.x, move.y - 1, move.z))?.name === 'farmland');
-    if (over_farmland &&
-        (await searchPath(bot, traceless, goal, pathfind_timeout))?.status === 'success') {
-        if (bot.interrupt_code) return false;
-        final_movements = traceless;
+    const traceless = over_farmland ? await searchPath(bot, movementsFor('traceless'), goal, pathfind_timeout) : null;
+    if (bot.interrupt_code) return false;
+    if (traceless?.status === 'success') {
+        walk_way = 'traceless';
         log(bot, `Found a path that leaves everything as it is.`);
     }
     else if (intact?.status === 'success') {
-        final_movements = intactMovements;
+        walk_way = 'intact';
         log(bot, `Found a path that breaks no blocks.`);
     }
     else {
-        const nonDestructivePath = await searchPath(bot, nonDestructiveMovements, goal, search_ms);
+        const nonDestructivePath = await searchPath(bot, movementsFor('nonDestructive'), goal, search_ms);
         if (bot.interrupt_code) return false;
         if (nonDestructivePath?.status === 'success') {
-            final_movements = nonDestructiveMovements;
+            walk_way = 'nonDestructive';
             log(bot, `Found non-destructive path.`);
         } else {
-            const destructivePath = await searchPath(bot, destructiveMovements, goal, pathfind_timeout);
+            const destructivePath = await searchPath(bot, movementsFor('destructive'), goal, pathfind_timeout);
             if (bot.interrupt_code) return false;
             if (destructivePath?.status === 'success') {
                 log(bot, `Found destructive path.`);
@@ -3651,7 +3481,7 @@ export async function goToGoal(bot, goal) {
     }, 1000);
 
     const prof_t1 = Date.now();
-    bot.pathfinder.setMovements(final_movements);
+    bot.pathfinder.setMovements(movementsFor(walk_way));
     const remaining = () => (typeof goal.heuristic === 'function' ? goal.heuristic(bot.entity.position.floored()) : 0);
     let closest = remaining();
     let swam_to_shore = false;
@@ -3737,7 +3567,7 @@ async function drainFallingColumn(bot) {
         const base = feet.offset(dx, 0, dz);
         if (!solid(queryBlock(bot, base.offset(0, -1, 0)))) continue;
         const first = lowest(base);
-        if (!first || !first.diggable) continue;
+        if (!first || !first.diggable || walkStopsAt(bot, first)) continue;
         const over = queryBlock(bot, first.position.offset(0, 1, 0));
         if (!FALLING_BLOCKS.has(first.name) && !FALLING_BLOCKS.has(over?.name)) continue;
         let top = first.position.offset(0, 1, 0);
@@ -3760,13 +3590,16 @@ async function drainFallingColumn(bot) {
             continue;
         }
         empty_since = 0;
-        if (!block.diggable) break;
+        // the first dig takes what holds the column up, which may be any block. after it only sand and gravel come
+        // down to the foot of the column: anything else there was over the column, and stays
+        if (digs > 0 && !FALLING_BLOCKS.has(block.name)) break;
+        if (!block.diggable || walkStopsAt(bot, block)) break;
         try {
             await bot.tool.equipForBlock(block);
             await bot.dig(block, true);
         } catch (err) {
-            if (bot.interrupt_code) return false;
-            await new Promise(resolve => setTimeout(resolve, 150));
+            // a dig that fails or is refused ends the drain: trying the same block again gets no further
+            break;
         }
         digs++;
     }
@@ -3856,6 +3689,20 @@ export function startDoorInterval(bot) {
     return doorCheckInterval;
 }
 
+// How long a /tp is given to move the bot.
+const TELEPORT_WAIT_MS = 2000;
+
+// Sends a /tp and waits for it to land: the bot stays where it is until the server moves it, a tick or more
+// later, and a teleport refused (no permission, a bad target) never moves it at all. `arrived` says whether the
+// bot is where the teleport was to take it. Gives whether it got there in time.
+async function teleport(bot, command, arrived) {
+    bot.chat(command);
+    const until = Date.now() + TELEPORT_WAIT_MS;
+    while (!arrived() && Date.now() < until && !bot.interrupt_code)
+        await new Promise(resolve => setTimeout(resolve, 50));
+    return arrived();
+}
+
 export async function goToPosition(bot, x, y, z, min_distance=2) {
     assertActionOwner(bot);
     /**
@@ -3875,21 +3722,25 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
         return false;
     }
     if (modeIsOn(bot, 'cheat')) {
-        bot.chat('/tp @s ' + x + ' ' + y + ' ' + z);
+        const target = new Vec3(x, y, z);
+        const there = () => bot.entity.position.distanceTo(target) <= Math.max(min_distance, 1);
+        if (!await teleport(bot, '/tp @s ' + x + ' ' + y + ' ' + z, there)) {
+            if (!bot.interrupt_code) log(bot, `Sent /tp to ${x}, ${y}, ${z}, but the bot did not move there.`);
+            return false;
+        }
         log(bot, `Teleported to ${x}, ${y}, ${z}.`);
         return true;
     }
     
     // Snow drops nothing without a shovel, but it breaks by hand in a moment, and snowy ground is full of it: a
     // walk that stopped for snow ended at the first snow layer in its way. So snow is dug whatever is in hand.
-    const DIG_SNOW = new Set(['snow', 'snow_block', 'powder_snow']);
     const checkDigProgress = () => {
         // only the pathfinder's own digging. a bot digging itself out of a cobweb or of the gravel that
         // buried it (getFree) has to get through whatever it is in, tool or no tool
         if (bot.targetDigBlock && (typeof bot.pathfinder.isMining !== 'function' || bot.pathfinder.isMining())) {
             const targetBlock = bot.targetDigBlock;
             const itemId = bot.heldItem ? bot.heldItem.type : null;
-            if (!targetBlock.canHarvest(itemId) && !DIG_SNOW.has(targetBlock.name)) {
+            if (!targetBlock.canHarvest(itemId) && !mc.isSnow(targetBlock.name)) {
                 log(bot, `Pathfinding stopped: Cannot break ${targetBlock.name} with current tools.`);
                 bot.pathfinder.stop();
                 bot.stopDigging();
@@ -3941,7 +3792,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
                         if (isWaterBlock(queryBlock(bot, f.offset(dx, dy, dz)))) return true;
             return false;
         };
-        // the way to a goal far below, when the search finds none: down by shaft where that is safe, and where
+        // the way to a goal far below, when the search finds none: down a staircase dug where that is safe, and where
         // it is not (a cave, lava, water) by shifting past flooded caves or stepping down through dry caves.
         // as long as either gets lower or bypasses a wet roof. then the search has only the last blocks to do
         const pathSubmergedRun = (nodes) => {
@@ -3958,7 +3809,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
             if (inLiquid() && !bot.entity.isInLava) {
                 await swimToSurface(bot, 10);
             }
-            // the shaft starts on dry ground: the column over the goal is often a lake, and there the bot
+            // the staircase starts on dry ground: the column over the goal is often a lake, and there the bot
             // would only float, or dive for a path under water. if already underground on dry ground near the
             // column, dig down right from here instead of climbing up to another ledge
             const dryNow = isDryHere();
@@ -3977,7 +3828,8 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
             for (let round = 0; round < 10 && above() > 8 && !bot.interrupt_code; round++) {
                 const y_before = bot.entity.position.y;
                 const pos_before = bot.entity.position.clone();
-                await digDownToward(bot, x, y, z);
+                // null: it uncovered lava it could not close off. no more digging down beside it
+                if (await digDownToward(bot, x, y, z) === null) break;
                 if (above() <= 8 || bot.interrupt_code || inLiquid()) break;
                 const pos = bot.entity.position;
                 if (waterBelow(pos)) {
@@ -4031,7 +3883,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
             // far below and not far off: ask the search once, briefly. with no path, or a path that dives
             // further under water than one breath can cover, dig down in dry rock instead of diving into a flooded cave
             if (above() > 16 && horizontal() <= 48 && bot.game?.gameMode !== 'creative') {
-                const quick = await searchPath(bot, new pf.Movements(bot), new pf.goals.GoalNear(x, y, z, min_distance), 1500);
+                const quick = await searchPath(bot, routeMovements(bot, 'destructive'), new pf.goals.GoalNear(x, y, z, min_distance), 1500);
                 const tooWet = quick?.status === 'success' && pathSubmergedRun(quick.path) > 12;
                 if ((quick?.status !== 'success' || tooWet) && !bot.interrupt_code) {
                     log(bot, tooWet ? `The way down dives too far under water, digging down in dry rock instead.` : `No path all the way down, digging down toward it in steps.`);
@@ -4155,30 +4007,66 @@ function dryGroundToward(bot, x, z, radius = 40, max_up = 12) {
     return best;
 }
 
+// Blocks a hole the bot dug can be filled back in with: common, cheap and solid.
+const FILL_BLOCKS = /^(dirt|coarse_dirt|cobblestone|stone|cobbled_deepslate|deepslate|netherrack|andesite|diorite|granite|tuff|sandstone|end_stone|.*_planks)$/;
+
+// Fills a hole the bot just dug, at once and without walking: against whichever block beside the hole is solid.
+// Returns true if the hole is filled.
+async function plugHole(bot, position, item) {
+    for (const face of [new Vec3(0, 1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1), new Vec3(0, -1, 0)]) {
+        const against = bot.blockAt(position.minus(face));
+        if (!against || against.boundingBox !== 'block') continue;
+        if (await placeAgainst(bot, against, face, item)) return true;
+    }
+    return bot.blockAt(position)?.boundingBox === 'block';
+}
+
+// Puts a block against one face of another, from where the bot stands, without walking.
+// Returns true if there is a solid block there now.
+async function placeAgainst(bot, against, face, item) {
+    const cell = against.position.plus(face);
+    const feet = bot.entity.position.floored();
+    const on_bot = cell.x === feet.x && cell.z === feet.z && (cell.y === feet.y || cell.y === feet.y + 1);
+    if (item && !on_bot) {
+        const releaseHand = holdHand(bot, 'place'); // the block stays in hand until it is placed: see hand.js
+        try {
+            await bot.equip(item, 'hand');
+            await bot.placeBlock(against, face);
+        } catch (err) { /* refused, out of reach from here, or could not hold the block */ } finally {
+            releaseHand();
+        }
+    }
+    return bot.blockAt(cell)?.boundingBox === 'block';
+}
+
 async function digDownToward(bot, x, y, z, stop_above = 3) {
     /**
-     * Get down toward a place far below when no path to it can be found: a shaft dug one block at a time, each
-     * block looked at before it is opened. A block is only dug when nothing liquid touches it and what is under
-     * it is ground, or a safe drop onto ground. Where the shaft can not go on (lava or water beside it, a cave
-     * under it) it moves over one block, preferring columns that can go down immediately and never revisiting
-     * columns at the same level. Ends stop_above blocks over the place, or where it can get no further.
-     * Throws nothing but interrupts.
-     * @returns {Promise<number>} how many blocks lower the bot is.
+     * Get down toward a place far below when no path to it can be found: a staircase, dug one step at a time. A
+     * step goes one block over and one down. Its cells are opened from the top down, so each is seen before the one
+     * under it is opened, and the bot steps down only onto ground it has seen: this works when the bot knows only
+     * what it touches and sees. A cell is not opened where liquid is known to touch it, and a step whose opened
+     * cells show water or lava beside them is not taken; cells opened onto lava are filled in again. Where no step goes down, the bot steps over one block at
+     * the same level, preferring columns that can go down from there and never revisiting columns at that level.
+     * Ends stop_above blocks over the place, or where it can get no further. Throws nothing but interrupts.
+     * @returns {Promise<number|null>} how many blocks lower the bot is, or null when it stopped at lava it uncovered
+     * and had no block to close off.
      **/
     const start_y = bot.entity.position.y;
     const held_types = () => bot.inventory.items().map(item => item.type);
-    const isLiquid = (block) => !block || block.name === 'lava' || isWaterBlock(block);
+    // known liquid. a cell the bot can't see, behind rock, is not taken for liquid: it shows once the cell beside it is open
+    const isLiquid = (block) => !!block && (block.name === 'lava' || isWaterBlock(block));
     const isEmpty = (block) => block && block.boundingBox !== 'block' && !isLiquid(block);
     const isGround = (block) => block && block.boundingBox === 'block' && !['magma_block', 'cactus', 'campfire', 'soul_campfire', 'pointed_dripstone'].includes(block.name);
     const isGravity = (block) => !!block && /sand$|gravel|concrete_powder/.test(block.name);
     const sides = [new Vec3(0, 1, 0), new Vec3(0, -1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
     const horizSides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
-    // may this cell be opened: nothing liquid against it, and a block the bot's tools can take in reasonable time
+    const wetBeside = (position) => sides.some(side => isLiquid(queryBlock(bot, position.plus(side))));
+    // may this cell be opened: seen, nothing liquid known against it, and a block the bot's tools can take in reasonable time
     const no_tool = new Set(); // what this step could not open for want of a tool
     const canOpen = (position) => {
         const block = queryBlock(bot, position);
         if (!block || isLiquid(block)) return false;
-        if (sides.some(side => isLiquid(queryBlock(bot, position.plus(side))))) return false;
+        if (wetBeside(position)) return false;
         if (block.boundingBox !== 'block') return true;
         if (!block.diggable || block.hardness < 0 || block.hardness > 10) return false; // bedrock, obsidian in the way
         const types = held_types();
@@ -4186,10 +4074,12 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
         no_tool.add(block.name);
         return false;
     };
-    // what is under a cell: how far a bot standing in it would fall, or -1 when that is not onto safe ground
+    // what is under a cell: how far a bot standing in it would fall, -1 when that is not onto safe ground, and null
+    // while the bot hasn't seen what is under it
     const dropUnder = (position, max_drop) => {
         for (let drop = 0; drop <= max_drop; drop++) {
             const block = queryBlock(bot, position.offset(0, -drop - 1, 0));
+            if (!block) return null;
             if (isGround(block)) {
                 // ensure the landing cell itself does not have lava right beside it
                 const land = position.offset(0, -drop, 0);
@@ -4214,7 +4104,7 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
                 return false;
             }
             // falling gravel/sand takes ~250-350ms to drop 1 block and solidify; wait long enough so it doesn't bury us
-            // (y1c) nothing over it that falls: no wait. It was 60 ms a block, a tenth of a shaft's time
+            // (y1c) nothing over it that falls: no wait
             if (gravityAbove) await new Promise(resolve => setTimeout(resolve, 350));
         }
         return queryBlock(bot, position)?.boundingBox !== 'block';
@@ -4268,19 +4158,72 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
         }
         return false;
     };
+    // The cells a step into the column beside the feet opens, from the top down: the one at head height, which the
+    // body passes through, the one at the feet, and for a step down the one under that, where the feet end up.
+    const stepCells = (feet, dir, down) => {
+        const cell = feet.plus(dir);
+        return down ? [cell.offset(0, 1, 0), cell, cell.offset(0, -1, 0)] : [cell.offset(0, 1, 0), cell];
+    };
+    // Could this step be taken, from what the bot knows before it digs? A cell it hasn't seen yet is no reason not
+    // to: it is looked at when the cell over it is open.
+    const mayStep = (cells, max_drop) => cells.every(cell => {
+        const block = queryBlock(bot, cell);
+        return !block || isEmpty(block) || canOpen(cell);
+    }) && dropUnder(cells[cells.length - 1], max_drop) !== -1;
+    // Lava the bot uncovers flows into the cells it opened, and on into the one it stands in. Those cells are
+    // closed again with a block from the inventory, from the bottom up to the highest one the lava touches: lava
+    // spreads sideways and down, never up. Returns whether no opening is left toward the lava.
+    const touchesLava = (cell) => [cell, ...sides.map(side => cell.plus(side))].some(c => queryBlock(bot, c)?.name === 'lava');
+    let lava_left_open = false;
+    const closeOff = async (cells) => {
+        const filler = bot.inventory.items().find(item => FILL_BLOCKS.test(item.name));
+        const highest = cells.findIndex(cell => queryBlock(bot, cell)?.boundingBox !== 'block' && touchesLava(cell));
+        for (const cell of cells.slice(highest).reverse()) {
+            if (queryBlock(bot, cell)?.boundingBox === 'block') continue;
+            if (!filler || !await plugHole(bot, cell, filler)) return false;
+        }
+        return true;
+    };
+    // Take one step: open its cells from the top down, check what that showed, and walk in.
+    const takeStep = async (feet, dir, down, max_drop) => {
+        const cells = stepCells(feet, dir, down);
+        let opened = false;
+        for (let tries = 0; tries < 3; tries++) {
+            opened = true;
+            for (const cell of cells) {
+                if (await open(cell)) continue;
+                opened = false;
+                break;
+            }
+            if (!opened || cells.every(cell => isEmpty(queryBlock(bot, cell)))) break;
+            await new Promise(resolve => setTimeout(resolve, 350)); // something fell in: let it land, then dig it again
+        }
+        // what is around the open cells shows now. lava there is closed off before anything else, even when the
+        // step went no further than its first cell
+        if (cells.some(cell => queryBlock(bot, cell)?.boundingBox !== 'block' && touchesLava(cell))) {
+            if (!await closeOff(cells)) lava_left_open = true;
+            return false;
+        }
+        if (!opened || bot.interrupt_code || !cells.every(cell => isEmpty(queryBlock(bot, cell)))) return false;
+        // water there would follow the bot in
+        if (cells.some(wetBeside)) return false;
+        if ((dropUnder(cells[cells.length - 1], max_drop) ?? -1) < 0) return false;
+        return await moveInto(feet.plus(dir)) && bot.entity.position.y < feet.y + (down ? -0.5 : 0.5);
+    };
 
     bot.pathfinder.stop();
     let left_water = false; // the bot was taken out of water to dry ground, which is tried once
     let sidesteps = 0; // in a row, without getting lower
     let visited = new Set(); // columns already visited at this y level
     let visited_y = null;
+    let off_ground_since = 0;
     let reason = 'reached the level of the goal';
     while (!bot.interrupt_code) {
         const feet = bot.entity.position.floored();
         if (feet.y <= y + stop_above) break;
         no_tool.clear();
         if (isLiquid(queryBlock(bot, feet)) || isLiquid(queryBlock(bot, feet.offset(0, 1, 0)))) {
-            // in cave water or a flooded shaft, a shaft can not be dug. get out of the water first:
+            // in cave water or a flooded shaft, a staircase can not be dug. get out of the water first:
             // surface -> dry ground -> bank -> dig a dry alcove above the water surface
             const in_lava = [0, 1].some(dy => queryBlock(bot, feet.offset(0, dy, 0))?.name === 'lava');
             if (!left_water && !in_lava) {
@@ -4306,69 +4249,76 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
             reason = 'the bot is in liquid';
             break;
         }
+        // a step starts from the ground. on a ladder, vines or scaffolding the bot may never land: it is not waited for long
         if (!bot.entity.onGround) {
+            if (!off_ground_since) off_ground_since = Date.now();
+            if (Date.now() - off_ground_since > 3000) {
+                reason = 'the bot is not standing on the ground';
+                break;
+            }
             await new Promise(resolve => setTimeout(resolve, 25)); // (y1c) was 100: looked at every half tick, the next block starts as the bot lands
             continue;
         }
+        off_ground_since = 0;
         if (visited_y !== feet.y) {
             visited.clear();
             visited_y = feet.y;
         }
         visited.add(`${feet.x},${feet.z}`);
-        const under = feet.offset(0, -1, 0);
-        // straight down: the block under the feet, when it and what is under it are safe (drop 2 from under = 3 total = 0 dmg)
-        const maxUnderDrop = (sidesteps >= 6 && bot.health > 14) ? 3 : 2;
-        if (canOpen(under) && dropUnder(under, maxUnderDrop) >= 0) {
-            await moveInto(feet, 1000);
-            const y_before = bot.entity.position.y;
-            if (await open(under)) {
-                const begin = Date.now();
-                while (bot.entity.position.y > y_before - 0.9 && Date.now() - begin < 2000 && !bot.interrupt_code)
-                    await new Promise(resolve => setTimeout(resolve, 25));
-                if (bot.entity.position.y <= y_before - 0.9) {
-                    sidesteps = 0;
-                    visited.clear();
-                    continue;
-                }
-                // standing on the edge of the hole: step into it
-                if (await moveInto(under, 1500) && bot.entity.position.y <= y_before - 0.9) {
-                    sidesteps = 0;
-                    visited.clear();
-                    continue;
-                }
+        // a step down: toward the place, and the fewer blocks to dig the better. near the place that turns the
+        // staircase back on itself, two blocks a step instead of three. wet columns last
+        const digsFor = (cells) => cells.filter(cell => !isEmpty(queryBlock(bot, cell))).length;
+        const wetUnder = (cell) => isLiquid(queryBlock(bot, cell.offset(0, -1, 0))) || isLiquid(queryBlock(bot, cell.offset(0, -2, 0)));
+        const scoreDown = (dir) => {
+            const cell = feet.plus(dir);
+            return Math.hypot(cell.x - x, cell.z - z) + 0.75 * digsFor(stepCells(feet, dir, true)) + (wetUnder(cell) ? 500 : 0);
+        };
+        let stepped = false;
+        const downs = horizSides.filter(dir => mayStep(stepCells(feet, dir, true), 2)).sort((a, b) => scoreDown(a) - scoreDown(b));
+        for (const dir of downs) {
+            if (await takeStep(feet, dir, true, 2)) {
+                stepped = true;
+                break;
             }
-            if (bot.interrupt_code) break;
+            if (bot.interrupt_code || lava_left_open) break;
         }
-        // not here: one block over, preferring a column that can go down right away, avoiding wet roofs and visited cells
+        if (lava_left_open) {
+            reason = 'it uncovered lava and had no block to close it off with';
+            break;
+        }
+        if (stepped) {
+            sidesteps = 0;
+            visited.clear();
+            continue;
+        }
+        if (bot.interrupt_code) break;
+        // not here: one block over, preferring a column that can go down from there, avoiding wet roofs and visited cells
         if (sidesteps >= 24) {
             reason = 'no safe way further down was found from here';
             if (no_tool.size) reason += `, and you have no tool that can mine ${[...no_tool].join(', ')}`;
             break;
         }
-        const scoreDir = (dir) => {
+        const scoreLevel = (dir) => {
             const cell = feet.plus(dir);
-            const canGoDown = canOpen(cell.offset(0, -1, 0)) && dropUnder(cell.offset(0, -1, 0), 2) >= 0;
-            const wetUnder = isLiquid(queryBlock(bot, cell.offset(0, -1, 0))) || isLiquid(queryBlock(bot, cell.offset(0, -2, 0)));
+            const canGoDown = horizSides.some(next => mayStep(stepCells(cell, next, true), 2));
             const dist = Math.hypot(cell.x - x, cell.z - z);
-            return (canGoDown ? 0 : 1000) + (wetUnder ? 500 : 0) + dist;
+            return (canGoDown ? 0 : 1000) + (wetUnder(cell) ? 500 : 0) + dist;
         };
-        const directions = horizSides
-            .filter(dir => !visited.has(`${feet.x + dir.x},${feet.z + dir.z}`))
-            .sort((a, b) => scoreDir(a) - scoreDir(b));
-        let moved = false;
-        for (const dir of directions) {
-            const cell = feet.plus(dir);
-            // the cell and the one over it are opened, and the bot must end on ground: level, or a safe drop (<=3 = 0 dmg)
-            if (!canOpen(cell) || !canOpen(cell.offset(0, 1, 0)) || dropUnder(cell, 3) < 0) continue;
-            if (!await open(cell.offset(0, 1, 0)) || !await open(cell)) continue;
-            if (dropUnder(cell, 3) < 0) continue; // what was opened showed something else
-            if (await moveInto(cell)) {
-                moved = true;
+        const levels = horizSides
+            .filter(dir => !visited.has(`${feet.x + dir.x},${feet.z + dir.z}`) && mayStep(stepCells(feet, dir, false), 3))
+            .sort((a, b) => scoreLevel(a) - scoreLevel(b));
+        for (const dir of levels) {
+            if (await takeStep(feet, dir, false, 3)) {
+                stepped = true;
                 break;
             }
-            if (bot.interrupt_code) break;
+            if (bot.interrupt_code || lava_left_open) break;
         }
-        if (!moved) {
+        if (lava_left_open) {
+            reason = 'it uncovered lava and had no block to close it off with';
+            break;
+        }
+        if (!stepped) {
             reason = no_tool.size ? `you have no tool that can mine ${[...no_tool].join(', ')}` : 'lava, water or a drop is on every side';
             break;
         }
@@ -4378,9 +4328,8 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
     const lower = Math.round(start_y - bot.entity.position.y);
     log(bot, `Dug down ${lower} blocks to ${bot.entity.position.floored()} (${reason}).`);
     console.log(`${bot.username}: dug down ${lower} blocks to ${bot.entity.position.floored()} toward (${x}, ${y}, ${z}): ${reason}`);
-    return lower;
+    return lava_left_open ? null : lower;
 }
-
 
 export async function goToNearestBlock(bot, blockType,  min_distance=2, range=64) {
     assertActionOwner(bot);
@@ -4469,7 +4418,15 @@ export async function goToPlayer(bot, username, distance=3) {
         return true;
     }
     if (modeIsOn(bot, 'cheat')) {
-        bot.chat('/tp @s ' + username);
+        // The bot lands on the player; until then it may not even know where they are.
+        const beside = () => {
+            const player = world.getPlayerEntity(bot, username);
+            return Boolean(player) && player.position.distanceTo(bot.entity.position) <= Math.max(distance, 1);
+        };
+        if (!await teleport(bot, '/tp @s ' + username, beside)) {
+            if (!bot.interrupt_code) log(bot, `Sent /tp to ${username}, but the bot did not move to them.`);
+            return false;
+        }
         log(bot, `Teleported to ${username}.`);
         return true;
     }
@@ -4536,82 +4493,18 @@ export async function followPlayer(bot, username, distance=4, seconds=-1) {
         return false;
     }
 
-    const move = new pf.Movements(bot);
-    move.digCost = 10;
-    bot.pathfinder.setMovements(move);
-    let doorCheckInterval = null;
-    const followModes = ['item_collecting', 'hunting', 'torch_placing', 'unstuck', 'elbow_room'];
-    try {
-        doorCheckInterval = startDoorInterval(bot);
-        bot.pathfinder.setGoal(new pf.goals.GoalFollow(player, distance), true);
-        log(bot, `You are now actively following player ${username}.`);
-
-        const followStart = Date.now();
-        while (!bot.interrupt_code && (seconds === -1 || Date.now() - followStart < seconds * 1000)) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-            // The player as the bot knows them now. Under fair play, out of view they are a stand-in left where
-            // they were last seen; back in view, the live player, whom the follow then goes after.
-            const now = world.getPlayerEntity(bot, username);
-            if (now && now !== player) {
-                player = now;
-                bot.pathfinder.setGoal(new pf.goals.GoalFollow(player, distance), true);
-            }
-            // in cheat mode, if the distance is too far, teleport to the player
-            const distance_from_player = bot.entity.position.distanceTo(player.position);
-
-            const teleport_distance = 100;
-            const ignore_modes_distance = 30;
-            const nearby_distance = distance + 2;
-
-            if (distance_from_player > teleport_distance && modeIsOn(bot, 'cheat')) {
-                // teleport with cheat mode
-                await goToPlayer(bot, username);
-            }
-            else if (distance_from_player > ignore_modes_distance) {
-                // these modes slow down the bot, and we want to catch up
-                pauseMode(bot, 'item_collecting');
-                pauseMode(bot, 'hunting');
-                pauseMode(bot, 'torch_placing');
-            }
-            else if (distance_from_player <= ignore_modes_distance) {
-                unpauseMode(bot, 'item_collecting');
-                unpauseMode(bot, 'hunting');
-                unpauseMode(bot, 'torch_placing');
-            }
-
-            if (distance_from_player <= nearby_distance) {
-                clearInterval(doorCheckInterval);
-                doorCheckInterval = null;
-                pauseMode(bot, 'unstuck');
-                pauseMode(bot, 'elbow_room');
-            }
-            else {
-                if (!doorCheckInterval) {
-                    doorCheckInterval = startDoorInterval(bot);
-                }
-                unpauseMode(bot, 'unstuck');
-                unpauseMode(bot, 'elbow_room');
-            }
-        }
-    } finally {
-        // Following leaves nothing behind: the goal, paused modes and the door timer all belong to it.
-        clearInterval(doorCheckInterval);
-        bot.pathfinder?.setGoal?.(null);
-        for (const mode of followModes) unpauseMode(bot, mode);
-    }
-    return !bot.interrupt_code;
+    // One follow loop for players and mobs alike: it keeps up with them as they go in and out of view, and picks
+    // up what lies near the bot while it is up with them.
+    return await followEntity(bot, () => world.getPlayerEntity(bot, username), distance, seconds, `player ${username}`);
 }
 
 
 export async function itemToCollect(bot, memory, wait = 2) {
-    const tried = memory.tried ?? (memory.tried = new Map());
-    if (tried.size > 200) tried.clear();
-    const item = world.getNearestEntityWhere(bot, entity => entity.name === 'item' && Date.now() - (tried.get(entity.id) ?? 0) > 120000, 8);
+    const item = world.getNearestEntityWhere(bot, entity => entity.name === 'item' && !gaveUpOn(bot, entity), 8);
     if (item && item !== memory.prev_item && await world.isClearPath(bot, item) && bot.inventory.emptySlotCount() > 1) {
         if (memory.noticed_at === undefined || memory.noticed_at === -1) memory.noticed_at = Date.now();
         if (Date.now() - memory.noticed_at > wait * 1000) {
             memory.prev_item = item;
-            tried.set(item.id, Date.now());
             memory.noticed_at = -1;
             return item;
         }
@@ -4630,7 +4523,7 @@ export async function followEntity(bot, target, distance=4, seconds=-1, label=nu
      * @param {number} distance, the distance to keep from it. Defaults to 4.
      * @param {number} seconds, how long to follow for. Defaults to -1, which is until interrupted.
      * @param {string} label, what to call it in the log. Defaults to the entity's name.
-     * @returns {Promise<boolean>} true if it was followed to the end, false if it was not there or was lost.
+     * @returns {Promise<boolean>} true if it was followed to the end, false if it was stopped, not there or lost.
      * @example
      * await skills.followEntity(bot, world.getNearestEntityWhere(bot, entity => entity.name === 'cow', 32), 3, 60);
      **/
@@ -4661,81 +4554,93 @@ export async function followEntity(bot, target, distance=4, seconds=-1, label=nu
     // item_collecting only runs for an idle bot, so a following one picks up here, if that mode is switched on:
     // by the mode's own rule (itemToCollect), and only while it is up with the one it follows
     const collecting = {};
-    while (!bot.interrupt_code && (seconds === -1 || Date.now() - start < seconds * 1000)) {
-        await new Promise(resolve => setTimeout(resolve, 500));
-        // interrupted while waiting: no new goal is set, or the bot would go on following under whatever interrupted it
-        if (bot.interrupt_code) break;
-        // (y2d) The one followed is an entity, and that entity is gone for good when it goes out of sight: when
-        // it dies, is teleported, or gets far ahead. Back in sight it is a new one. The goal held the old one,
-        // so the bot stood where it last saw it for as long as the command ran, and said it was following.
-        const seen = find();
-        if (seen && seen !== entity) {
-            entity = seen;
-            bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
-        }
-        if (seen) lost_at = 0;
-        else {
-            if (!lost_at) {
-                // on to where it was last seen: from there it is often in sight again
-                lost_at = Date.now();
-                const last = entity.position;
-                bot.pathfinder.setGoal(new pf.goals.GoalNear(last.x, last.y, last.z, 1));
-            }
-            else if (Date.now() - lost_at > 20000) {
-                log(bot, `Lost sight of ${name} 20 seconds ago near ${entity.position.floored()} and stopped following: it is too far away to see, or gone.`);
-                found = false;
-                break;
-            }
-            continue;
-        }
-        const distance_from_entity = bot.entity.position.distanceTo(entity.position);
-        // (y2d) GoalFollow asks for a new path only once the one followed is more than `distance` from where the
-        // last path led. So a bot whose path ended, or failed, short of one who then stood still stayed where it
-        // was: up to twice the distance away, or on the wrong side of a door. Standing a second too far away, it asks again
-        if (distance_from_entity > distance + 1 && !(bot.pathfinder.isMoving?.() ?? false)) {
-            if (++standing_far >= 2) {
-                standing_far = 0;
+    try {
+        while (!bot.interrupt_code && (seconds === -1 || Date.now() - start < seconds * 1000)) {
+            await new Promise(resolve => setTimeout(resolve, 500));
+            // interrupted while waiting: no new goal is set, or the bot would go on following under whatever interrupted it
+            if (bot.interrupt_code) break;
+            // (y2d) The one followed is an entity, and that entity is gone for good when it goes out of sight: when
+            // it dies, is teleported, or gets far ahead. Back in sight it is a new one. The goal held the old one,
+            // so the bot stood where it last saw it for as long as the command ran, and said it was following.
+            const seen = find();
+            if (seen && seen !== entity) {
+                entity = seen;
                 bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
             }
-        }
-        else standing_far = 0;
-
-        const teleport_distance = 100;
-        const nearby_distance = distance + 2;
-
-        // what lies near is picked up, as the idle bot does it, when the one followed is close: not on the way to it
-        if (!modeIsOn(bot, 'item_collecting') || distance_from_entity > nearby_distance) collecting.noticed_at = -1;
-        else if (await itemToCollect(bot, collecting, 2)) {
-            await pickupNearbyItems(bot);
-            if (bot.interrupt_code) break;
-            bot.pathfinder.setMovements(move);
-            bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
-        }
-
-        if (is_player && distance_from_entity > teleport_distance && modeIsOn(bot, 'cheat')) {
-            // teleport with cheat mode
-            await goToPlayer(bot, entity.username);
-        }
-
-        if (distance_from_entity <= nearby_distance) {
-            clearInterval(doorCheckInterval);
-            doorCheckInterval = null;
-            pauseMode(bot, 'unstuck');
-            pauseMode(bot, 'elbow_room');
-        }
-        else {
-            if (!doorCheckInterval) {
-                doorCheckInterval = startDoorInterval(bot);
+            if (seen) lost_at = 0;
+            else {
+                if (!lost_at) {
+                    // on to where it was last seen: from there it is often in sight again
+                    lost_at = Date.now();
+                    const last = entity.position;
+                    bot.pathfinder.setGoal(new pf.goals.GoalNear(last.x, last.y, last.z, 1));
+                }
+                else if (Date.now() - lost_at > 20000) {
+                    log(bot, `Lost sight of ${name} 20 seconds ago near ${entity.position.floored()} and stopped following: it is too far away to see, or gone.`);
+                    found = false;
+                    break;
+                }
+                continue;
             }
+            const distance_from_entity = bot.entity.position.distanceTo(entity.position);
+            // (y2d) GoalFollow asks for a new path only once the one followed is more than `distance` from where the
+            // last path led. So a bot whose path ended, or failed, short of one who then stood still stayed where it
+            // was: up to twice the distance away, or on the wrong side of a door. Standing a second too far away, it asks again
+            if (distance_from_entity > distance + 1 && !(bot.pathfinder.isMoving?.() ?? false)) {
+                if (++standing_far >= 2) {
+                    standing_far = 0;
+                    bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
+                }
+            }
+            else standing_far = 0;
+
+            const teleport_distance = 100;
+            const nearby_distance = distance + 2;
+
+            // what lies near is picked up, as the idle bot does it, when the one followed is close: not on the way to it
+            if (!modeIsOn(bot, 'item_collecting') || distance_from_entity > nearby_distance) collecting.noticed_at = -1;
+            else if (await itemToCollect(bot, collecting, 2)) {
+                await pickupNearbyItems(bot);
+                if (bot.interrupt_code) break;
+                bot.pathfinder.setMovements(move);
+                bot.pathfinder.setGoal(new pf.goals.GoalFollow(entity, distance), true);
+            }
+
+            if (is_player && distance_from_entity > teleport_distance && modeIsOn(bot, 'cheat')) {
+                // teleport with cheat mode
+                await goToPlayer(bot, entity.username);
+            }
+            // stopped during one of the waits: the modes now belong to whatever stopped it
+            if (bot.interrupt_code) break;
+
+            if (distance_from_entity <= nearby_distance) {
+                clearInterval(doorCheckInterval);
+                doorCheckInterval = null;
+                pauseMode(bot, 'unstuck');
+                pauseMode(bot, 'elbow_room');
+            }
+            else {
+                if (!doorCheckInterval) {
+                    doorCheckInterval = startDoorInterval(bot);
+                }
+                unpauseMode(bot, 'unstuck');
+                unpauseMode(bot, 'elbow_room');
+            }
+        }
+    } finally {
+        clearInterval(doorCheckInterval);
+        // the goal follows for as long as it is set: taken away here, whatever ended the following
+        bot.pathfinder.setGoal(null);
+        // A follow that ran its course gives back the modes it paused. A stopped one leaves them: the action
+        // manager unpauses them when it stops the action, and by the time this runs the next action may have
+        // paused them for itself.
+        if (!bot.interrupt_code) {
             unpauseMode(bot, 'unstuck');
             unpauseMode(bot, 'elbow_room');
         }
     }
-    clearInterval(doorCheckInterval);
-    // the goal follows for as long as it is set: taken away here, whatever ended the following
-    bot.pathfinder.setGoal(null);
     if (found && !bot.interrupt_code) log(bot, `Followed ${name} for ${Math.round((Date.now() - start) / 1000)} seconds.`);
-    return found;
+    return found && !bot.interrupt_code;
 }
 
 
@@ -4825,20 +4730,23 @@ export async function escapeLava(bot, max_ms = 5000) {
 }
 
 
-export async function moveAway(bot, distance) {
+export async function moveAway(bot, distance, flee=false) {
     assertActionOwner(bot);
     /**
      * Move away from current position in any direction.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {number} distance, the distance to move away.
+     * @param {boolean} flee, whether to get the distance away from enemies instead, when any are nearer than that.
+     * Defaults to false.
      * @returns {Promise<boolean>} true if the bot moved away, false otherwise.
      * @example
      * await skills.moveAway(bot, 8);
      **/
     const pos = bot.entity.position;
-    // getting far away with enemies about is fleeing, and that is done with an eye on where they all are
-    if (distance >= 10 && modeExists(bot, 'self_preservation') && world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 12)) {
-        return await avoidEnemies(bot, 16, 12);
+    // Fleeing is done by avoidEnemies, with an eye on where the enemies all are, and given up after twelve seconds
+    // when there is nowhere to run.
+    if (flee && world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), distance)) {
+        return await avoidEnemies(bot, distance, 12);
     }
     let goal = new pf.goals.GoalNear(pos.x, pos.y, pos.z, distance);
     let inverted_goal = new pf.goals.GoalInvert(goal);
@@ -4902,20 +4810,6 @@ export function isFleeing(bot) {
     return activeFlees.has(bot);
 }
 
-const SHELTER_BLOCKS = /^(dirt|coarse_dirt|cobblestone|stone|cobbled_deepslate|deepslate|netherrack|andesite|diorite|granite|tuff|sandstone|end_stone|.*_planks)$/;
-
-/**
- * Blocks to wall in with, softest first. A bot with a weapon will want out again to fight on, and by hand a
- * cobblestone wall takes ten seconds a block to get through, so it only uses what breaks quickly.
- */
-function shelterItems(bot) {
-    const hardness = (i) => bot.registry.blocksByName[i.name]?.hardness ?? 2;
-    const armed = hasMeleeWeapon(bot);
-    // what the bot was sent to collect (C's reserve) is used last: a life is worth ten blocks, but not when others will do
-    const kept = (i) => bot.reserved_blocks?.get(i.name) > Date.now() ? 1 : 0;
-    return bot.inventory.items().filter(i => SHELTER_BLOCKS.test(i.name) && (!armed || hardness(i) <= 0.6)).sort((a, b) => kept(a) - kept(b) || hardness(a) - hardness(b));
-}
-
 function solidAt(bot, pos) {
     const b = queryBlock(bot, pos);
     return !!b && b.boundingBox === 'block';
@@ -4935,405 +4829,6 @@ export function isSheltered(bot) {
     for (const side of SIDES) for (const dy of [0, 1]) if (!solidAt(bot, cell.plus(side).offset(0, dy, 0))) return false;
     return true;
 }
-
-/** What walling in the bot at a cell would take: the cells to fill, lower ones first, the sides enemies are on first. */
-function shelterPlan(bot, cell, hostiles) {
-    const threat = (side) => {
-        let worst = 0;
-        for (const e of hostiles) {
-            const d = e.position.minus(bot.entity.position);
-            const len = Math.hypot(d.x, d.z) || 1;
-            const weight = (RANGED_MOBS.includes(e.name) ? 3 : 1) / Math.max(2, len);
-            worst = Math.max(worst, (d.x * side.x + d.z * side.z) / len * weight);
-        }
-        return worst;
-    };
-    const sides = [...SIDES].sort((a, b) => threat(b) - threat(a));
-    const cells = [];
-    for (const side of sides) for (const dy of [0, 1]) {
-        const p = cell.plus(side).offset(0, dy, 0);
-        if (!solidAt(bot, p)) cells.push(p);
-    }
-    const top = cell.offset(0, 2, 0);
-    if (!solidAt(bot, top)) {
-        // the roof needs something beside it to be put against
-        if (!SIDES.some(side => solidAt(bot, top.plus(side)))) cells.push(top.plus(sides[sides.length - 1]));
-        cells.push(top);
-    }
-    return cells;
-}
-
-/** True when the bot stands on 2-deep soft ground it can dig down into and cap over its head with zero starting blocks. */
-function canDigBunker(bot) {
-    const cell = botCell(bot);
-    const feet = queryBlock(bot, cell), head = queryBlock(bot, cell.offset(0, 1, 0));
-    if (!feet || !head || /water|lava|fire/.test(feet.name) || /water|lava/.test(head.name)) return false;
-    const d1 = cell.offset(0, -1, 0), d2 = cell.offset(0, -2, 0), d3 = cell.offset(0, -3, 0);
-    const b1 = queryBlock(bot, d1), b2 = queryBlock(bot, d2);
-    if (!b1 || !b2 || b1.boundingBox !== 'block' || b2.boundingBox !== 'block') return false;
-    if (!b1.diggable || !b2.diggable || bot.digTime(b1) >= 1000 || bot.digTime(b2) >= 1000) return false;
-    // avoid falling blocks (sand/gravel) that would suffocate when capped or collapse walls
-    if (/sand|gravel|concrete_powder/.test(b1.name) || /sand|gravel|concrete_powder/.test(b2.name)) return false;
-    if (!solidAt(bot, d3)) return false;
-    for (const side of SIDES) {
-        if (!solidAt(bot, d1.plus(side)) || !solidAt(bot, d2.plus(side))) return false;
-        if (/water|lava/.test(queryBlock(bot, cell.plus(side))?.name ?? '')) return false;
-    }
-    return true;
-}
-
-/**
- * Walls the bot in where it stands, with blocks from its inventory: a cell one wide and two high, closed on every
- * side and on top. Where the ground is soft it first digs one block down (saving four blocks), or two blocks down
- * when unarmed with no blocks on 2-deep soft ground (using the dug dirt to cap overhead).
- * @returns {Promise<boolean>} true when the bot is closed in.
- */
-export async function digIn(bot) {
-    if (isSheltered(bot)) return true;
-    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-    const count = () => shelterItems(bot).reduce((sum, i) => sum + i.count, 0);
-    const hostiles = hostilesNear(bot, 32);
-    bot.pathfinder.setGoal(null);
-    for (const c of ['forward', 'back', 'left', 'right', 'jump', 'sprint']) bot.setControlState(c, false);
-    for (let i = 0; i < 10 && !bot.entity.onGround; i++) await sleep(50);
-    let cell = botCell(bot);
-    const feet = queryBlock(bot, cell), head = queryBlock(bot, cell.offset(0, 1, 0));
-    if (!feet || !head || /water|lava|fire/.test(feet.name) || /water|lava/.test(head.name)) return false;
-    // one block down, when that is quick and opens nothing (skipped at critical HP under arrow fire if we have enough blocks to wall immediately)
-    const under = queryBlock(bot, cell.offset(0, -1, 0));
-    const down = cell.offset(0, -1, 0);
-    const need_no_pit = shelterPlan(bot, cell, hostiles).length;
-    const skip_pit = bot.health <= 7 && archersInSight(bot, 22).length > 0 && count() >= need_no_pit;
-    let pit = !skip_pit && !!under && under.boundingBox === 'block' && under.diggable && bot.digTime(under) < 1500
-        && solidAt(bot, down.offset(0, -1, 0)) && SIDES.every(side => solidAt(bot, down.plus(side)))
-        && !SIDES.some(side => /water|lava/.test(queryBlock(bot, cell.plus(side))?.name ?? ''));
-    const need = shelterPlan(bot, pit ? down : cell, hostiles).length;
-    const self_bunker = count() < need && !hasMeleeWeapon(bot) && !hasBow(bot) && canDigBunker(bot);
-    if (count() < need && !self_bunker) return false;
-    // stand in the middle of the cell, so that the bot is in the way of no block
-    bot.setControlState('sneak', true);
-    try {
-        for (let i = 0; i < 30 && !bot.interrupt_code; i++) {
-            const p = bot.entity.position;
-            if (Math.hypot(cell.x + 0.5 - p.x, cell.z + 0.5 - p.z) < 0.12) break;
-            await bot.lookAt(new Vec3(cell.x + 0.5, p.y + 1.62, cell.z + 0.5), true);
-            bot.setControlState('forward', true);
-            await sleep(50);
-        }
-    } finally {
-        bot.setControlState('forward', false);
-        bot.setControlState('sneak', false);
-    }
-    if (bot.interrupt_code) return false;
-    if (self_bunker) {
-        const d1 = cell.offset(0, -1, 0), d2 = cell.offset(0, -2, 0);
-        try {
-            await bot.dig(bot.blockAt(d1), true);
-            for (let i = 0; i < 20 && bot.entity.position.y > d1.y + 0.1; i++) await sleep(50);
-            if (bot.entity.position.y <= d1.y + 0.1 && !bot.interrupt_code) {
-                await bot.dig(bot.blockAt(d2), true);
-                for (let i = 0; i < 20 && bot.entity.position.y > d2.y + 0.1; i++) await sleep(50);
-                if (bot.entity.position.y <= d2.y + 0.1) cell = d2;
-            }
-        } catch (err) { /* fall through */ }
-        // brief wait to pick up the dug dirt item at our feet
-        for (let i = 0; i < 8 && !shelterItems(bot).length && !bot.interrupt_code; i++) await sleep(80);
-    }
-    else if (pit) {
-        try { await bot.dig(bot.blockAt(down), true); } catch (err) { pit = false; }
-        if (pit) {
-            for (let i = 0; i < 20 && bot.entity.position.y > down.y + 0.1; i++) await sleep(50);
-            if (bot.entity.position.y <= down.y + 0.1) cell = down;
-        }
-    }
-    for (let pass = 0; pass < 3 && !bot.interrupt_code; pass++) {
-        const cells = shelterPlan(bot, cell, hostiles);
-        if (!cells.length) break;
-        for (const p of cells) {
-            if (bot.interrupt_code) return false;
-            // abort if a creeper lights its fuse right outside our half-built shelter
-            const lit_creeper = world.getNearestEntityWhere(bot, e => e.name === 'creeper' && (e.metadata?.[16] ?? -1) > 0, 5.5);
-            if (lit_creeper) return false;
-            if (solidAt(bot, p)) continue;
-            const item = shelterItems(bot)[0];
-            if (!item) return false;
-            // whatever stands where the block goes is knocked out of the way first
-            const near = world.getNearestEntityWhere(bot, e => mc.isHostile(e) && e.name !== 'creeper', 3);
-            if (near && pass > 0) { try { bot.attack(near); } catch (err) {/* gone */} await sleep(150); }
-            await plugHole(bot, p, item);
-        }
-    }
-    return isSheltered(bot);
-}
-
-/** Closed in, the bot eats until it is whole again, for up to a number of seconds. */
-async function healInShelter(bot, seconds = 25, health = 17) {
-    const start = Date.now();
-    while (!bot.interrupt_code && bot.health < health && Date.now() - start < seconds * 1000 && isSheltered(bot)) {
-        if (bot.food < 20 && foodItem(bot)) await eatNow(bot);
-        else if (bot.food < 18) break; // nothing to eat, and no health comes back on this stomach
-        else await new Promise(resolve => setTimeout(resolve, 400));
-    }
-}
-
-/** True when archers have the bot in sight from more sides than a shield covers. */
-function inCrossfire(bot) {
-    const archers = archersInSight(bot, 32);
-    if (archers.length < 3) return false;
-    return !shieldInOffhand(bot) || shieldFacing(bot, archers).spread > 1.2;
-}
-
-/**
- * Creeper-safe window fight (from m5b, adapted for mob_griefing: true). Walls in when surrounded by archers on
- * multiple sides with walkers approaching, opens a 1-block window to fight through, shuts the window immediately
- * when a creeper lights its fuse (cancelling the fuse and preserving the shelter) or when low on health to heal.
- */
-async function doorFight(bot) {
-    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-    if (!(await digIn(bot))) return 'left';
-    pauseMode(bot, 'unstuck');
-    const cell = bot.entity.position.offset(0, 0.01, 0).floored();
-    const near = (filter, range) => world.getNearbyEntities(bot, Infinity)
-        .filter(e => mc.isHostile(e) && e.isValid !== false && filter(e) && e.position.distanceTo(bot.entity.position) <= range)
-        .sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position));
-    const along = (side, e) => {
-        const d = e.position.minus(bot.entity.position);
-        return (d.x * side.x + d.z * side.z) / (Math.hypot(d.x, d.z) || 1);
-    };
-    let door = null, shield_up = false, last_swing = 0;
-    const lower = () => { if (shield_up) { bot.deactivateItem(); shield_up = false; } bot.shielding_creeper = false; };
-    const holds = () => solidAt(bot, cell.offset(0, 2, 0)) && SIDES.every(side => solidAt(bot, cell.plus(side)) && (side === door || solidAt(bot, cell.plus(side).offset(0, 1, 0))));
-    const shut = async () => {
-        lower();
-        if (!door) return true;
-        for (const dy of [0, 1]) {
-            const p = cell.plus(door).offset(0, dy, 0);
-            const item = shelterItems(bot)[0];
-            if (!solidAt(bot, p) && item) await plugHole(bot, p, item);
-        }
-        if ([0, 1].every(dy => solidAt(bot, cell.plus(door).offset(0, dy, 0)))) door = null;
-        return !door;
-    };
-    const open = async (side) => {
-        for (const dy of [1]) {
-            const block = queryBlock(bot, cell.plus(side).offset(0, dy, 0));
-            if (block && block.boundingBox === 'block') { try { await bot.dig(block, true); } catch (err) {/* next time round */} }
-        }
-        door = side;
-    };
-    const start = Date.now();
-    let quiet_since = Date.now(), last_kill = Date.now(), prev_count = near(() => true, 40).length;
-    let shut_failed = 0, in_line = 0, turned = 0, turn = 0;
-    try {
-        while (Date.now() - start < 150000) {
-            if (bot.interrupt_code) return 'interrupted';
-            if (!holds() || bot.entity.position.distanceTo(new Vec3(cell.x + 0.5, cell.y, cell.z + 0.5)) > 0.9) return 'left';
-            const now = Date.now();
-            const everyone = near(() => true, 40);
-            if (!everyone.length) return 'done';
-            if (everyone.length < prev_count) {
-                prev_count = everyone.length;
-                last_kill = now;
-                quiet_since = now;
-            }
-            if (now - last_kill > 35000) {
-                if (bot.health < 17 && bot.food < 20 && foodItem(bot) && (await shut())) await healInShelter(bot, 12, 18);
-                return 'done';
-            }
-
-            // hurt: shut the window and eat
-            if (bot.health < 11 && foodItem(bot) && now - shut_failed > 1500) {
-                if (await shut()) {
-                    await healInShelter(bot);
-                    await weaponInHand(bot);
-                    continue;
-                }
-                shut_failed = now;
-                await weaponInHand(bot);
-            }
-
-            const me = bot.entity.position;
-            const level = (e) => Math.abs(e.position.y - me.y) < 3;
-            const close = everyone.filter(e => level(e) && e.position.distanceTo(me) <= 5);
-            if (close.length) {
-                quiet_since = now;
-                // prioritize creeper at the walls so we control its line-of-sight and never let it blow up the shelter
-                const creeper_any = close.find(e => e.name === 'creeper');
-                const focus = creeper_any ?? close[0];
-                const want = [...SIDES].sort((a, b) => along(b, focus) - along(a, focus))[0];
-                if (!door) { await open(want); await weaponInHand(bot); in_line = now; continue; }
-                const arrow = shieldInOffhand(bot) ? nextArrow(bot) : null;
-                const creeper_vis = creeper_any && clearShot(bot, aimPoint(creeper_any));
-                const creeper_lit = creeper_any && (creeper_any.metadata?.[16] ?? -1) > 0;
-                const target = close.find(e => Math.hypot(e.position.x - me.x, e.position.z - me.z) <= 3.3 && Math.abs(e.position.y - me.y) < 2 && clearShot(bot, aimPoint(e)));
-                if (target || creeper_vis) in_line = now;
-                if (creeper_lit) {
-                    // shut the window immediately to break line of sight and defuse the creeper before it destroys the shelter
-                    const closed = await shut();
-                    if (closed) {
-                        await sleep(900); // let the fuse reset behind the closed wall
-                        continue;
-                    }
-                    // could not close: raise shield facing the creeper to absorb the blast
-                    if (shieldInOffhand(bot)) {
-                        bot.shielding_creeper = true;
-                        await bot.lookAt(creeper_any.position.offset(0, 1.3, 0), true);
-                        if (!shield_up) { bot.activateItem(true); shield_up = true; }
-                    }
-                }
-                else if (creeper_vis && Math.hypot(creeper_any.position.x - me.x, creeper_any.position.z - me.z) <= 3.3) {
-                    // strike the unlit creeper to knock it back, then immediately shut if it stays close
-                    lower();
-                    await bot.lookAt(creeper_any.position.offset(0, 1.3, 0), true);
-                    if (now - last_swing >= swingCooldown(bot)) {
-                        await weaponInHand(bot);
-                        try { bot.attack(creeper_any); } catch (err) {/* gone */}
-                        last_swing = bot._last_swing = Date.now();
-                    }
-                }
-                else if (arrow && arrow.due <= 700 && clearShot(bot, headPoint(arrow.archer), true)) {
-                    await bot.lookAt(headPoint(arrow.archer), true);
-                    if (!shield_up) { bot.activateItem(true); shield_up = true; }
-                }
-                else if (target) {
-                    lower();
-                    await bot.lookAt(target.position.offset(0, (target.height ?? 1.8) * 0.8, 0), true);
-                    if (now - last_swing >= swingCooldown(bot)) {
-                        await weaponInHand(bot);
-                        try { bot.attack(target); } catch (err) {/* it is gone */}
-                        last_swing = bot._last_swing = Date.now();
-                    }
-                }
-                else {
-                    lower();
-                    if (now - in_line > 1500 && door !== want) {
-                        if (await shut()) { await open(want); await weaponInHand(bot); }
-                        in_line = Date.now();
-                    }
-                }
-                await sleep(50);
-                continue;
-            }
-
-            // nobody at the walls. archers further off are shot through the window, from behind the shield
-            lower();
-            const shooting = everyone.filter(e => ARCHERS.includes(e.name) && level(e));
-            if (hasBow(bot) && door && archersInSight(bot, 40).length) {
-                const before = everyone.length;
-                const outcome = await archerDuel(bot);
-                if (outcome === 'interrupted') return 'interrupted';
-                const after = near(() => true, 40).length;
-                if (after < before) { prev_count = after; last_kill = quiet_since = Date.now(); turned = 0; continue; }
-                if (outcome === 'done' || outcome === 'reposition') turned = 0; // rotate window without resetting quiet timer
-                else { await sleep(200); continue; }
-            }
-            const expected = everyone.some(e => level(e) && e.position.distanceTo(me) <= 32);
-            if (now - quiet_since > (expected ? 12000 : 3500)) {
-                // heal up behind closed walls before stepping out into the open
-                if (bot.health < 17 && bot.food < 20 && foodItem(bot) && (await shut())) {
-                    await healInShelter(bot, 15, 18);
-                }
-                return 'done';
-            }
-            if (hasBow(bot) && shooting.length && now - turned > 2500) {
-                const archer = shooting[turn++ % shooting.length];
-                const side = [...SIDES].sort((a, b) => along(b, archer) - along(a, archer))[0];
-                if (door !== side && (await shut())) await open(side);
-                turned = Date.now();
-                continue;
-            }
-            if (bot.health < 17 && bot.food < 20 && foodItem(bot) && !door) await eatNow(bot); else await sleep(200);
-        }
-        return 'done';
-    } finally {
-        lower();
-    }
-}
-
-/** Hostile mobs the bot knows of within a distance. */
-function hostilesNear(bot, distance) {
-    const me = bot.entity.position;
-    return world.getNearbyEntities(bot, Infinity).filter(e => mc.isHostile(e) && e.position.distanceTo(me) < distance);
-}
-
-/**
- * How good a spot is to flee to: far from every enemy when there, not past an enemy on the way, not next to lava
- * or fire, and not further than it has to be. Higher is better.
- */
-function fleeScore(bot, spot, hostiles) {
-    const me = bot.entity.position;
-    let at_spot = 24, on_way = 8;
-    const travel = spot.distanceTo(me);
-    const steps = Math.max(1, Math.ceil(travel / 2));
-    for (const e of hostiles) {
-        // an archer hits from far off, so it counts as nearer than it is,
-        const reach = RANGED_MOBS.includes(e.name) || e.name === 'creeper' ? 0.6 : 1; // and a creeper's blast reaches further than a fist
-        // but an archer with no line to the spot can do nothing to whoever stands there, even behind a nearby wall
-        const hidden = RANGED_MOBS.includes(e.name) && e.position.distanceTo(spot) > 1.8 && !archerSees(bot, e, spot);
-        at_spot = Math.min(at_spot, hidden ? Math.max(e.position.distanceTo(spot), 12) : e.position.distanceTo(spot) * reach);
-        for (let i = 1; i <= steps; i++) {
-            const p = me.plus(spot.minus(me).scaled(i / steps));
-            on_way = Math.min(on_way, e.position.distanceTo(p));
-        }
-    }
-    let score = at_spot + on_way * 0.75 - travel * 0.1;
-    for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
-        for (const dy of [-1, 0]) {
-            const b = queryBlock(bot, spot.offset(dx, dy, dz));
-            if (b && /lava|fire|magma|cactus/.test(b.name)) { score -= 1.5; break; }
-        }
-    }
-    return score;
-}
-
-/** The best place to flee to among spots around the bot, or null when where it stands is as good as any. */
-function fleeSpot(bot, hostiles, keep, avoid) {
-    const me = bot.entity.position;
-    let best = null, best_score = fleeScore(bot, me, hostiles) + 1.5;
-    if (!safeToStand(bot, me.offset(0, 0.01, 0))) best_score = -Infinity; // in lava, fire or water: anywhere else
-    const has_archer = hostiles.some(e => RANGED_MOBS.includes(e.name));
-    const radii = has_archer ? [3, 5, 9, 14] : [5, 9, 14];
-    for (let a = 0; a < 16; a++) {
-        const angle = a * Math.PI / 8;
-        for (const r of radii) {
-            const x = Math.floor(me.x + Math.cos(angle) * r) + 0.5, z = Math.floor(me.z + Math.sin(angle) * r) + 0.5;
-            for (const dy of [0, 1, -1, 2, -2, 3, -3]) {
-                const spot = new Vec3(x, Math.floor(me.y) + dy, z);
-                if (!safeToStand(bot, spot)) continue;
-                if (avoid.some(bad => bad.distanceTo(spot) < 2)) break;
-                let score = fleeScore(bot, spot, hostiles);
-                if (keep && keep.distanceTo(spot) < 2.5) score += 2.5; // stay with a choice unless another is clearly better
-                if (score > best_score) { best_score = score; best = spot; }
-                break;
-            }
-        }
-    }
-    return best;
-}
-
-/**
- * (after m5c) True when running is not enough and walling in is worth the two or three seconds it takes standing
- * still: the blocks are there (or 2-deep soft ground when unarmed), nothing that walks is near enough to stop it,
- * no creeper is near enough to come and blow the half built cell up, and either the bot has nothing to fight with
- * and an archer has a line to it or enemies are all about, or it is armed and badly hurt, or two archers are on it.
- */
-function shouldDigIn(bot, hostiles) {
-    const armed = hasMeleeWeapon(bot);
-    const has_blocks = shelterItems(bot).reduce((sum, i) => sum + i.count, 0) >= 2;
-    const can_bunker = !has_blocks && !armed && !hasBow(bot) && canDigBunker(bot);
-    if (!has_blocks && !can_bunker) return false;
-    if (shieldInOffhand(bot) && bot.health > 10) return false;
-    const me = bot.entity.position;
-    if (hostiles.some(e => !RANGED_MOBS.includes(e.name) && e.position.distanceTo(me) < (e.name === 'creeper' ? 12 : 9))) return false;
-    const archers = hostiles.filter(e => RANGED_MOBS.includes(e.name) && e.position.distanceTo(me) < 24);
-    const seen = archers.some(e => archerSees(bot, e, me));
-    // at critical HP under open arrow fire, only dig in if we can put up walls immediately without digging a pit first
-    if (bot.health <= 6 && seen && !can_bunker && shelterItems(bot).reduce((sum, i) => sum + i.count, 0) < 9) return false;
-    if (armed && bot.health <= 10 && hostiles.some(e => e.position.distanceTo(me) < 16)) return true;
-    if (!armed && !hasBow(bot)) return seen || hostiles.filter(e => e.position.distanceTo(me) < 20).length >= 3;
-    return archers.length >= 2 && seen;
-}
-
 
 export async function avoidEnemies(bot, distance=16, max_seconds=-1) {
     assertActionOwner(bot);
@@ -5401,19 +4896,14 @@ export async function stay(bot, seconds=30, strict=false) {
     for (const mode of paused) pauseMode(bot, mode);
     const picks_up = !strict && modeIsOn(bot, 'item_collecting');
     const home = bot.entity.position.clone();
-    let item_seen_at = -1;
+    // what is picked up, by the item-collecting mode's own rule
+    const collecting = { prev_item: null, noticed_at: -1 };
     let picked_up = false;
     let start = Date.now();
     let floating = false;
     while (!bot.interrupt_code && (seconds === -1 || Date.now() - start < seconds*1000)) {
         if (picks_up) {
-            const item = world.getNearestEntityWhere(bot, entity => entity.name === 'item' && entity.position.distanceTo(bot.entity.position) < 8, 8);
-            if (!item || bot.inventory.emptySlotCount() <= 1) {
-                item_seen_at = -1;
-            } else if (item_seen_at === -1) {
-                item_seen_at = Date.now();
-            } else if (Date.now() - item_seen_at > 1000) {
-                item_seen_at = -1;
+            if (await itemToCollect(bot, collecting, 1)) {
                 const carried = () => bot.inventory.items().reduce((sum, stack) => sum + stack.count, 0);
                 const before = carried();
                 await pickupNearbyItems(bot);
@@ -5681,14 +5171,9 @@ async function findAndGoToVillager(bot, id) {
         let entities = world.getNearbyEntities(bot, 16);
         let villager_list = "Available villagers:\n";
         for (let entity of entities) {
-            if (entity.name === 'villager') {
-                if (entity.metadata && entity.metadata[16] === true) {
-                    villager_list += `${entity.id}: baby villager\n`;
-                } else {
-                    const profession = world.getVillagerProfession(entity);
-                    villager_list += `${entity.id}: ${profession}\n`;
-                }
-            }
+            const villager = mc.villagerOf(entity);
+            if (!villager) continue;
+            villager_list += villager.baby ? `${entity.id}: baby villager\n` : `${entity.id}: ${world.getVillagerProfession(entity)}\n`;
         }
         if (villager_list === "Available villagers:\n") {
             log(bot, "No villagers found nearby.");
@@ -5698,12 +5183,13 @@ async function findAndGoToVillager(bot, id) {
         return null;
     }
     
-    if (entity.entityType !== bot.registry.entitiesByName.villager.id) {
+    const villager = mc.villagerOf(entity);
+    if (!villager) {
         log(bot, 'Entity is not a villager');
         return null;
     }
     
-    if (entity.metadata && entity.metadata[16] === true) {
+    if (villager.baby) {
         log(bot, 'This is either a baby villager or a villager with no job - neither can trade');
         return null;
     }
@@ -5746,7 +5232,7 @@ export async function showVillagerTrades(bot, id) {
     }
     
     try {
-        const villager = await bot.openVillager(villagerEntity);
+        const villager = await opening(bot, () => bot.openVillager(villagerEntity));
         
         if (!villager.trades || villager.trades.length === 0) {
             log(bot, 'This villager has no trades available - might be sleeping, a baby, or jobless');
@@ -5788,7 +5274,7 @@ export async function tradeWithVillager(bot, id, index, count) {
     }
     
     try {
-        const villager = await bot.openVillager(villagerEntity);
+        const villager = await opening(bot, () => bot.openVillager(villagerEntity));
         
         if (!villager.trades || villager.trades.length === 0) {
             log(bot, 'This villager has no trades available - might be sleeping, a baby, or jobless');
@@ -5967,48 +5453,97 @@ export async function digDown(bot, distance = 10) {
     return true;
 }
 
+// The lowest the Nether's bedrock roof comes down to. Over it is the roof's top, which no way leads to.
+const NETHER_ROOF_Y = 123;
+
+/**
+ * Where a bot would stand at the top of one column, from what it knows of the column (queryBlock), or null.
+ * The top is the highest ground the bot knows of, when nothing is on it, or the top water block, where a bot
+ * floats with its head out. A cell the bot knows nothing of is no obstacle: the ground under it may be the
+ * highest the bot knows of, and from there it sees more. Leaves are passed by, and ground with something on it,
+ * a trunk or a wall, rules the column out, as lava does.
+ * Under a roof (the Nether's) the highest ground is the roof itself, so there it looks on down through the rock
+ * for the highest ground with room the bot knows is free.
+ * @param {number} top - the highest y to look from
+ * @param {boolean} under_roof - the column is under a roof
+ */
+function columnTop(bot, x, z, top, bottom, under_roof) {
+    const known = (y) => queryBlock(bot, new Vec3(x, y, z));
+    const occupied = (block) => block && (block.boundingBox === 'block' || block.name === 'lava');
+    const room = (y) => {
+        const block = known(y);
+        return under_roof ? Boolean(block) && !occupied(block) : !occupied(block);
+    };
+    for (let y = top; y >= bottom; y--) {
+        const block = known(y);
+        if (!block || block.name.includes('leaves')) continue;
+        if (block.name === 'lava') return null;
+        if (isWaterBlock(block) && block.boundingBox !== 'block') return room(y + 1) ? new Vec3(x, y, z) : null;
+        if (block.boundingBox !== 'block') continue;
+        if (room(y + 1) && room(y + 2)) return new Vec3(x, y + 1, z);
+        if (!under_roof) return null;
+    }
+    return null;
+}
+
 export async function goToSurface(bot) {
     assertActionOwner(bot);
     /**
-     * Navigate to the surface, the nearest open ground under the sky around the bot's position. Also gets the bot out of a shaft it dug.
+     * Navigate to the surface, the nearest open ground under the sky around the bot's position, or the top of the
+     * water over it. Also gets the bot out of a shaft it dug. The Nether has no sky: there it goes to the open
+     * ground around it, under the bedrock roof.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @returns {Promise<boolean>} true if the surface was reached, false otherwise.
      **/
-    // the surface is where the ground is in the columns around the bot, not just its own,
-    // so the bottom of a shaft that is open to the sky does not count
-    const pos = bot.entity.position.floored();
+    // The surface is read from what the bot knows of the columns around it, not just its own, so the bottom of a
+    // shaft open to the sky does not count. Underground it may know only the roof over its head: it climbs to the
+    // highest place it knows of, looks again from there, and goes on until the place it finds is where it is.
+    const nether = /nether/.test(bot.game?.dimension ?? '');
+    const bottom = bot.game?.minY ?? -64;
+    // in the Nether, never the roof: only what is under it. And with no sky to climb toward, only ground with room
+    // the bot knows is free
+    const top = nether ? NETHER_ROOF_Y - 1 : bottom + (bot.game?.height ?? 384) - 1;
     const radius = 4;
-    const isSolid = (block) => block && block.boundingBox === 'block' && !block.name.includes('leaves');
-    const standingSpots = [];
-    for (let dx = -radius; dx <= radius; dx++) {
-        for (let dz = -radius; dz <= radius; dz++) {
-            for (let y = 319; y > -64; y--) {
-                if (!isSolid(bot.blockAt(new Vec3(pos.x + dx, y, pos.z + dz)))) continue;
-                const feet = bot.blockAt(new Vec3(pos.x + dx, y + 1, pos.z + dz));
-                const head = bot.blockAt(new Vec3(pos.x + dx, y + 2, pos.z + dz));
-                // leaves are not ground, but they are in the way
-                const isFree = (block) => block && block.boundingBox !== 'block' && block.name !== 'water' && block.name !== 'lava';
-                if (isFree(feet) && isFree(head)) standingSpots.push(new Vec3(pos.x + dx, y + 1, pos.z + dz));
-                break;
+    const surfaceNear = (pos) => {
+        const spots = [];
+        for (let dx = -radius; dx <= radius; dx++) {
+            for (let dz = -radius; dz <= radius; dz++) {
+                const spot = columnTop(bot, pos.x + dx, pos.z + dz, top, bottom, nether);
+                if (spot) spots.push(spot);
             }
         }
+        if (spots.length === 0) return null;
+        // the ground level around here, not a tree or a tower, nor the bottom of a shaft
+        const heights = spots.map(spot => spot.y).sort((a, b) => a - b);
+        const surface_y = heights[Math.floor(heights.length / 2)];
+        return spots
+            .filter(spot => Math.abs(spot.y - surface_y) <= 2)
+            .sort((a, b) => a.distanceTo(pos) - b.distanceTo(pos))[0];
+    };
+    let last_spot = null;
+    let stalled = 0;
+    for (let round = 0; round < 64 && !bot.interrupt_code; round++) {
+        const pos = bot.entity.position.floored();
+        const spot = surfaceNear(pos);
+        if (!spot) {
+            log(bot, 'Could not find the surface near here.');
+            return false;
+        }
+        if (spot.distanceTo(pos) < 1) {
+            log(bot, round === 0 ? `Already on the surface at y=${pos.y}.` : `Reached the surface at y=${pos.y}.`);
+            return true;
+        }
+        // the same place again, or no higher for two tries: the way there is not getting anywhere
+        if (last_spot?.equals(spot) || stalled >= 2) {
+            log(bot, `Could not reach the surface at ${spot}.`);
+            return false;
+        }
+        last_spot = spot;
+        await goToPosition(bot, spot.x, spot.y, spot.z, 0);
+        stalled = bot.entity.position.y > pos.y + 0.5 ? 0 : stalled + 1;
     }
-    if (standingSpots.length === 0) {
-        log(bot, 'Could not find the surface near here.');
-        return false;
-    }
-    const heights = standingSpots.map(spot => spot.y).sort((a, b) => a - b);
-    const surface_y = heights[Math.floor(heights.length / 2)];
-    const spot = standingSpots
-        .filter(spot => Math.abs(spot.y - surface_y) <= 2)
-        .sort((a, b) => a.distanceTo(pos) - b.distanceTo(pos))[0];
-    if (spot.distanceTo(pos) < 1) {
-        log(bot, `Already on the surface at y=${pos.y}.`);
-        return true;
-    }
-    const success = await goToPosition(bot, spot.x, spot.y, spot.z, 0);
-    log(bot, success ? `Reached the surface at y=${spot.y}.` : `Could not reach the surface at ${spot}.`);
-    return success;
+    log(bot, `Could not reach the surface, stopped at ${bot.entity.position.floored()}.`);
+    return false;
 }
 
 // (y1b) what the animals themselves tell: a young one, and a sheep without its wool (bit 16 of its wool field).
@@ -6035,7 +5570,7 @@ export async function useToolOn(bot, toolName, targetName, found=null, outcome=n
      * @param {{block: Block} | {entity: Entity}} found - the one block or entity to use it on. Defaults to the nearest of targetName.
      * @param {{progressed?: boolean} | null} outcome - optional object marked when the action changed the world or inventory.
      * @returns {Promise<boolean>} true if action succeeded
-     */
+     **/
     toolName = String(toolName ?? '').trim();
     if (/_pickaxe$/.test(toolName)) {
         log(bot, `Right-clicking with ${toolName} does not mine or break blocks. Use collectBlocks or breakBlockAt to mine it.`);
@@ -6249,7 +5784,7 @@ export async function useToolOnBlock(bot, toolName, block, outcome=null) {
      * @param {Block} block - the block reference to use the tool on.
      * @param {{progressed?: boolean} | null} outcome - optional object marked when the action changed the world or inventory.
      * @returns {Promise<boolean>} true if action succeeded
-     */
+     **/
     toolName = String(toolName ?? '').trim();
     if (/_pickaxe$/.test(toolName)) {
         log(bot, `Right-clicking with ${toolName} does not mine or break ${block.name}. Use collectBlocks or breakBlockAt to mine it.`);

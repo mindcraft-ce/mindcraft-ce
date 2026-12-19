@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, mkdtempSync, rmSync, existsSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -41,6 +41,10 @@ const state = {
     failCreateName: null,
 };
 const control = {
+    getAgentProcess() { return undefined; },
+    startAgent() {},
+    stopAgent() {},
+    setRestartMessage() {},
     async createAgent(settings, options = {}) {
         const name = settings.profile.name;
         if (state.failCreateName === name) throw new Error('create exploded');
@@ -336,4 +340,60 @@ test('rollback restores working folders and agents when a later restore step thr
     assert.equal(status.name, 'rollback_live');
     assert.equal(status.autosave, true);
     assert.equal((await ask('get-settings', 'keeper2')).settings.profile.name, 'keeper2');
+});
+
+test('a failed load puts back what the agents wrote as they stopped', async () => {
+    botFiles('exiter', 'exiter running');
+    await control.createAgent(settingsFor('exiter'));
+    assert.equal((await ask('save-session', { name: 'exit_live', overwrite: true })).success, true);
+    sessions.saveSession({
+        name: 'exit_target',
+        agents: [{ name: 'exiter', settings: settingsFor('exiter'), connected: true }],
+        world: WORLD,
+    });
+    // an agent saves its history as its process exits, which is after the load has asked it to stop
+    state.destroyHook = (name) => {
+        if (name === 'exiter') write(path.join(bots, 'exiter', 'memory.json'), JSON.stringify({ memory: 'written on exit' }));
+    };
+    state.restoreFailure = 'restore exploded';
+    let failed;
+    try {
+        failed = await ask('load-session', { name: 'exit_target' });
+    } finally {
+        state.destroyHook = null;
+        state.restoreFailure = null;
+    }
+    assert.equal(failed.success, false);
+    assert.match(read(path.join(bots, 'exiter', 'memory.json')), /written on exit/);
+});
+
+test('a load reads and moves only the folders of the session\'s agents', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+    // a folder the load has no business with, which can't even be read
+    write(path.join(bots, 'bystander', 'memory.json'), JSON.stringify({ memory: 'not part of any session' }));
+    write(path.join(bots, 'bystander', 'private', 'notes.txt'), 'locked');
+    chmodSync(path.join(bots, 'bystander', 'private'), 0o000);
+    try {
+        botFiles('mover', 'mover saved');
+        sessions.saveSession({
+            name: 'only_its_own',
+            agents: [{ name: 'mover', settings: settingsFor('mover'), connected: true }],
+            world: WORLD,
+        });
+        write(path.join(bots, 'mover', 'memory.json'), JSON.stringify({ memory: 'mover since' }));
+        const loaded = await ask('load-session', { name: 'only_its_own' });
+        assert.equal(loaded.success, true, loaded.error);
+        assert.match(read(path.join(bots, 'mover', 'memory.json')), /mover saved/);
+        const replaced = loaded.set_aside.filter(aside => /\.replaced-\d+$/.test(aside));
+        assert.equal(replaced.length, 1);
+        assert.match(replaced[0], /^mover\.replaced-\d+$/);
+        assert.match(read(path.join(bots, replaced[0], 'memory.json')), /mover since/);
+        // the rest are the folders of running agents the load ended, which are not in the session
+        for (const aside of loaded.set_aside.filter(aside => !replaced.includes(aside))) {
+            assert.match(aside, /\.removed-\d+$/);
+            assert.ok(!aside.startsWith('bystander.'), aside);
+        }
+        assert.match(read(path.join(bots, 'bystander', 'memory.json')), /not part of any session/);
+    } finally {
+        chmodSync(path.join(bots, 'bystander', 'private'), 0o755);
+    }
 });

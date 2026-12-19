@@ -2,7 +2,7 @@
 // The working folders live in a temporary directory so no bot data is written into the repository.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, utimesSync, rmSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, utimesSync, rmSync, mkdtempSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -41,6 +41,9 @@ const control = {
     created: [], destroyed: [],
     processes: new Map(),
     getAgentProcess(name) { return this.processes.get(name); },
+    startAgent() {},
+    stopAgent() {},
+    setRestartMessage() {},
     async createAgent(settings, options) {
         this.created.push({ ...JSON.parse(JSON.stringify(settings)), options });
         const name = settings.profile.name;
@@ -267,7 +270,12 @@ test('ending a session removes agents and resets the firehose when asked, and au
     assert.equal(status.name, null);
     assert.ok(resets > 0);
     assert.equal((await ask('get-firehose', {})).total, 0);
-    assert.match(read(path.join(botDir('one'), 'memory.json')), /never saved/);
+    // the removed agents' folders are set aside, so a new agent of the same name starts with nothing of theirs
+    assert.equal(existsSync(botDir('one')), false);
+    const aside = readdirSync(bots).filter(name => /^one\.removed-\d+$/.test(name));
+    assert.equal(aside.length, 1);
+    assert.match(read(path.join(bots, aside[0], 'memory.json')), /never saved/);
+    assert.ok(ended.set_aside.includes(aside[0]));
     assert.equal((await ask('end-session', {})).success, false);
 
     // loading keeps the saved autosave choice and stopped state
@@ -301,4 +309,76 @@ test('settings applied to a stopped agent are kept and can start it', async () =
     } finally {
         control.processes.delete('hal');
     }
+});
+
+test('a stopped agent loaded from a session keeps its memory when its settings are edited on the page', async () => {
+    botFiles('sleepy', 'sleepy remembers');
+    sessions.saveSession({
+        name: 'sleepy_session',
+        agents: [{ name: 'sleepy', settings: settingsFor('sleepy', { load_memory: false }), connected: false }],
+        world: WORLD,
+    });
+    control.created.length = 0;
+    const loaded = await ask('load-session', { name: 'sleepy_session' });
+    assert.equal(loaded.success, true, loaded.error);
+    const created = control.created.find(entry => entry.profile.name === 'sleepy');
+    assert.equal(created.options.load_memory, true);
+    const process = {
+        initial_options: { load_memory: created.options.load_memory, init_message: null, note: created.options.note },
+        setInitialOptions(options) { this.initial_options = options; },
+    };
+    control.processes.set('sleepy', process);
+    try {
+        // as the page does: the settings it was given, with one field changed, sent back whole
+        const settings = (await ask('get-settings', 'sleepy')).settings;
+        settings.profile.model = 'another-model';
+        assert.equal((await ask('set-agent-settings', 'sleepy', settings, { start: false })).success, true);
+        assert.equal(process.initial_options.load_memory, true);
+    } finally {
+        control.processes.delete('sleepy');
+    }
+});
+
+test('the session status is settled before a load or an end is answered', async () => {
+    // the order the messages arrive in, noted as each one is handled: an answer is noted in its callback, not
+    // after an await, which can run later than a message that came in after it
+    const seen = [];
+    const onStatus = value => seen.push(['status', value.busy]);
+    const answered = (event, options) => new Promise(resolve => socket.emit(event, options, (res) => {
+        seen.push(['answer', res.success]);
+        resolve(res);
+    }));
+    socket.on('session-status', onStatus);
+    try {
+        const loaded = await answered('load-session', { name: 'run' });
+        assert.equal(loaded.success, true, loaded.error);
+        const ended = await answered('end-session', { save: false });
+        assert.equal(ended.success, true, ended.error);
+    } finally {
+        socket.off('session-status', onStatus);
+    }
+    // what a page that acts on an answer has been told: the last status before each answer is not busy
+    for (let i = 0; i < seen.length; i++) {
+        if (seen[i][0] !== 'answer') continue;
+        const last = seen.slice(0, i).findLast(entry => entry[0] === 'status');
+        assert.equal(last?.[1], false, JSON.stringify(seen));
+    }
+});
+
+test('a load sets aside the folders of the running agents it ends that are not in the session', async () => {
+    registerWithToken(settingsFor('jill'));
+    botFiles('jill', 'jill before the load');
+    write(path.join(botDir('kim'), 'memory.json'), JSON.stringify({ memory: 'kim, not running' }));
+    const loaded = await ask('load-session', { name: 'run' });
+    assert.equal(loaded.success, true, loaded.error);
+    assert.ok(!sessions.readSession('run').agents.some(agent => agent.name === 'jill'));
+    // jill's memory can't come back to a new agent of the same name: her folder is set aside, as an end with
+    // remove does
+    assert.equal(existsSync(botDir('jill')), false);
+    const aside = readdirSync(bots).filter(name => /^jill\.removed-\d+$/.test(name));
+    assert.equal(aside.length, 1);
+    assert.match(read(path.join(bots, aside[0], 'memory.json')), /jill before the load/);
+    assert.ok(loaded.set_aside.includes(aside[0]));
+    // a folder whose agent wasn't running is not the load's to touch
+    assert.match(read(path.join(botDir('kim'), 'memory.json')), /kim, not running/);
 });

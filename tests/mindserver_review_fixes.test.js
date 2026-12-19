@@ -2,7 +2,7 @@
 // world fields cannot overwrite profiles, rollback keeps history order, and an empty session still autosaves.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -38,6 +38,10 @@ let tokenCounter = 0;
 const tokens = new Map();
 const state = { created: [], destroyed: [], failName: null, delay: null };
 const control = {
+    getAgentProcess() { return undefined; },
+    startAgent() {},
+    stopAgent() {},
+    setRestartMessage() {},
     async createAgent(settings, options = {}) {
         const name = settings.profile.name;
         if (state.delay?.name === name) {
@@ -142,6 +146,21 @@ test('a load whose agent creation returns success false rolls back and keeps sav
         ['older turn', 'newer turn']);
 });
 
+test('a failed load of a copy removes the copy it made', async () => {
+    assert.equal(existsSync(path.join(saves, 'broken_load_2')), false);
+    state.failName = 'bad';
+    let failed;
+    try {
+        failed = await ask('load-session', { name: 'broken_load', copy: true });
+    } finally {
+        state.failName = null;
+    }
+    assert.equal(failed.success, false);
+    assert.equal(existsSync(path.join(saves, 'broken_load_2')), false);
+    assert.equal(existsSync(path.join(saves, 'broken_load', 'session.json')), true);
+    assert.equal(status.name, 'steady_session');
+});
+
 test('saved world fields are restricted and cannot replace every agent profile', async () => {
     botFiles('good', 'good data');
     botFiles('bad', 'bad data');
@@ -174,6 +193,39 @@ test('saved world fields are restricted and cannot replace every agent profile',
     assert.equal(sessions.readSession('saved_world_fields').world.profile, undefined);
 });
 
+test('a save keeps only world values of the right type, and none that are empty', async () => {
+    botFiles('typed', 'typed data');
+    assert.equal((await ask('end-session', { save: false, remove: true })).success, true);
+    assert.equal((await ask('create-agent', settingsFor('typed'))).success, true);
+    const saved = await ask('save-session', {
+        name: 'typed_world', world: { host: '', port: { at: 1 }, minecraft_version: true, auth: 'nonsense' },
+    });
+    assert.equal(saved.success, true, saved.error);
+    // what was sent is dropped, and the agent's own world is kept in its place
+    assert.deepEqual(sessions.readSession('typed_world').world, WORLD);
+    assert.equal((await ask('load-session', { name: 'typed_world' })).success, true);
+
+    // a save written before these checks, or by hand, still loads: its bad values are not used
+    const file = path.join(saves, 'typed_world', 'session.json');
+    write(file, JSON.stringify({ ...JSON.parse(read(file)), world: { host: false, port: '', auth: { x: 1 } } }));
+    state.created.length = 0;
+    const loaded = await ask('load-session', { name: 'typed_world', world: { port: 'not a number', host: '' } });
+    assert.equal(loaded.success, true, loaded.error);
+    assert.deepEqual(state.created.map(entry => [entry.settings.host, entry.settings.port, entry.settings.auth]),
+        [['127.0.0.1', 25565, 'offline']]);
+});
+
+test('every save works the world out from the agents, so a later settings edit is kept', async () => {
+    const edited = settingsFor('typed', { port: 25599 });
+    assert.equal((await ask('set-agent-settings', 'typed', edited, {})).success, true);
+    await sleep(60); // an autosave
+    assert.equal(sessions.readSession('typed_world').world.port, 25599);
+    // and a load without a world of its own starts each agent where its settings say
+    state.created.length = 0;
+    assert.equal((await ask('load-session', { name: 'typed_world' })).success, true);
+    assert.deepEqual(state.created.map(entry => entry.settings.port), [25599]);
+});
+
 test('destroying the last agent is persisted by autosave instead of resurrecting it on load', async () => {
     assert.equal((await ask('end-session', { save: false, remove: true })).success, true);
     botFiles('solo', 'solo memory');
@@ -185,4 +237,24 @@ test('destroying the last agent is persisted by autosave instead of resurrecting
     assert.deepEqual(saved.agents, []);
     assert.equal(existsSync(path.join(saves, 'solo_session', 'bots', 'solo')), false);
     assert.equal(status.name, 'solo_session');
+});
+
+test('an autosave that fails says so in the session status, until one succeeds', { skip: process.platform === 'win32' }, async () => {
+    assert.equal((await ask('end-session', { save: false, remove: true })).success, true);
+    botFiles('failing', 'failing data');
+    assert.equal((await ask('create-agent', settingsFor('failing'))).success, true);
+    assert.equal((await ask('save-session', { name: 'failing_session' })).success, true);
+    assert.equal(status.autosave_error, null);
+    // saves refuse symbolic links, so every autosave fails while this is here
+    const link = path.join(bots, 'failing', 'outside');
+    symlinkSync(root, link);
+    try {
+        await sleep(80);
+        assert.equal(status.autosave, true);
+        assert.match(status.autosave_error ?? '', /symbolic link/);
+    } finally {
+        rmSync(link);
+    }
+    await sleep(80);
+    assert.equal(status.autosave_error, null);
 });

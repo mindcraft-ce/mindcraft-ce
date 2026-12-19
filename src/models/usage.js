@@ -45,7 +45,6 @@ export class UsageMeter {
         if(exceeded) throw Object.assign(new Error('Model usage budget reached; raise the configured limit or wait for its window to reset.'),{code:'budget_exhausted'});
     }
     record(response,role='text',pricing=null,latencyMs=0) {
-        const request=requests.getStore();if(request) request.recorded=true;
         this.refresh();
         const usage=normalizeUsage(response);
         const reported=Boolean(response.usage||response.usageMetadata||response.prompt_eval_count!==undefined||response.eval_count!==undefined);
@@ -83,10 +82,13 @@ export class UsageMeter {
             const meter=this;
             model[key]=async function(...args) {
                 // A provider method may call another instrumented method on itself (sendVisionRequest ->
-                // sendRequest). The outer request is already being metered, so do not count it again.
-                if(requests.getStore()) return await original.apply(this,args);
+                // sendRequest). The outer request is already being metered, so do not count it again. Only the
+                // same model's request, while it runs: another model's request, or one started from a timer the
+                // request set, is metered on its own.
+                const current=requests.getStore();
+                if(current?.model===model&&current.running) return await original.apply(this,args);
                 meter.assertAvailable();
-                const request={recorded:false};
+                const request={model,running:true,recorded:false};
                 return await requests.run(request,async()=>{
                     const start=meter.now();
                     try {
@@ -96,6 +98,8 @@ export class UsageMeter {
                     } catch(error) {
                         if(!request.recorded&&!String(error?.code||'').startsWith('budget_')) meter.record({},roles.getStore()||'text',pricing,meter.now()-start);
                         throw error;
+                    } finally {
+                        request.running=false;
                     }
                 });
             };
@@ -108,15 +112,21 @@ export class UsageMeter {
             const meter=this;
             target[key]=async function(...args) {
                 meter.assertAvailable();const start=meter.now();
+                // A call recorded here is the call of this model's running request, if there is one, so that
+                // request does not record it again.
+                const record=response=>{
+                    meter.record(response,roles.getStore()||'text',pricing,meter.now()-start);
+                    const request=requests.getStore();
+                    if(request?.model===model&&request.running) request.recorded=true;
+                };
                 let response;
                 try {
                     response=await original.apply(this,args);
                 } catch(error) {
-                    if(!String(error?.code||'').startsWith('budget_'))
-                        meter.record({},roles.getStore()||'text',pricing,meter.now()-start);
+                    if(!String(error?.code||'').startsWith('budget_')) record({});
                     throw error;
                 }
-                meter.record(response,roles.getStore()||'text',pricing,meter.now()-start);return response;
+                record(response);return response;
             };
         }
         return model;

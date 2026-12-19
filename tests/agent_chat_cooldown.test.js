@@ -35,54 +35,57 @@ async function agentWithHandlers(t, overrides = {}) {
 test('chat.type.admin command feedback is ignored while normal open chat is handled', async t => {
     const { agent, bot } = await agentWithHandlers(t);
     const calls = [];
-    agent.handleMessage = async (source, message) => { calls.push([source, message]); };
+    agent.answerMessage = (source, message) => { calls.push([source, message]); return Promise.resolve(); };
     bot.emit('chat', 'Steve', '[Steve: Set the time to 1000]', 'chat.type.admin');
     bot.emit('chat', 'Steve', 'hello there');
     await new Promise(resolve => setTimeout(resolve, 5));
     assert.deepEqual(calls, [['Steve', 'hello there']]);
 });
 
-test('listen_cooldown gathers messages in a row into one prompt and puts earlier ones in history', async t => {
+test('listen_cooldown gathers messages in a row into one prompt and puts each in history as it comes', async t => {
     const { agent, bot } = await agentWithHandlers(t, { listen_cooldown: 40 });
-    const history = [], calls = [];
-    agent.history.add = async (source, message) => { history.push([source, message]); };
-    agent.handleMessage = async (source, message) => { calls.push([source, message]); };
+    const history = [], calls = [], commands = [];
+    agent.history.add = (source, message) => { history.push([source, message]); };
+    agent.answerMessage = (source, message) => { calls.push([source, message]); return Promise.resolve(); };
+    agent.handleMessage = (source, message) => { commands.push([source, message]); return Promise.resolve(); };
     bot.emit('whisper', 'Steve', 'first');
     bot.emit('whisper', 'Steve', 'second');
     await new Promise(resolve => setTimeout(resolve, 10));
-    assert.deepEqual(calls, [], 'messages are held during the cooldown');
+    assert.deepEqual(calls, [], 'the answer waits for the cooldown');
+    assert.deepEqual(history, [['Steve', 'first'], ['Steve', 'second']]);
     await new Promise(resolve => setTimeout(resolve, 60));
-    assert.deepEqual(history, [['Steve', 'first']]);
     assert.deepEqual(calls, [['Steve', 'second']]);
 
     // A typed !command bypasses the cooldown.
     bot.emit('whisper', 'Steve', '!stop');
     await new Promise(resolve => setTimeout(resolve, 5));
-    assert.deepEqual(calls.at(-1), ['Steve', '!stop']);
+    assert.deepEqual(commands, [['Steve', '!stop']]);
 });
 
 test('a typed command cancels older messages still waiting in listen_cooldown', async t => {
     const { agent, bot } = await agentWithHandlers(t, { listen_cooldown: 50 });
     const history = [], calls = [];
-    agent.history.add = async (source, message) => { history.push([source, message]); };
-    agent.handleMessage = async (source, message) => { calls.push([source, message]); };
+    agent.history.add = (source, message) => { history.push([source, message]); };
+    agent.answerMessage = (source, message) => { calls.push(['answer', source, message]); return Promise.resolve(); };
+    agent.handleMessage = (source, message) => { calls.push(['command', source, message]); return Promise.resolve(); };
     bot.emit('whisper', 'Steve', 'do something');
     await new Promise(resolve => setTimeout(resolve, 10));
     bot.emit('whisper', 'Steve', '!stop');
     await new Promise(resolve => setTimeout(resolve, 80));
-    assert.deepEqual(calls, [['Steve', '!stop']], 'the older message never starts a request after !stop');
-    assert.deepEqual(history, [['Steve', 'do something']], 'what was queued is kept in history instead');
+    assert.deepEqual(calls, [['command', 'Steve', '!stop']], 'the older message never starts a request after !stop');
+    assert.deepEqual(history, [['Steve', 'do something']], 'what was said is kept in history');
 });
 
-test('a stop during a batch history write still prevents the delayed model request', async t => {
+test('a slow history write does not hold the answer back, and a later stop cancels only newer chat', async t => {
     const { agent, bot } = await agentWithHandlers(t, { listen_cooldown: 20 });
     const gate = Promise.withResolvers();
     const history = [], calls = [];
-    agent.history.add = async (source, message) => {
-        if (message === 'first') await gate.promise;
+    agent.history.add = (source, message) => {
         history.push([source, message]);
+        if (message === 'first') return gate.promise;
     };
-    agent.handleMessage = async (source, message) => { calls.push([source, message]); };
+    agent.answerMessage = (source, message) => { calls.push(['answer', source, message]); return Promise.resolve(); };
+    agent.handleMessage = (source, message) => { calls.push(['command', source, message]); return Promise.resolve(); };
     bot.emit('whisper', 'Steve', 'first');
     bot.emit('whisper', 'Steve', 'second');
     await new Promise(resolve => setTimeout(resolve, 40));
@@ -90,14 +93,15 @@ test('a stop during a batch history write still prevents the delayed model reque
     bot.emit('whisper', 'Steve', '!stop');
     gate.resolve();
     await new Promise(resolve => setTimeout(resolve, 60));
-    assert.deepEqual(calls, [['Steve', '!stop']], 'the batch that was already flushing does not run after stop');
+    assert.deepEqual(calls, [['answer', 'Steve', 'second'], ['command', 'Steve', '!stop']],
+        'the batch is answered on time; the chat after it waits and is cancelled by the stop');
     assert.ok(history.some(([source, message]) => source === 'Steve' && message === 'third'));
 });
 
 test('listen_cooldown of 0 answers at once and only_chat_with still filters speakers', async t => {
     const { agent, bot } = await agentWithHandlers(t, { listen_cooldown: 0, only_chat_with: ['Alice'] });
     const calls = [];
-    agent.handleMessage = async (source, message) => { calls.push([source, message]); };
+    agent.answerMessage = (source, message) => { calls.push([source, message]); return Promise.resolve(); };
     bot.emit('whisper', 'Bob', 'ignored');
     bot.emit('whisper', 'Alice', 'answered');
     await new Promise(resolve => setTimeout(resolve, 5));
@@ -107,7 +111,7 @@ test('listen_cooldown of 0 answers at once and only_chat_with still filters spea
 test('a rejected handleMessage is caught and logged by the chat handler', async t => {
     const { agent, bot } = await agentWithHandlers(t, { listen_cooldown: 0 });
     const errors = t.mock.method(console, 'error', () => {});
-    agent.handleMessage = async () => { throw new Error('model exploded'); };
+    agent.answerMessage = async () => { throw new Error('model exploded'); };
     bot.emit('whisper', 'Steve', 'hello');
     await new Promise(resolve => setTimeout(resolve, 5));
     assert.ok(errors.mock.calls.some(call => String(call.arguments[0]).includes('Error handling message')));

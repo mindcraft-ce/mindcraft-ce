@@ -18,6 +18,13 @@ function parseArguments() {
         .parse();
 }
 const args = parseArguments();
+// MineCollab task runs were removed. Their options would otherwise be ignored: the normal profiles would start
+// and the process would never exit, leaving a script that waits for the run to end hanging.
+if (args.task_path !== undefined || args.task_id !== undefined) {
+    console.error('--task_path and --task_id are no longer supported: MineCollab tasks were removed from Mindcraft CE. '
+        + 'Start Mindcraft without them.');
+    process.exit(1);
+}
 if (args.profiles) {
     settings.profiles = args.profiles;
 }

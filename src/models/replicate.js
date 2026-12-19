@@ -1,6 +1,7 @@
 import Replicate from 'replicate';
 import { toSinglePrompt } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
+import { BRAIN_DISCONNECTED } from './failure_replies.js';
 
 // llama, mistral, gemini
 export class ReplicateAPI {
@@ -80,7 +81,7 @@ export class ReplicateAPI {
 			}
 		} catch (err) {
 			console.log(err);
-			res = 'My brain disconnected, try again.';
+			res = BRAIN_DISCONNECTED;
 		}
 		console.log('Received.');
 		return res;

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, statSync, lstatSync, copyFileSync, utimesSync, rmSync, readFileSync, writeFileSync, renameSync, openSync, readSync, closeSync, appendFileSync, accessSync, constants as fsConstants } from 'fs';
 import { randomUUID } from 'crypto';
 import path from 'path';
+import { moveAside } from '../agent/scope/files.js';
 
 // Sessions: a set of agents and all they have on disk, saved under a name and loaded again later.
 //
@@ -14,6 +15,10 @@ import path from 'path';
 //
 // The Minecraft world itself is not part of a session: session.json only says where it was.
 //
+// A load replaces the working folders of the session's agents, and only those. What a replaced folder held is
+// moved aside, whole, to bots/<agent>.replaced-<time>: a bot folder is never deleted, and is never read file by
+// file, so whatever an agent keeps in it travels with it.
+//
 // This file is the part that touches the disk. It starts and stops nothing: the MindServer does that around it.
 
 /** Where the working copy and the saves are. Point them elsewhere with setDirs before anything is saved or loaded. */
@@ -24,6 +29,36 @@ export function setDirs({ bots, sessions } = {}) {
 }
 
 export const MAX_SESSION_NAME_LENGTH = 64;
+
+const settings_spec = JSON.parse(readFileSync(new URL('./public/settings_spec.json', import.meta.url), 'utf8'));
+
+/**
+ * The agent settings that say which Minecraft server a session is in. Each is an agent setting, with the type
+ * (and, where it has them, the options) settings_spec.json gives it.
+ */
+export const WORLD_KEYS = ['host', 'port', 'minecraft_version', 'auth'];
+
+/** Whether a value is one a world key can have: of its setting's type, one of its options, and not empty. */
+function worldValueOk(key, value) {
+    const spec = settings_spec[key];
+    if (!spec || typeof value !== spec.type) return false;
+    if (typeof value === 'number' && !Number.isFinite(value)) return false;
+    if (typeof value === 'string' && !value.trim()) return false;
+    return !Array.isArray(spec.options) || spec.options.includes(value);
+}
+
+/**
+ * The world keys of an object (a session's world, or an agent's settings) that have a usable value. Anything
+ * else is left out: a value of the wrong type, or an empty one, would otherwise be put on every agent at a load.
+ */
+export function cleanWorld(world) {
+    const clean = {};
+    if (!world || typeof world !== 'object' || Array.isArray(world)) return clean;
+    for (const key of WORLD_KEYS) {
+        if (worldValueOk(key, world[key])) clean[key] = world[key];
+    }
+    return clean;
+}
 
 /** A session's name is also its folder's: letters, digits, and _ . - inside it. */
 export const validName = (name) => typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(name) && !name.endsWith('.');
@@ -78,7 +113,8 @@ export const sessionBots = (name) => {
 /**
  * Makes to the same as from, touching only what differs: a file is copied when its size or the time it was last
  * written is not the same, and what from no longer has is removed. A save every half minute costs what changed.
- * Returns how many files were copied.
+ * The agents may be writing in from all the while: their temporary files are left out, and a file that is gone
+ * by the time it is copied is taken as not there. Returns how many files were copied.
  */
 export function syncDir(from, to) {
     const fromStat = assertNotSymlink(from, from);
@@ -87,10 +123,11 @@ export function syncDir(from, to) {
     if (toStat && !toStat.isDirectory()) throw new Error(`Not a directory: ${to}`);
     mkdirSync(to, { recursive: true });
     let copied = 0;
-    const names = new Set(readdirSync(from));
+    const names = new Set(readdirSync(from).filter(name => !TEMPORARY.test(name)));
     for (const name of names) {
         const source = path.join(from, name), target = path.join(to, name);
         const stat = assertNotSymlink(source, source);
+        if (!stat) { names.delete(name); continue; } // gone since it was listed
         if (stat.isDirectory()) {
             const targetStat = assertNotSymlink(target, target);
             if (targetStat && !targetStat.isDirectory()) rmSync(target, { force: true });
@@ -101,10 +138,16 @@ export function syncDir(from, to) {
         let have = assertNotSymlink(target, target);
         if (have?.isDirectory()) { rmSync(target, { recursive: true, force: true }); have = null; }
         if (have && have.size === stat.size && Math.abs(have.mtimeMs - stat.mtimeMs) < 2) continue;
-        // a log that only grows is brought up to date by adding what is new, where the copy is its beginning
-        if (APPEND_ONLY.has(name) && have && continues(source, target, have.size, stat.size)) copyGrown(source, target, true);
-        else copyFileSync(source, target);
-        utimesSync(target, stat.atime, stat.mtime); // a copy is written now, and would look changed next time
+        try {
+            // a log that only grows is brought up to date by adding what is new, where the copy is its beginning
+            if (APPEND_ONLY.test(name) && have && continues(source, target, have.size, stat.size)) copyGrown(source, target, true);
+            else copyFileSync(source, target);
+            utimesSync(target, stat.atime, stat.mtime); // a copy is written now, and would look changed next time
+        } catch (error) {
+            if (error?.code !== 'ENOENT') throw error;
+            names.delete(name); // gone since it was listed: not part of this save
+            continue;
+        }
         copied++;
     }
     for (const name of readdirSync(to)) {
@@ -125,8 +168,13 @@ function validateTree(root) {
     if (stat.isFile()) accessSync(root, fsConstants.R_OK);
 }
 
-/** Files in an agent's folder that are only ever added to. */
-const APPEND_ONLY = new Set(['output.log']);
+/** Files in an agent's folder that are only ever added to: logs, and logs of one JSON object a line. */
+const APPEND_ONLY = /\.(?:log|jsonl)$/;
+/**
+ * Files written to be renamed over another a moment later (memory.json.<pid>.tmp, <file>.tmp-<pid>-<random>): never
+ * part of a save, and gone by the time anything would read them.
+ */
+const TEMPORARY = /\.tmp(?:$|[.-])/;
 
 /**
  * Whether a shorter copy is the beginning of a file: told by the last few thousand bytes of the copy, which have
@@ -181,7 +229,7 @@ function writeJson(file, value) {
  * Saves a session, over the one of that name if there is one.
  *   agents         [{name, settings, connected}]: every agent, the settings the MindServer holds for it, and
  *                  whether it is connected, which is anything but false
- *   world          {host, port, minecraft_version, auth}: the Minecraft server the session is in
+ *   world          {host, port, minecraft_version, auth}: the Minecraft server the session is in (see cleanWorld)
  *   conversations  the bot messages, as the MindServer keeps them
  *   firehose       {file, id}: the working firehose log, and the id of the log it is
  *   meta           anything else to keep in session.json, like {autosave}: whether the session saves itself
@@ -224,7 +272,7 @@ export function saveSession({ name, agents = [], world = null, conversations = {
         ...meta,
         name,
         saved: Date.now(),
-        world,
+        world: cleanWorld(world),
         firehose_id: firehose?.id ?? null,
         agents: agents.map(agent => ({ name: agent.name, settings: agent.settings, connected: agent.connected !== false })),
     };
@@ -255,15 +303,10 @@ export function validateSession(name) {
         throw new Error(`Session ${name} is not valid.`);
     if (!Array.isArray(session.agents))
         throw new Error(`Session ${name} has no agent list.`);
-    if (session.world !== null && session.world !== undefined) {
-        if (typeof session.world !== 'object' || Array.isArray(session.world))
-            throw new Error(`Session ${name} has an invalid world.`);
-        for (const key of ['host', 'port', 'minecraft_version', 'auth']) {
-            const value = session.world[key];
-            if (value !== undefined && value !== null && !['string', 'number'].includes(typeof value))
-                throw new Error(`Session ${name} has an invalid world ${key}.`);
-        }
-    }
+    // values in it that can't be used are left out where it is read (cleanWorld), and do not stop a load
+    if (session.world !== null && session.world !== undefined
+        && (typeof session.world !== 'object' || Array.isArray(session.world)))
+        throw new Error(`Session ${name} has an invalid world.`);
     const dir = sessionDir(name);
     const savedBots = path.join(dir, 'bots');
     const savedBotsStat = assertNotSymlink(savedBots, `session bots folder ${name}`);
@@ -291,8 +334,6 @@ export function validateSession(name) {
             throw new Error(`Session ${name} has no saved folder for agent ${agent.name}.`);
         }
         validateTree(saved);
-        const working = path.join(dirs.bots, agent.name);
-        if (lstatOrNull(working)) validateTree(working);
     }
     const conversations = path.join(dir, 'conversations.json');
     const convStat = lstatOrNull(conversations);
@@ -311,14 +352,7 @@ export function validateSession(name) {
         if (!firehoseStat.isFile()) throw new Error(`Session ${name} has an invalid firehose file.`);
         accessSync(firehose, fsConstants.R_OK);
     }
-    if (lstatOrNull(dirs.bots)) {
-        for (const entry of readdirSync(dirs.bots)) {
-            const full = path.join(dirs.bots, entry);
-            const stat = lstatOrNull(full);
-            if (stat?.isSymbolicLink() && validAgentName(entry))
-                throw new Error(`Refusing to follow symbolic link: ${full}`);
-        }
-    }
+    for (const agent of session.agents) agentDir(dirs.bots, agent.name); // a working folder that is a link is refused
     return session;
 }
 
@@ -345,14 +379,26 @@ export function listSessions() {
     return sessions.sort((a, b) => b.saved - a.saved);
 }
 
-/** The name a copy of a session gets: the name with a count after it, the first that is free. run, run_2, run_3. */
+/**
+ * The session whose name is this one in another case (Run for run), or null. Folders on Windows and macOS don't
+ * tell case apart, so there the two would be one folder: a name is taken whatever its case, everywhere.
+ */
+export function caseTwin(name) {
+    let names;
+    try { names = readdirSync(dirs.sessions); } catch { return null; }
+    if (names.includes(name)) return null;
+    const lower = String(name).toLowerCase();
+    return names.find(other => other.toLowerCase() === lower) ?? null;
+}
+
+/** The name a copy of a session gets: the name with a count after it, the first that is free in any case. run, run_2, run_3. */
 export function nextCopyName(name) {
     const stem = name.replace(/_\d+$/, '');
     for (let count = 2; ; count++) {
         const suffix = `_${count}`;
         const copy = `${stem.slice(0, Math.max(0, MAX_SESSION_NAME_LENGTH - suffix.length))}${suffix}`;
         if (!validName(copy)) continue;
-        if (!lstatOrNull(path.join(dirs.sessions, copy))) return copy;
+        if (!lstatOrNull(path.join(dirs.sessions, copy)) && !caseTwin(copy)) return copy;
     }
 }
 
@@ -368,33 +414,61 @@ export function copySession(from, to) {
     return to;
 }
 
+/** Deletes a saved session: for taking back a copy that a load made and then could not use. */
+export function removeSession(name) {
+    rmSync(sessionDir(name), { recursive: true, force: true });
+}
+
+/** How many set-aside folders of each agent are kept, of each kind (`replaced`, `removed`): the newest. */
+export const KEEP_SET_ASIDE = 3;
+
 /**
- * Puts a session's agents back in the working copy: each one's folder becomes what was saved, and what it held
- * that the save does not is gone. Working bot folders that are not part of this session are cleared, so their
- * memory cannot leak into an agent created later. Nothing may be running in them.
- * Returns {session, conversations}.
+ * Moves the working folders of these agents aside, whole (see moveAside), so that what they held is kept and
+ * the names are free. Returns [{name, aside}] for each one there was. Each is added to `set_aside` as it is
+ * moved, so a caller that passes its own list knows what was moved even when a later one throws. Of an agent's
+ * folders set aside with this label, only the newest KEEP_SET_ASIDE are kept: a session loaded again and again
+ * does not leave a full copy of its folders each time.
+ */
+export function setAsideAgents(names, label, set_aside = []) {
+    for (const name of names) {
+        const working = agentDir(dirs.bots, name);
+        if (!lstatOrNull(working)) continue;
+        set_aside.push({ name, aside: moveAside(working, label) });
+        pruneSetAside(name, label);
+    }
+    return set_aside;
+}
+
+// Deletes all but the newest KEEP_SET_ASIDE of `bots/<name>.<label>-<time>`. One that can't be deleted is left:
+// it takes room, and nothing else.
+function pruneSetAside(name, label) {
+    const prefix = `${name}.${label}-`;
+    const time = entry => Number(entry.slice(prefix.length));
+    const older = readdirSync(dirs.bots)
+        .filter(entry => entry.startsWith(prefix) && /^\d+$/.test(entry.slice(prefix.length)))
+        .sort((a, b) => time(b) - time(a))
+        .slice(KEEP_SET_ASIDE);
+    for (const entry of older) {
+        try { rmSync(path.join(dirs.bots, entry), { recursive: true, force: true }); }
+        catch (err) { console.error(`Could not delete the old folder ${entry}: ${err.message}`); }
+    }
+}
+
+/**
+ * Puts a session's agents back in the working copy: each one's folder becomes a copy of what was saved. What a
+ * folder held before is set aside, not deleted. The working folders of agents that are not in the session are
+ * not touched. Nothing may be running in the session's folders.
+ * Returns {session, conversations, set_aside}: set_aside is [{name, aside}], where each replaced folder went.
  */
 export function restoreSession(name) {
     const session = validateSession(name);
     const dir = sessionDir(name);
-    const kept = new Set();
+    const set_aside = setAsideAgents(session.agents.map(agent => agent.name), 'replaced');
     for (const agent of session.agents) {
-        kept.add(agent.name);
-        const saved = agentDir(path.join(dir, 'bots'), agent.name), working = agentDir(dirs.bots, agent.name);
-        if (lstatOrNull(saved)) syncDir(saved, working);
-    }
-    // clear stale working bot folders left from another session; files (firehose logs, notes) stay
-    const botsStat = lstatOrNull(dirs.bots);
-    if (botsStat?.isDirectory()) {
-        for (const entry of readdirSync(dirs.bots)) {
-            if (kept.has(entry) || !validAgentName(entry)) continue;
-            const full = path.join(dirs.bots, entry);
-            const stat = lstatOrNull(full);
-            if (stat?.isDirectory()) rmSync(full, { recursive: true, force: true });
-        }
+        syncDir(agentDir(path.join(dir, 'bots'), agent.name), agentDir(dirs.bots, agent.name));
     }
     let conversations = {};
     const convFile = path.join(dir, 'conversations.json');
     if (lstatOrNull(convFile)) conversations = JSON.parse(readFileSync(convFile, 'utf8'));
-    return { session, conversations };
+    return { session, conversations, set_aside };
 }

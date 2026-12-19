@@ -213,8 +213,9 @@ Ownership prevents late work from controlling replacement actions. See
 ## Code and existing knowledge tools
 
 `allow_insecure_coding` remains false. `newAction`, `executeCode`, `generateAugment`
-and generated augments require it. Generated code has host access; names are
-validated and registrations are bot-scoped. Each loop in generated code checks
+and generated augments require it. All generated code runs in the same SES sandbox
+(`makeSandboxRunner` in `src/agent/coder.js`); names are validated and
+registrations are bot-scoped. Each loop in generated code checks
 for a stop at the top of its body, so the code ends when its action is stopped,
 and at its action's time limit even when it never awaits. `searchSkills` retains the skill
 library; `searchWiki` retains develop's wiki lookup. No LanceDB memory tables or
