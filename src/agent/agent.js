@@ -4,6 +4,7 @@ import { VisionInterpreter } from './vision/vision_interpreter.js';
 import { Prompter } from '../models/prompter.js';
 import { initModes } from './modes.js';
 import { initBot } from '../utils/mcdata.js';
+import { escapeSpawnWater } from '../utils/spawn_safety.js';
 import { installReflexes } from './reflexes.js';
 import { isHostile } from './library/mobs.js';
 import * as world from './library/world.js';
@@ -129,9 +130,19 @@ export class Agent {
             log(this.name, msg);
             process.exit(1);
         }, spawnTimeoutDuration * 1000);
+        // A bot can spawn underwater and be stuck or drowning before it does anything.
+        // Recover during spawn only, so intentional underwater movement later is not interrupted.
+        let spawnRecovery = Promise.resolve();
+        this.bot.on('spawn', () => {
+            spawnRecovery = escapeSpawnWater(this.bot).catch(error => {
+                console.warn('Spawn water recovery failed:', error?.message || error);
+                return { recovered: false, error };
+            });
+        });
         this.bot.once('spawn', async () => {
             try {
                 clearTimeout(spawnTimeout);
+                await spawnRecovery;
                 // From here on the session's history is worth saving if the connection drops.
                 this.spawned = true;
                 addBrowserViewer(this.bot, count_id);
