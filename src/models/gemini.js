@@ -4,6 +4,10 @@ import { getKey } from '../utils/keys.js';
 import { UNEXPECTED_ERROR, VISION_UNSUPPORTED } from './failure_replies.js';
 
 
+function requestSignal(options) {
+    return options?.signal ?? (typeof options?.addEventListener === 'function' ? options : undefined);
+}
+
 export class Gemini {
     static prefix = 'google';
     constructor(model_name, url, params) {
@@ -35,7 +39,8 @@ export class Gemini {
         });
     }
 
-    async sendRequest(turns, systemMessage) {
+    async sendRequest(turns, systemMessage, _imageBuffer = null, requestOptions = {}) {
+        const signal = requestSignal(requestOptions);
         console.log('Awaiting Google API response...');
 
         turns = strictFormat(turns);
@@ -53,7 +58,8 @@ export class Gemini {
             config: {
                 safetySettings: this.safetySettings,
                 ...(systemMessage ? { systemInstruction: systemMessage } : {}),
-                ...(this.params || {})
+                ...(this.params || {}),
+                ...(signal ? { abortSignal: signal } : {})
             }
         });
         const response = await result.text;
@@ -63,7 +69,8 @@ export class Gemini {
         return response;
     }
 
-    async sendVisionRequest(turns, systemMessage, imageBuffer) {
+    async sendVisionRequest(turns, systemMessage, imageBuffer, requestOptions = {}) {
+        const signal = requestSignal(requestOptions);
         const imagePart = {
             inlineData: {
                 data: imageBuffer.toString('base64'),
@@ -93,7 +100,8 @@ export class Gemini {
                 config: {
                     safetySettings: this.safetySettings,
                     ...(systemMessage ? { systemInstruction: systemMessage } : {}),
-                    ...(this.params || {})
+                    ...(this.params || {}),
+                    ...(signal ? { abortSignal: signal } : {})
                 }
             });
             res = await result.text;

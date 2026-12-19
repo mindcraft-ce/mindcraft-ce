@@ -6,6 +6,10 @@ import { isFreshTurn } from './prompt_layout.js';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
 import { BRAIN_DISCONNECTED, NO_CLAUDE_RESPONSE, VISION_UNSUPPORTED } from './failure_replies.js';
 
+function requestSignal(options) {
+    return options?.signal ?? (typeof options?.addEventListener === 'function' ? options : undefined);
+}
+
 export class Claude {
     static prefix = 'anthropic';
     constructor(model_name, url, params) {
@@ -21,7 +25,8 @@ export class Claude {
         this.anthropic = new Anthropic(config);
     }
 
-    async sendRequest(turns, systemMessage) {
+    async sendRequest(turns, systemMessage, _imageBuffer = null, requestOptions = {}) {
+        const signal = requestSignal(requestOptions);
         // A request with a fresh block (prompt_layout.js) is a turn of a conversation, sent again with more, so
         // it is marked for the cache (prompt_cache.js). The fresh block is sent this once: it is kept apart
         // from the conversation, which is formatted and marked, and goes after it. Its user turns stay blocks of
@@ -58,7 +63,7 @@ export class Claude {
             console.log(`Awaiting anthropic response from ${this.model_name}...`)
             // Newer models now and then end a turn with no text at all; one more try fixes it.
             for (let attempt = 1; attempt <= 2; attempt++) {
-                const resp = await this.anthropic.messages.create(request);
+                const resp = await this.anthropic.messages.create(request, signal ? { signal } : undefined);
 
                 console.log('Received.')
                 if (resp.stop_reason === 'refusal') {
@@ -78,6 +83,7 @@ export class Claude {
             }
         }
         catch (err) {
+            if (signal?.aborted || err?.name === 'AbortError' || err?.code === 'cancelled') throw signal?.reason ?? err;
             if (err.message.includes("does not support image input")) {
                 res = VISION_UNSUPPORTED;
             } else {
@@ -88,7 +94,8 @@ export class Claude {
         return res;
     }
 
-    async sendVisionRequest(turns, systemMessage, imageBuffer) {
+    async sendVisionRequest(turns, systemMessage, imageBuffer, requestOptions = {}) {
+        const signal = requestSignal(requestOptions);
         const imageMessages = [...turns];
         // The prompt goes in once, as the system prompt sendRequest adds; the turn with the image carries only the image.
         imageMessages.push({
@@ -105,7 +112,7 @@ export class Claude {
             ]
         });
 
-        return this.sendRequest(imageMessages, systemMessage);
+        return this.sendRequest(imageMessages, systemMessage, null, requestOptions);
     }
 
     async embed(text) {
