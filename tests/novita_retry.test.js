@@ -21,3 +21,36 @@ test('a request that is too long is retried with the oldest turn left out', asyn
     assert.match(sent[0], /one/);
     assert.doesNotMatch(sent[1], /one/, 'the second time without the oldest turn');
 });
+
+// Novita (like other OpenAI-compatible reasoning providers) can return a chain of thought
+// inside <think> tags. The answer must never include that reasoning. The previous manual
+// substring stripping mangled an unfinished block (it kept a fragment of the tag and the
+// text after it); a complete block is removed and an unfinished one drops everything from
+// its opening tag onward.
+test('novita strips a complete reasoning block from the answer', async () => {
+    process.env.NOVITA_API_KEY ??= 'test-key-not-used';
+    const novita = new Novita('some-model');
+    novita.openai = { chat: { completions: { create: async () => ({
+        choices: [{ finish_reason: 'stop', message: { content: 'Sure.<think>let me think</think>The answer is 42.' } }]
+    }) } } };
+    assert.equal(await novita.sendRequest([{ role: 'user', content: 'hi' }], 'system'), 'Sure.The answer is 42.');
+});
+
+test('novita drops an unfinished reasoning block instead of mangling it', async () => {
+    process.env.NOVITA_API_KEY ??= 'test-key-not-used';
+    const novita = new Novita('some-model');
+    novita.openai = { chat: { completions: { create: async () => ({
+        choices: [{ finish_reason: 'stop', message: { content: 'I think<think>this never closed' } }]
+    }) } } };
+    // The old code returned 'I think> this never closed' fragment; the answer must be just the part before the block.
+    assert.equal(await novita.sendRequest([{ role: 'user', content: 'hi' }], 'system'), 'I think');
+});
+
+test('novita leaves an ordinary answer untouched', async () => {
+    process.env.NOVITA_API_KEY ??= 'test-key-not-used';
+    const novita = new Novita('some-model');
+    novita.openai = { chat: { completions: { create: async () => ({
+        choices: [{ finish_reason: 'stop', message: { content: '  plain answer  ' } }]
+    }) } } };
+    assert.equal(await novita.sendRequest([{ role: 'user', content: 'hi' }], 'system'), 'plain answer');
+});
