@@ -5,6 +5,11 @@ import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
 import { BRAIN_DISCONNECTED } from './failure_replies.js';
+import path from 'path';
+import { promises as fs } from 'fs';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export class VLLM {
     static prefix = 'vllm';
@@ -18,7 +23,9 @@ export class VLLM {
         else
             vllm_config.baseURL = 'http://0.0.0.0:8000/v1';
 
-        vllm_config.apiKey = ""
+        // A self-hosted vllm/SGLang server needs no real key, but the OpenAI client
+        // rejects an empty one at construction, so give it a placeholder like lm-studio does.
+        vllm_config.apiKey = 'vllm';
 
         this.vllm = new OpenAIApi(vllm_config);
     }
