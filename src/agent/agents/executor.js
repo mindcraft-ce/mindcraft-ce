@@ -8,6 +8,18 @@ import { codeRunnerFor, hostError } from '../coder.js';
 
 const log = createLogger('ExecutorAgent');
 
+// A generation that was cancelled (the action was aborted, or a newer command took over)
+// is terminal for this request: retrying it only burns the remaining attempts on a call
+// that is already dead. Recognise the cancellation shapes the prompter can reject with.
+function isCancelled(error) {
+    return Boolean(error && (
+        error.name === 'AbortError' ||
+        error.code === 'ABORT_ERR' ||
+        error.code === 'cancelled' ||
+        /request cancelled|operation cancelled|aborted/i.test(error.message || '')
+    ));
+}
+
 export class ExecutorCodeAgent {
     constructor(agent) {
         this.agent = agent;
@@ -37,6 +49,10 @@ export class ExecutorCodeAgent {
                 );
                 response = this._parseResponse(generation);
             } catch (error) {
+                if (this.agent.bot.interrupt_code || isCancelled(error)) {
+                    log.info('Code generation interrupted; not retrying.');
+                    return 'Code execution interrupted.';
+                }
                 log.error(`LLM call failed (attempt ${attempt}):`, error.message);
                 lastError = `LLM call failed: ${error.message}`;
                 continue;
