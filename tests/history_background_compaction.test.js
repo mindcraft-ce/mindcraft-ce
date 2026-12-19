@@ -2,7 +2,7 @@
 // context only when a real summary of them is in memory.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { History } from '../src/agent/history.js';
@@ -119,4 +119,34 @@ test('turns added during a summary are compacted after it, one summary at a time
     assert.equal(maxActive, 1);
     assert.equal(history.memory, 'memory two');
     assert.deepEqual(history.getHistory(), []);
+});
+
+test('a compaction that finishes after the turn was saved saves again: memory.json holds the summary, not the old turns', async t => {
+    tempDir(t);
+    t.mock.method(console, 'log', () => {});
+    const summary = Promise.withResolvers();
+    const history = makeHistory(() => summary.promise);
+    await history.add('Player', 'one');
+    await history.add('Andy', 'two');
+    // As Agent.storeMessage does: the turn is saved at once, before the summary is written.
+    await history.save();
+    summary.resolve('memory one');
+    await history.compacting;
+    const saved = JSON.parse(readFileSync(history.memory_fp, 'utf8'));
+    assert.equal(saved.memory, 'memory one');
+    assert.deepEqual(saved.turns, [], 'the summarized turns are in the full history now, not in memory.json');
+});
+
+test('a compaction that found its turns replaced meanwhile writes nothing', async t => {
+    tempDir(t);
+    t.mock.method(console, 'log', () => {});
+    const summary = Promise.withResolvers();
+    const history = makeHistory(() => summary.promise);
+    await history.add('Player', 'one');
+    await history.add('Andy', 'two');
+    const saves = t.mock.method(history, 'save', () => Promise.resolve());
+    history.turns = [];
+    summary.resolve('memory one');
+    await history.compacting;
+    assert.equal(saves.mock.callCount(), 0);
 });

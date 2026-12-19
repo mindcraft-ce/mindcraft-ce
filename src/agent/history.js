@@ -77,8 +77,9 @@ export class History {
 
     // Summarizes the oldest turns into memory. They stay in turns until their summary is stored, so a prompt
     // built meanwhile still sees them, save() still writes them, and a failed or empty summary loses nothing.
+    // Returns whether a summary was stored.
     async compact() {
-        if (this.turns.length < this.max_messages) return;
+        if (this.turns.length < this.max_messages) return false;
         // Take summary_chunk_size turns, plus any assistant turns right after them, so the context left
         // behind starts with a system or user message.
         let size = Math.min(this.summary_chunk_size, this.turns.length);
@@ -87,11 +88,12 @@ export class History {
 
         const memory = await this.summarizeMemories(chunk.map(({ role, content }) => ({ role, content })));
         // clear() or load() may have replaced the turns while the summary was being written.
-        if (!chunk.every((turn, i) => this.turns[i] === turn)) return;
+        if (!chunk.every((turn, i) => this.turns[i] === turn)) return false;
         this.turns.splice(0, size);
         this.memory = memory;
         console.log("Memory updated to: ", this.memory);
         this.appendFullHistory(chunk);
+        return true;
     }
 
     // Starts compacting in the background unless a run is already going; that run checks the length again
@@ -102,15 +104,21 @@ export class History {
         this.compacting = this.compactWhileFull();
     }
 
+    // The turns were saved as they were added, before their summary: once one is stored, memory.json is saved
+    // again, or it would keep the summarized turns, which are in the full history now, and the old memory.
     async compactWhileFull() {
+        let compacted = false;
         try {
             while (this.turns.length >= this.max_messages)
-                await this.compact();
+                compacted = await this.compact() || compacted;
         } catch (error) {
             // A failed summary is tried again when the next turn is added, not in a loop here.
             console.error('Error compacting history:', error);
         } finally {
             this.compaction_running = false;
+        }
+        if (compacted) {
+            try { await this.save(); } catch (error) { /* save() says why; the next turn saves again */ }
         }
     }
 
