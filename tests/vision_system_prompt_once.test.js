@@ -56,3 +56,21 @@ test('Andy sends the vision prompt once, as the system prompt', async t => {
     assert.equal(body.messages[0].role, 'system');
     assert.equal(body.messages[0].content, PROMPT);
 });
+
+test('Ollama sends the vision prompt once, as the system prompt', async t => {
+    const { Ollama } = await import('../src/models/ollama.js');
+    const model = new Ollama('test-model', 'http://127.0.0.1:1');
+    let body = null;
+    t.mock.method(model, 'send', (_endpoint, sent) => {
+        body = sent;
+        return Promise.resolve({ message: { content: 'A tree.' } });
+    });
+    t.mock.method(console, 'log', () => {});
+    await model.sendVisionRequest([{ role: 'user', content: 'Steve: look ahead' }], PROMPT, IMAGE);
+    assert.equal(count(JSON.stringify(body.messages), PROMPT), 1);
+    assert.equal(body.messages[0].role, 'system');
+    assert.equal(body.messages[0].content, PROMPT);
+    const last = body.messages.at(-1);
+    assert.equal(last.role, 'user');
+    assert.deepEqual(last.images, [IMAGE.toString('base64')], 'the last turn carries the image');
+});

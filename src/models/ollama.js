@@ -22,7 +22,7 @@ export class Ollama {
         let messages = strictFormat(turns.map(turn => ({ ...turn })));
         messages.unshift({ role: 'system', content: systemMessage });
         if (imageBuffer) {
-            messages.push({ role: 'user', content: systemMessage, images: [imageBuffer.toString('base64')] });
+            messages.push({ role: 'user', content: '', images: [imageBuffer.toString('base64')] }); // the prompt is the system message already
         }
         const maxAttempts = 5;
         let attempt = 0;
