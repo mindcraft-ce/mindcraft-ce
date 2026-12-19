@@ -497,10 +497,16 @@ export async function execute(mode, agent, func, timeout=-1) {
     const waiting_on = agent.actions.waitingOn;
     const cutIn = !!waiting_on && rankOf(mode.name) < rankOf(waiting_on);
     mode.active = true;
-    let code_return = await agent.actions.runAction(`mode:${mode.name}`, async () => {
-        await func();
-    }, { timeout, cutIn });
-    mode.active = false;
+    let code_return;
+    try {
+        code_return = await agent.actions.runAction(`mode:${mode.name}`, async () => {
+            await func();
+        }, { timeout, cutIn });
+    } finally {
+        // A mode that throws must not stay marked active, or the controller never
+        // runs it again and the bot sits idle while the mode believes it is busy.
+        mode.active = false;
+    }
     console.log(`Mode ${mode.name} finished executing, code_return: ${code_return.message}`);
 
     let should_reprompt = 
