@@ -254,6 +254,12 @@ export function getNearestBlocks(bot, block_types=null, distance=8, count=10000)
     return getNearestBlocksWhere(bot, block_ids, distance, count);  
 }
 
+// Bound a block search so a caller cannot ask for an unbounded scan that stalls the
+// bot: at most 128 blocks out and 4000 results, and non-numeric arguments fall back
+// to the defaults rather than reaching findBlocks as NaN.
+const MAX_BLOCK_SEARCH_DISTANCE = 128;
+const MAX_BLOCK_SEARCH_COUNT = 4000;
+
 export function getNearestBlocksWhere(bot, predicate, distance=8, count=10000) {
     /**
      * Get a list of the nearest blocks that satisfy the given predicate.
@@ -265,7 +271,15 @@ export function getNearestBlocksWhere(bot, predicate, distance=8, count=10000) {
      * @example
      * let waterBlocks = world.getNearestBlocksWhere(bot, block => block.name === 'water', 16, 10);
      **/
-    let positions = worldQueries().findBlocks(bot, {matching: predicate, maxDistance: distance, count: count});
+    const requestedDistance = Number(distance);
+    const requestedCount = Number(count);
+    distance = Number.isFinite(requestedDistance)
+        ? Math.min(Math.max(requestedDistance, 1), MAX_BLOCK_SEARCH_DISTANCE)
+        : 8;
+    count = Number.isFinite(requestedCount)
+        ? Math.min(Math.max(Math.floor(requestedCount), 1), MAX_BLOCK_SEARCH_COUNT)
+        : MAX_BLOCK_SEARCH_COUNT;
+    let positions = worldQueries().findBlocks(bot, {matching: predicate, maxDistance: distance, count});
     // A position can come back without a readable block (it changed, or its chunk unloaded); drop it
     // rather than hand callers a null.
     let blocks = positions.map(position => worldQueries().blockAt(bot, position)).filter(Boolean);
