@@ -84,3 +84,23 @@ test('a baby villager, and an aiming blaze or skeleton, are known by field name 
     assert.equal(metadataField(mob('skeleton', { living_entity_flags: 1 }), 'living_entity_flags'), 1);
     assert.equal(metadataField(mob('skeleton', { health: 0 }), 'health'), 0);
 });
+
+test('game data before 1.19.4 names no fields: the fields are read at their old places', async () => {
+    const old = minecraftData('1.18.2');
+    assert.equal(old.entitiesByName.creeper.metadataKeys, undefined, 'this game data names no fields');
+    botOn(old);
+    const { metadataField } = await import('../src/utils/mcdata.js');
+    const at = (name, index, value) => {
+        const metadata = [];
+        metadata[index] = value;
+        return { id: 1, name, type: old.entitiesByName[name].type, position: new Vec3(3, 64, 0), metadata };
+    };
+    assert.equal(isHuntable(at('cow', 16, true)), false, 'a calf');
+    assert.equal(isBabyPiglin(at('piglin', 17, true)), true);
+    assert.equal(metadataField(at('creeper', 16, 1), 'swell_dir'), 1);
+    assert.equal(metadataField(at('blaze', 16, 1), 'flags'), 1);
+    assert.equal(metadataField(at('skeleton', 8, 1), 'living_entity_flags'), 1);
+    assert.equal(metadataField(at('skeleton', 15, 4), 'mob_flags'), 4);
+    assert.equal(metadataField(at('zombie', 9, 7), 'health'), 7);
+    assert.equal(metadataField(at('zombie', 16, true), 'no_such_field'), undefined);
+});

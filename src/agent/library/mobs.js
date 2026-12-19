@@ -14,14 +14,22 @@ function gameData() {
     return configured_data;
 }
 
+// Where each field sits in game data from before 1.19.4, which names none: the places they have had since 1.17.
+const OLD_PLACES = { living_entity_flags: 8, health: 9, mob_flags: 15, swell_dir: 16, flags: 16, baby: 16 };
+
 /**
  * A field of an entity's metadata, by the name the game data gives it ('baby', 'mob_flags', 'swell_dir'), or
  * undefined. mineflayer keeps metadata as a list by index, and the index of a field moves when a game version
- * adds fields before it; the name does not.
+ * adds fields before it; the name does not. Game data before 1.19.4 names no fields, so there the field is read
+ * at its old place.
  */
 export function metadataField(entity, name) {
     const keys = gameData()?.entitiesByName?.[entity?.name]?.metadataKeys;
-    const index = keys ? keys.indexOf(name) : -1;
+    if (!keys) {
+        const index = name === 'baby' && entity?.name === 'piglin' ? 17 : OLD_PLACES[name];
+        return index === undefined ? undefined : entity?.metadata?.[index];
+    }
+    const index = keys.indexOf(name);
     return index < 0 ? undefined : entity.metadata?.[index];
 }
 
