@@ -29,7 +29,7 @@ function setup(t, replies) {
 }
 
 for (const reply of ['My brain disconnected, try again.', 'I thought too hard, sorry, try again.',
-    'An unexpected error occurred, please try again.', 'No response from Claude.']) {
+    'An unexpected error occurred, please try again.', 'No response from Claude.', 'No response received.']) {
     test(`"${reply}" from a summary request is a failure, not a memory`, async t => {
         const { history, errors } = setup(t, [reply, 'Steve asked for wood.']);
         history.memory = 'what I knew before';

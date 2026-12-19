@@ -8,9 +8,10 @@ export const VISION_UNSUPPORTED = 'Vision is only supported by certain models.';
 export const UNEXPECTED_ERROR = 'An unexpected error occurred, please try again.';
 export const NO_CLAUDE_RESPONSE = 'No response from Claude.';
 export const NO_RESPONSE_DATA = 'No response data.';
+export const NO_OPENROUTER_RESPONSE = 'No response received.';
 
 const FAILURE_REPLIES = new Set([BRAIN_DISCONNECTED, THOUGHT_TOO_HARD, VISION_UNSUPPORTED, UNEXPECTED_ERROR,
-    NO_CLAUDE_RESPONSE, NO_RESPONSE_DATA]);
+    NO_CLAUDE_RESPONSE, NO_RESPONSE_DATA, NO_OPENROUTER_RESPONSE]);
 
 /** Whether a provider's answer is one of its failure replies rather than a reply from the model. */
 export function isFailureReply(answer) {

@@ -1,7 +1,7 @@
 import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
-import { BRAIN_DISCONNECTED } from './failure_replies.js';
+import { BRAIN_DISCONNECTED, NO_OPENROUTER_RESPONSE } from './failure_replies.js';
 
 export class OpenRouter {
     static prefix = 'openrouter';
@@ -39,7 +39,7 @@ export class OpenRouter {
             let completion = await this.openai.chat.completions.create(pack);
             if (!completion?.choices?.[0]) {
                 console.error('No completion or choices returned:', completion);
-                return 'No response received.';
+                return NO_OPENROUTER_RESPONSE;
             }
             if (completion.choices[0].finish_reason === 'length') {
                 throw new Error('Context length exceeded');
