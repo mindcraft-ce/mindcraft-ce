@@ -48,7 +48,12 @@ export class OpenRouter {
             res = completion.choices[0].message.content;
         } catch (err) {
             console.error('Error while awaiting response:', err);
-            // If the error indicates a context-length problem, we can slice the turns array, etc.
+            // As the other providers do, retry once with the oldest turn dropped when the
+            // context was too long, rather than giving the model no answer at all.
+            if ((err.message === 'Context length exceeded' || err.code === 'context_length_exceeded') && turns.length > 1) {
+                console.log('Context length exceeded, trying again with shorter context.');
+                return await this.sendRequest(turns.slice(1), systemMessage, stop_seq);
+            }
             res = BRAIN_DISCONNECTED;
         }
         return res;
