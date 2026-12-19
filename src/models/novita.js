@@ -51,19 +51,19 @@ export class Novita {
               res = BRAIN_DISCONNECTED;
           }
       }
-      if (res.includes('<think>')) {
-        let start = res.indexOf('<think>');
-        let end = res.indexOf('</think>') + 8;
-        if (start != -1) {
-          if (end != -1) {
-            res = res.substring(0, start) + res.substring(end);
-          } else {
-            res = res.substring(0, start+7);
-          }
+      // Strip reasoning blocks. A complete <think>...</think> is removed; an unfinished
+      // opening block (no closing tag yet) has no trustworthy answer, so everything from
+      // the opening tag onward is dropped rather than mangled.
+      const open = res.indexOf('<think>');
+      if (open !== -1) {
+        const close = res.indexOf('</think>');
+        if (close !== -1 && close > open) {
+          res = res.substring(0, open) + res.substring(close + '</think>'.length);
+        } else {
+          res = res.substring(0, open);
         }
-        res = res.trim();
       }
-      return res;
+      return res.trim();
   }
 
 	async embed(text) {
