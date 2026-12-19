@@ -289,16 +289,17 @@ function safeOutmatched(bot, enemy) {
  */
 async function strike(bot, entity) {
     if (!skills.mayAttack(bot, entity)) return;
+    const held = bot.heldItem;
+    let weapon = null, swap = false;
     try {
-        const held = bot.heldItem;
-        const weapon = handBusy(bot) ? null : skills.bestWeapon(bot, false);
-        const swap = !!weapon && held?.type !== weapon.type;
+        weapon = handBusy(bot) ? null : skills.bestWeapon(bot, false);
+        swap = !!weapon && held?.type !== weapon.type;
         if (swap) await bot.equip(weapon, 'hand');
         bot.attack(entity);
-        // put back what was held, unless something else has taken the hand in the meantime
-        if (swap && held && bot.heldItem?.type === weapon.type && !handBusy(bot)) {
-            const back = bot.inventory.items().find(item => item.type === held.type);
-            if (back) await bot.equip(back, 'hand');
-        }
     } catch (err) { /* the mob died or the hand was busy: there will be another chance */ }
+    // put back what was held, even after a hit that failed, unless something else has taken the hand meanwhile
+    if (swap && held && bot.heldItem?.type === weapon.type && !handBusy(bot)) {
+        const back = bot.inventory.items().find(item => item.type === held.type);
+        if (back) { try { await bot.equip(back, 'hand'); } catch (err) { /* gone, or the hand was taken */ } }
+    }
 }

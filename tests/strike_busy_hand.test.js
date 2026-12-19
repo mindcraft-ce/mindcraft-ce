@@ -55,6 +55,14 @@ test('with the hand free, the bot hits with its sword and then holds what it hel
     assert.equal(bot.heldItem.name, 'dirt');
 });
 
+test('a hit that throws after the sword was taken still puts back what was held', async () => {
+    const { agent, bot } = busyBot(DIRT);
+    bot.attack = () => { throw new Error('out of reach'); };
+    await combat.decide(agent);
+    assert.deepEqual(bot.equips, ['iron_sword', 'dirt']);
+    assert.equal(bot.heldItem.name, 'dirt');
+});
+
 test('with a window open, the bot hits with what it holds: an equip would move items through the window', async () => {
     const { agent, bot } = busyBot(DIRT);
     bot.currentWindow = { id: 3, type: 'minecraft:chest' };
