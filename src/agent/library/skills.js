@@ -4948,10 +4948,17 @@ export async function useDoor(bot, door_pos=null) {
         return false;
     }
 
+    // A raw setGoal plus a fixed delay can leave this action running after another
+    // command has taken over navigation. Make the wait cancellable and clear only
+    // this action's goal when it is interrupted.
     bot.pathfinder.setGoal(new pf.goals.GoalNear(door_pos.x, door_pos.y, door_pos.z, 1));
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await cancellable(bot, () => new Promise(resolve => setTimeout(resolve, 1000)),
+        1500, () => bot.pathfinder.setGoal(null));
+    assertActionOwner(bot);
     while (bot.pathfinder.isMoving()) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await cancellable(bot, () => new Promise(resolve => setTimeout(resolve, 100)),
+            500, () => bot.pathfinder.setGoal(null));
+        assertActionOwner(bot);
     }
     
     let door_block = queryBlock(bot, door_pos);
@@ -4962,7 +4969,9 @@ export async function useDoor(bot, door_pos=null) {
         await bot.activateBlock(door_block);
     
     bot.setControlState("forward", true);
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await cancellable(bot, () => new Promise(resolve => setTimeout(resolve, 600)),
+        900, () => bot.setControlState("forward", false));
+    assertActionOwner(bot);
     bot.setControlState("forward", false);
     await bot.activateBlock(door_block);
 
