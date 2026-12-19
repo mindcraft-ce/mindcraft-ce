@@ -1425,9 +1425,9 @@ index a7e3505..ad77fef 100644
      })
      registry.blocksArray.forEach(block => {
 -      if (this.interactableBlocks.has(block.name) && block.name.toLowerCase().includes('gate') && !block.name.toLowerCase().includes('iron')) {
-+      if (this.interactableBlocks.has(block.name)
-+        && (block.name.toLowerCase().includes('gate') || block.name.toLowerCase().includes('door') || block.name.toLowerCase().includes('trapdoor'))
-+        && !block.name.toLowerCase().includes('iron')) {
++      // Found by name: interactable.json leaves out the newer woods' and copper doors, trapdoors and gates.
++      // Iron ones open only by redstone.
++      if (/(^|_)(door|trapdoor|fence_gate)$/.test(block.name) && !block.name.startsWith('iron_')) {
          // console.info(block)
          this.openable.add(block.id)
        }
