@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
-index b38bd30..7be855b 100644
+index b38bd30..50345be 100644
 --- a/node_modules/mineflayer-pathfinder/index.js
 +++ b/node_modules/mineflayer-pathfinder/index.js
 @@ -14,6 +14,7 @@ const interactableBlocks = require('./lib/interactable.json')
@@ -1225,7 +1225,7 @@ index e7a82cb..09b9859 100644
            if (neighborNode.g < gFromThisNode) {
              // skip this one because another route is faster
 diff --git a/node_modules/mineflayer-pathfinder/lib/goals.js b/node_modules/mineflayer-pathfinder/lib/goals.js
-index cc6d875..4f27832 100644
+index cc6d875..694fc76 100644
 --- a/node_modules/mineflayer-pathfinder/lib/goals.js
 +++ b/node_modules/mineflayer-pathfinder/lib/goals.js
 @@ -172,12 +172,21 @@ class GoalLookAtBlock extends Goal {
@@ -1264,6 +1264,15 @@ index cc6d875..4f27832 100644
    }
  
    heuristic (node) {
+@@ -273,7 +282,7 @@ class GoalCompositeAll extends Goal {
+   }
+ 
+   heuristic (node) {
+-    let max = Number.MIN_VALUE
++    let max = -Infinity
+     for (const i in this.goals) {
+       max = Math.max(max, this.goals[i].heuristic(node))
+     }
 diff --git a/node_modules/mineflayer-pathfinder/lib/goto.js b/node_modules/mineflayer-pathfinder/lib/goto.js
 index 0b8b9de..c3c1775 100644
 --- a/node_modules/mineflayer-pathfinder/lib/goto.js
@@ -1301,6 +1310,19 @@ index 0b8b9de..c3c1775 100644
        // Run callback on next event stack to let pathfinder properly cleanup,
        // otherwise chaining waypoints does not work properly.
        setTimeout(() => {
+diff --git a/node_modules/mineflayer-pathfinder/lib/heap.js b/node_modules/mineflayer-pathfinder/lib/heap.js
+index a762b27..0e83e6d 100644
+--- a/node_modules/mineflayer-pathfinder/lib/heap.js
++++ b/node_modules/mineflayer-pathfinder/lib/heap.js
+@@ -57,7 +57,7 @@ class BinaryHeapOpenSet {
+     const cost = val.f
+     do {
+       let smallerChildNode = this.heap[smallerChild]
+-      if (smallerChild < size - 1) {
++      if (smallerChild < size) {
+         const rightChildNode = this.heap[smallerChild + 1]
+         if (smallerChildNode.f > rightChildNode.f) {
+           smallerChild++
 diff --git a/node_modules/mineflayer-pathfinder/lib/movements.js b/node_modules/mineflayer-pathfinder/lib/movements.js
 index a7e3505..3ba0f12 100644
 --- a/node_modules/mineflayer-pathfinder/lib/movements.js
