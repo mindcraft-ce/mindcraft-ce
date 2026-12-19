@@ -2,6 +2,22 @@ import { GoogleGenAI } from '@google/genai';
 import { strictFormat } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
 
+/**
+ * Pull the embedding vector out of a Gemini embedContent result, rejecting
+ * anything that is not a finite numeric vector (a partial or malformed response
+ * would otherwise poison downstream similarity maths).
+ *
+ * @param {object} result embedContent response.
+ * @returns {number[]} The embedding vector.
+ */
+export function extractEmbeddingVector(result) {
+    const vector = result?.embeddings?.[0]?.values;
+    if (!Array.isArray(vector) || !vector.every(value => typeof value === 'number' && Number.isFinite(value))) {
+        throw new Error('Gemini returned no numeric embedding vector.');
+    }
+    return vector;
+}
+
 
 export class Gemini {
     static prefix = 'google';
@@ -115,11 +131,7 @@ export class Gemini {
             contents: text,
         });
 
-        const embedding = result?.embeddings?.[0]?.values;
-        if (!Array.isArray(embedding)) {
-            throw new Error('Gemini returned no embedding.');
-        }
-        return embedding;
+        return extractEmbeddingVector(result);
     }
 }
 
