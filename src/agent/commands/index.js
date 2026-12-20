@@ -145,17 +145,26 @@ export function parseCommandMessage(message) {
 
     const commandName = "!"+commandMatch[1];
 
-    let args;
-    if (commandMatch[2]) args = commandMatch[2].match(argRegex);
-    else args = [];
-
     const command = getCommand(commandName);
     if(!command) return `${commandName} is not a command.`
 
     const params = commandParams(command);
     const paramNames = commandParamNames(command);
     const required = params.filter(param => !param.optional).length;
-    
+
+    // Split the call into argument tokens. The documented form is !command("text", 3), but a bare
+    // !command text is what people (and models that drift from the docs) actually type: when the
+    // parenthesised form yields nothing and the command's first parameter is a string, treat
+    // everything after the command name as that parameter. Numbers, booleans and quoted strings
+    // keep their documented behaviour exactly.
+    let args;
+    if (commandMatch[2]) args = commandMatch[2].match(argRegex);
+    else args = [];
+    if (args.length === 0 && params.length > 0 && params[0].type === 'string') {
+        const rest = message.slice(commandMatch.index + commandMatch[0].length).trim();
+        if (rest) args = [rest];
+    }
+
     if (args.length < required || args.length > params.length) {
         const wanted = required === params.length ? `${params.length}` : `${required} to ${params.length}`;
         return `Command ${command.name} was given ${args.length} args, but requires ${wanted} args.`;

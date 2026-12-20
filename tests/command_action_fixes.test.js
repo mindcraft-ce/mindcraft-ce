@@ -294,3 +294,28 @@ test('!followPlayer accepts seconds and cleans up its goal and paused modes', as
     for (const mode of ['unstuck', 'elbow_room'])
         assert.ok(unpaused.includes(mode), mode);
 });
+
+// A bare-word argument for a command whose only parameter is a string is what people (and
+// models drifting from the docs) actually type: !recall home, !findItem log. The parser used
+// to drop the word and report "given 0 args", which reads as a missing command, not a syntax
+// hint. The documented quoted form still works, and numeric/boolean commands are unchanged.
+test('a single string parameter accepts a bare-word argument', () => {
+    assert.deepEqual(parseCommandMessage('!recall home').args, ['home']);
+    assert.deepEqual(parseCommandMessage('!newAction go and collect oak logs').args, ['go and collect oak logs']);
+});
+
+test('the documented quoted form still works for single string parameters', () => {
+    assert.deepEqual(parseCommandMessage('!recall("home")').args, ['home']);
+});
+
+test('a bare word fills a leading string parameter of a multi-argument command', () => {
+    // !attack takes (string, int): the bare word goes to the string parameter and the
+    // optional int falls back to its default, rather than reporting a missing argument.
+    assert.deepEqual(parseCommandMessage('!attack zombie').args, ['zombie', 1]);
+});
+
+test('a command whose first parameter is not a string still requires the documented form', () => {
+    // !stay takes (int, bool): a bare word is ambiguous with a number, so it is not swallowed.
+    const r = parseCommandMessage('!stay thirty');
+    assert.equal(typeof r, 'string', 'reports the arg count rather than guessing');
+});
