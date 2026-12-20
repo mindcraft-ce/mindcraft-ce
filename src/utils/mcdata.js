@@ -79,16 +79,28 @@ export const WOOL_COLORS = [
     'red',
     'black'
 ];
-// Doors a hand can open (iron doors need redstone). Newer ones are listed with the version that added
-// them; on an older version their names match nothing, so the list can run ahead of the game.
-export const HAND_OPENED_DOORS = [
-    'oak_door', 'spruce_door', 'birch_door', 'jungle_door', 'acacia_door', 'dark_oak_door',
-    'mangrove_door', 'cherry_door', 'bamboo_door', 'crimson_door', 'warped_door',
-    'copper_door', 'exposed_copper_door', 'weathered_copper_door', 'oxidized_copper_door', // 1.21+
-    'waxed_copper_door', 'waxed_exposed_copper_door', 'waxed_weathered_copper_door', 'waxed_oxidized_copper_door', // 1.21+
-    'pale_oak_door', // 1.21.4+
-    'poplar_door', // 26.3+
-];
+// Doors a hand can open, worked out from the game data rather than a fixed list: every block whose name
+// ends in `_door` except the iron door, which needs redstone. A game update that adds a door (mangrove,
+// cherry, bamboo, the copper variants, pale oak, poplar, and whatever comes next) is picked up automatically
+// instead of waiting for this list to be edited. Uses the version the bot is on once it has logged in, and
+// the newest installed data before then, so the answer is never stale within what is installed.
+export function getHandOpenedDoors() {
+    // Prefer the data for the version actually connected; fall back to the newest installed version so the
+    // list is useful before login too (and so a future door is never missed just because this runs early).
+    let data = mcdata;
+    if (!data?.blocksByName) {
+        for (const version of [...minecraftData.supportedVersions.pc].reverse()) {
+            const candidate = minecraftData(version);
+            if (candidate?.blocksByName) { data = candidate; break; }
+        }
+    }
+    if (!data?.blocksByName) return [];
+    return Object.keys(data.blocksByName).filter(name => name.endsWith('_door') && name !== 'iron_door');
+}
+
+// Kept as a derived value for callers that want the list without calling the function. It is computed from
+// the newest installed game data, so it tracks updates the same way getHandOpenedDoors does.
+export const HAND_OPENED_DOORS = getHandOpenedDoors();
 
 
 /**
