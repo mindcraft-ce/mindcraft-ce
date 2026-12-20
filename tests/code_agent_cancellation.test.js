@@ -63,6 +63,34 @@ test('an error coded as cancelled also stops retrying', async () => {
     assert.equal(requests, 1);
 });
 
+test("a plain Request cancelled error (the prompter's cancellation) also stops retrying", async () => {
+    // The prompter rejects with a bare new Error('Request cancelled') — no .code, no
+    // .name — so the code/name checks alone miss it. The message pattern catches it.
+    setSettings({ building_tools: true, allow_insecure_coding: true });
+
+    let requests = 0;
+    const agent = {
+        bot: { interrupt_code: false },
+        prompter: {
+            code_model: 'test-model',
+            requestTools: () => {
+                requests++;
+                return Promise.reject(new Error('Request cancelled'));
+            },
+        },
+    };
+
+    const result = await new CodeAgent(agent).generateAugment({
+        augment_name: 'probe_cancel',
+        description: 'cancel-by-message probe',
+        parameters: [],
+        task_context: 'test',
+    });
+
+    assert.equal(result, null);
+    assert.equal(requests, 1, 'a cancellation by message is not retried');
+});
+
 test('an ordinary error still retries up to the attempt limit', async () => {
     setSettings({ building_tools: true, allow_insecure_coding: true });
 
