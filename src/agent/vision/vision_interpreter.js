@@ -36,7 +36,13 @@ export class VisionInterpreter {
             const profile = agent.prompter?.profile || {};
             const options = visionSettings(profile, settings);
             if (!options.nativeVision) {
-                this.camera = new Camera(agent.bot, this.fp);
+                // An agent whose camera cannot start goes on without one: the look commands say why.
+                try {
+                    this.camera = new Camera(agent.bot, this.fp);
+                } catch (error) {
+                    this.cameraError = error;
+                    console.error('Camera initialization failed:', error.message);
+                }
                 return;
             }
             try {
