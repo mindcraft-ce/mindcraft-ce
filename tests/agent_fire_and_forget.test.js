@@ -43,3 +43,24 @@ test('a response route that fails does not crash the agent', async () => {
     await new Promise(resolve => setImmediate(resolve));
     await new Promise(resolve => setImmediate(resolve));
 });
+
+// The fire-and-forget wrapper must absorb a *synchronous* throw from the operation,
+// not just an async rejection. Promise.resolve().then(operation) defers the call into
+// the chain so a throw during operation() is caught by .catch, whereas
+// Promise.resolve(operation()) would let a synchronous throw escape.
+test('a history save that throws synchronously does not crash the agent', async () => {
+    const agent = new Agent();
+    const events = [];
+    agent.history = {
+        add: async () => { events.push('add'); },
+        // Synchronous throw (e.g. a bad path, a stub that throws before returning a promise).
+        save: () => { throw new Error('disk is on fire'); },
+        getHistory: () => [],
+    };
+    agent.self_prompter = { handleUserPromptedCmd: () => {}, isStopped: () => true };
+    agent.bot = { modes: { behavior_log: '', flushBehaviorLog: () => '' }, interrupt_code: false, username: 'bot', players: {} };
+    agent.actions = { stop: async () => {}, cancelResume: () => {}, executing: false, waitingToStart: false };
+    await agent.storeMessage('system', 'a note');
+    assert.ok(events.includes('add'), 'the turn was still recorded');
+    await new Promise(resolve => setImmediate(resolve));
+});

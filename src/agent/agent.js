@@ -36,7 +36,7 @@ export function skinCommand(profile) {
 // default unhandled-rejection behaviour. Promise.resolve() also covers a stub that
 // returns the result synchronously.
 function fireAndForget(operation, label) {
-    void Promise.resolve(operation()).catch(error => console.error(`${label}:`, error?.message ?? error));
+    void Promise.resolve().then(operation).catch(error => console.error(`${label}:`, error?.message ?? error));
 }
 
 export class Agent {
