@@ -27,8 +27,12 @@ export function isUnderwaterSpawn(bot) {
     }
 
     // Water plants and waterlogged blocks may occupy the head cell while Mineflayer
-    // still correctly reports that the entity is in water. Treat either signal as submerged.
-    return WATER_BLOCK_NAMES.has(headBlock?.name) || bot.entity.isInWater === true;
+    // still correctly reports that the entity is in water. Treat either signal as
+    // submerged, but a clear air head means the bot is not actually submerged even
+    // if isInWater is momentarily true (e.g. shallow water, or a not-yet-loaded cell).
+    if (WATER_BLOCK_NAMES.has(headBlock?.name)) return true;
+    if (headBlock && /^(air|cave_air|void_air)$/.test(headBlock.name)) return false;
+    return bot.entity.isInWater === true;
 }
 
 /**

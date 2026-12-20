@@ -62,6 +62,15 @@ test('recognises a bubble column as an underwater head block', () => {
     assert.equal(isUnderwaterSpawn(bot), true);
 });
 
+test('does not treat shallow water with a clear air head as submerged', () => {
+    // isInWater can be momentarily true (shallow water, or a cell not yet loaded)
+    // while the head block is plainly air; that is not a submerged spawn.
+    const bot = makeBot({ submerged: true });
+    bot.blockAt = () => ({ name: 'air' });
+    bot.entity.isInWater = true;
+    assert.equal(isUnderwaterSpawn(bot), false);
+});
+
 test('does not start recovery when the bot is already clear of water', async () => {
     const bot = makeBot({ submerged: false });
     assert.deepEqual(await escapeSpawnWater(bot), { recovered: false, elapsedMs: 0 });
