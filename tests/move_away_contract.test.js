@@ -88,6 +88,17 @@ test('moveAwayFromEntity rejects invalid or missing targets', async () => {
     assert.equal(await moveAwayFromEntity(bot, { position: new Vec3(2, 64, 0) }, 0), false);
 });
 
+test('moveAwayFromEntity accepts a vertical escape even when the horizontal gap stays small', async () => {
+    // The goal ends when the bot is far enough horizontally OR has escaped vertically
+    // by more than distance + 1. A bot that climbs out of a pit reaches the goal that
+    // way while still horizontally close; the verification must agree, not reject it
+    // for the small horizontal gap alone.
+    const target = { name: 'target', position: new Vec3(2, 64, 0) };
+    // Horizontally ~1.6 blocks from the target (within distance 5) but 16 blocks up.
+    const bot = fakeBot({ destination: new Vec3(3, 80, 0) });
+    assert.equal(await moveAwayFromEntity(bot, target, 5), true);
+});
+
 test('moveAwayFromEntity verifies separation from every requested entity', async () => {
     const target = { name: 'target', position: new Vec3(2, 64, 0) };
     const other = { name: 'other', position: new Vec3(12, 64, 0) };

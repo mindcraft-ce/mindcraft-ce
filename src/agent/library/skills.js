@@ -4839,10 +4839,15 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
     goal.hasChanged = () => false;
     bot.pathfinder.setMovements(new pf.Movements(bot));
     await bot.pathfinder.goto(goal);
-    // Confirm the bot actually got at least `distance` from every target before claiming success.
+    // Confirm the bot actually got away before claiming success, using the same
+    // condition the goal ended on: far enough horizontally from every target, OR
+    // escaped vertically by more than `distance` (the goal treats a clear vertical
+    // escape as away even when the horizontal gap is still small). Measuring only
+    // the horizontal gap here would reject a bot that reached the goal by climbing.
     const end = bot.entity.position;
     const reached = Math.min(...from.map(position => Math.hypot(end.x + 0.5 - position.x, end.z + 0.5 - position.z)));
-    if (reached <= distance) {
+    const escapedVertically = Math.abs(end.y - entity.position.y) > distance + 1;
+    if (reached <= distance && !escapedVertically) {
         log(bot, `Moved away only ${reached.toFixed(1)} of ${distance} blocks from the target.`);
         return false;
     }
