@@ -2145,7 +2145,7 @@ export async function pickupNearbyItems(bot, allowDig=false) {
             collectedByBot.add(collected.id);
         }
     };
-    bot.on('playerCollect', onCollect);
+    bot.on?.('playerCollect', onCollect);
     const restore = () => { if (previous) bot.pathfinder.setMovements(previous); };
     const unregister = onActionCleanup(bot, restore);
     try {
@@ -2188,7 +2188,7 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         if (!bot.interrupt_code) rememberUnreached(bot, [...attempts].filter(([id, tries]) => tries >= TRIES && bot.entities[id]).map(([id]) => id));
     } finally {
         unregister();
-        bot.off('playerCollect', onCollect);
+        bot.off?.('playerCollect', onCollect);
         if (!actionContext(bot)?.signal.aborted) restore();
     }
     if (pickedUp > 0 && !bot.interrupt_code) {
@@ -2933,9 +2933,9 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         received += count;
     };
 
-    bot.on('entitySpawn', trackDrop);
-    bot.on('itemDrop', trackDrop);
-    bot.on('playerCollect', onCollect);
+    bot.on?.('entitySpawn', trackDrop);
+    bot.on?.('itemDrop', trackDrop);
+    bot.on?.('playerCollect', onCollect);
     try {
         if (!await discard(bot, itemType, requested)) {
             log(bot, `You do not have any ${itemType} to give ${username}.`);
@@ -2951,9 +2951,9 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         }
     }
     finally {
-        bot.off('entitySpawn', trackDrop);
-        bot.off('itemDrop', trackDrop);
-        bot.off('playerCollect', onCollect);
+        bot.off?.('entitySpawn', trackDrop);
+        bot.off?.('itemDrop', trackDrop);
+        bot.off?.('playerCollect', onCollect);
     }
 
     if (received >= requested) {
