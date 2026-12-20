@@ -47,7 +47,6 @@ test('an active retreat ignores generic low health and still lets fire or lava t
             started.push(label);
             return { message: '', interrupted: true };
         } },
-        self_prompter: { isActive: () => false },
     };
     initModes(agent);
     for (const mode of Object.keys(bot.modes.getJson())) bot.modes.setOn(mode, mode === 'self_preservation');

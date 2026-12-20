@@ -20,7 +20,7 @@ function setup(t,brain=[],task=[]) {
     let brainCalls=0,taskCalls=0,stops=0;
     const said=[],saved=[],history=[];
     const agent={name:'TestBot',bot:Object.assign(new EventEmitter(),{worldIdentity:'world-a',game:{dimension:'overworld'},inventory:{items:()=>[]}}),
-        blocked_actions:[],self_prompter:{handleUserPromptedCmd:()=>{}},
+        blocked_actions:[],
         actions:{stop:()=>{stops++;return Promise.resolve();},currentActionLabel:''},
         history:{getHistory:()=>structuredClone(history),add:(name,content)=>{history.push({role:name==='system'?'system':'assistant',content});return Promise.resolve();},save:()=>{saved.push(1);return Promise.resolve();}},
         routeResponse:(source,text)=>{said.push([source,text]);return Promise.resolve();},
@@ -152,7 +152,6 @@ test('state saves atomically and restores durable goals, notes and same-world lo
     const {system,agent}=setup(t);const dir=mkdtempSync(path.join(tmpdir(),'ce-history-'));
     t.after(()=>rmSync(dir,{recursive:true,force:true}));
     agent.memory_bank={getJson:()=>({home:[1,64,2]}),loadJson:value=>{agent.restored=value;}};
-    agent.self_prompter={state:'stopped',isStopped:()=>true};
     const history=new History(agent);history.memory_fp=path.join(dir,'memory.json');agent.history=history;
     system.brain.goals.addGoal('iron tools');system.rp.playerNotes.Player='Likes brief replies.';
     await history.save();const data=JSON.parse(readFileSync(history.memory_fp));
@@ -176,7 +175,6 @@ test('Brain receives recent conversation restored from memory before it has been
     const {system, agent} = setup(t);
     const dir = mkdtempSync(path.join(tmpdir(), 'ce-brain-memory-'));
     t.after(() => rmSync(dir, {recursive: true, force: true}));
-    agent.self_prompter = {state: 'stopped', isStopped: () => true};
     const history = new History(agent);
     history.memory_fp = path.join(dir, 'memory.json');
     agent.history = history;

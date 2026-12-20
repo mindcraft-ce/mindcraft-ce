@@ -36,7 +36,6 @@ test('overlapping adds compact one at a time in order without losing turns or me
                 return gate.promise.finally(() => { active--; });
             },
         },
-        self_prompter: { state: 'stopped', isStopped: () => true },
     };
     const history = new History(agent);
     history.max_messages = 2;
@@ -91,7 +90,6 @@ test('a rejected summary does not reject add, logs once, and keeps the turns for
                 return 'recovered memory';
             },
         },
-        self_prompter: { state: 'stopped', isStopped: () => true },
     };
     const history = new History(agent);
     history.max_messages = 2;
@@ -123,7 +121,6 @@ test('saved places and last death position persist across a History restart', as
             name,
             memory_bank: new MemoryBank(),
             prompter: { promptMemSaving: async () => 'summary' },
-            self_prompter: { state: 'stopped', isStopped: () => true },
         };
         agent.history = new History(agent);
         return agent;

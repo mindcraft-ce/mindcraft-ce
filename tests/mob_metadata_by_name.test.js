@@ -64,7 +64,7 @@ test('a lit creeper is known by its "swell_dir" field, wherever it sits', async 
     });
     const agent = {
         name: 'Bot', bot, shut_up: true, prompter: { profile: {}, getInitModes: () => null },
-        self_prompter: { isActive: () => false }, isIdle: () => true, actions: { currentActionLabel: '' },
+         isIdle: () => true, actions: { currentActionLabel: '' },
     };
     initModes(agent);
     for (const name of Object.keys(bot.modes.getJson())) bot.modes.setOn(name, name === 'self_preservation' || name === 'self_defense');

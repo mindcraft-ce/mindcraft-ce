@@ -52,7 +52,7 @@ function make(profile = {}) {
     setSettings({ base_profile: 'assistant', num_examples: 0, blocked_actions: [] });
     const agent = {
         name: 'TestBot', history: { memory: 'old-memory' }, blocked_actions: [],
-        self_prompter: { isStopped: () => true }, actions: { currentActionLabel: '' },
+         actions: { currentActionLabel: '' },
         bot: { entity: { position: { x: 0, y: 64, z: 0 } }, game: { dimension: 'overworld' }, inventory: {} },
     };
     const prompter = new Prompter(agent, { name: 'TestBot', model: 'ollama/test', cooldown: 0,

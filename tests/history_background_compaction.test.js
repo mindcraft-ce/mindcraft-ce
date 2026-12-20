@@ -20,7 +20,6 @@ function makeHistory(promptMemSaving) {
     const history = new History({
         name: 'Andy',
         prompter: { promptMemSaving },
-        self_prompter: { state: 'stopped', isStopped: () => true },
     });
     history.max_messages = 2;
     history.summary_chunk_size = 1;

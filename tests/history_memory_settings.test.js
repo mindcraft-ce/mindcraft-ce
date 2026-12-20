@@ -24,7 +24,6 @@ function historyWithSummary(summary, settings = {}) {
     const agent = {
         name: 'HistoryTest',
         prompter: { promptMemSaving: async () => summary },
-        self_prompter: { state: 'stopped', isStopped: () => true },
     };
     return new History(agent);
 }
