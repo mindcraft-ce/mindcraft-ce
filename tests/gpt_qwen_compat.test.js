@@ -111,7 +111,7 @@ test('default Qwen provider returns only final content, never reasoning_content'
             chat: { completions: { create: async () => ({ choices: [{
                 finish_reason: 'stop',
                 message: {
-                    content: '<think>private reasoning</think>\\n!wait 3',
+                    content: '<think>private reasoning</think>\n!wait 3',
                     reasoning_content: 'separate private reasoning'
                 }
             }] }) } }
@@ -132,7 +132,7 @@ test('default Qwen provider does not use reasoning_content when final content is
     });
 });
 
-test('native Qwen tool path strips thinking and does not attach reasoning_content to calls', async () => {
+test('native Qwen tool path strips thinking from the content but keeps reasoning_content for continuity', async () => {
     await withQwenClient(async client => {
         client.openai = {
             chat: { completions: { create: async () => ({ choices: [{
@@ -148,10 +148,14 @@ test('native Qwen tool path strips thinking and does not attach reasoning_conten
             }] }) } }
         };
         const [content, calls] = await sendToolRequest(client, [], 'system prompt', [], null, {nativeVision: true});
+        // The <think> block is not an answer: the content reaching the parser is empty.
         assert.equal(content, '');
         assert.equal(calls.length, 1);
         assert.equal(calls[0].name, 'lookAround');
-        assert.equal(Object.hasOwn(calls[0], 'reasoning_content'), false);
+        // reasoning_content is internal multi-turn state, never user-facing or parsed as a command.
+        // Upstream keeps it on the calls (native_vision.test.js depends on it) so a Qwen tool call can
+        // carry its reasoning across turns. Stripping it would break tool continuity, so it stays.
+        assert.equal(calls[0].reasoning_content, 'separate private reasoning');
     });
 });
 
