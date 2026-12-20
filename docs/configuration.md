@@ -50,7 +50,7 @@ Most of these can be overridden per profile in a bot profile.
 | :--- | :--- | :--- |
 | `fair_play` | `"off"` | Restrict searches to what the bot can see: `strict`, `custom` or `off`. See [Fair play](fair-play.md) and [Perception](perception.md) |
 | `world_memory` | `false` | Remember seen blocks, chests, places and changes. See [World memory](world-memory.md) |
-| `allow_vision` | `false` | Let the vision model interpret screenshots |
+| `allow_vision` | `false` | Give the agent a camera: `!lookAtPlayer` and `!lookAtPosition`, whose screenshots the vision model interprets. Off, the agent has neither command |
 | `native_vision` | `false` | Enable native vision tools while `allow_vision` is on. See [Native vision and building tools](native-vision.md) |
 | `building_tools` | `false` | Building and block-state inspection, explicit block-state placement and non-destructive walking. See [Block states](block-state-tools.md) and [Walking tool](walking-tool.md) |
 | `cartography_enabled` | `false` | Enable the optional Cartography map service. See [Cartography](cartography.md) |

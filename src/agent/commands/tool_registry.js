@@ -12,6 +12,7 @@ import { inspectBlock, inspectBlocks, inspectBuilding } from './tools/block_stat
 import StatefulPlaceBlockAt from './tools/stateful_place_block.js';
 import WalkToCoordinates from './tools/walk_to_coordinates.js';
 import { visionSettings } from '../vision/vision_settings.js';
+import { visionOf } from '../vision/points.js';
 
 const extras = [new PlaceBlockAt(), new ExecuteCode(), new GenerateAugment(), new SearchSkills()];
 const buildingExtras = [new StatefulPlaceBlockAt(), new WalkToCoordinates(), inspectBlock, inspectBlocks, inspectBuilding, ...extras.slice(1)];
@@ -33,7 +34,7 @@ function availableTools(agent) {
     for (const command of getCommands(agent)) {
         const name = command.name.slice(1);
         // Native observation replaces the legacy look tools only while its camera works.
-        const nativeCamera = nativeVision && !agent?.vision_interpreter?.cameraError;
+        const nativeCamera = nativeVision && !visionOf(agent)?.cameraError;
         if ((nativeCamera && ['lookAtPlayer','lookAtPosition'].includes(name)) || !enabled(agent, name) || isCommandHidden(agent, name)) continue;
         const properties = Object.fromEntries(Object.entries(command.params || {}).map(([key, param]) => [key, {
             type: types[param.type] || param.type, description: param.description,

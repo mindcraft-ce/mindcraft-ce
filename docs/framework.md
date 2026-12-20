@@ -5,8 +5,8 @@ a part of the agent that stands by itself, such as self-prompting, which every a
 agent sets its modules up through a **kernel**, which also tells them when the moments of the bot's life come
 and undoes what they attached. This page is the contract between the two.
 
-Self-prompting (`!goal`), world memory and fair play are the modules there are. The rest of the agent is as it
-was: a part of it becomes a module when something is gained by it.
+Self-prompting (`!goal`), vision (`allow_vision`), world memory and fair play are the modules there are. The
+rest of the agent is as it was: a part of it becomes a module when something is gained by it.
 
 ## At a Glance
 
@@ -274,6 +274,7 @@ THE LIFE: the bot's own moments
 | `src/agent/perception/points.js` | Slots `SIGHT_RULES`, `PERCEPTION` |
 | `src/agent/memory/points.js` | The slot `WORLD_MEMORY`: world memory's handle |
 | `src/agent/self_prompting/points.js` | The slot `SELF_PROMPTER`: the agent's own goal (`!goal`), asked by the turn, the conversations and the history |
+| `src/agent/vision/points.js` | The slot `VISION`: the agent's camera, asked by the look commands and native vision's tools |
 
 Each point's own file says what it is handed, what it answers, and what each band decides.
 `tests/framework/points_catalog.test.js` keeps this table whole: a point that is defined and not listed here
@@ -360,6 +361,7 @@ there that you would run yourself.
 | `src/agent/perception/points.js` | What the bot may know: the rules of sight in force, answered by fair play, and what it perceives, answered by world memory or by fair play |
 | `src/agent/memory/points.js` | World memory's handle, for the modules that ask what the bot remembers |
 | `src/agent/self_prompting/points.js` | The agent's self-prompter, for whatever asks whether it has a goal, and `NO_SELF_PROMPTING`, the answer for an agent without the module |
+| `src/agent/vision/points.js` | The agent's camera, made by the vision module once the bot is in the world; null for an agent without vision |
 | `tests/framework/` | The tests of all of the above, the guard on what is imported of a module, the list of every point kept whole, and one module of every kind of point on an agent (`a_module_of_ones_own.test.js`) |
 | `tests/turn/` | The result's pipeline on the real action runner |
-| `tests/helpers/slots.js`, `tests/helpers/attach.js` | For a test: answers a slot, or sets one piece of a module up |
+| `tests/helpers/slots.js`, `tests/helpers/attach.js`, `tests/helpers/vision.js` | For a test: answers a slot, sets one piece of a module up, or gives its agent the vision module without a camera that draws |

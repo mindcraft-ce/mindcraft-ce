@@ -5,6 +5,7 @@ import { serverProxy } from '../src/agent/mindserver_proxy.js';
 import * as tools from '../src/agent/commands/tool_registry.js';
 import * as commands from '../src/agent/commands/index.js';
 import { setSettings } from '../src/agent/settings.js';
+import { withVision } from './helpers/vision.js';
 
 async function withProxy(agent, fn) {
     const saved = {
@@ -33,11 +34,11 @@ test('commands panel spec matches the native tool registry, including native-onl
         allow_insecure_coding: true, allow_vision: true, native_vision: true, building_tools: true,
         blocked_actions: [], cartography_enabled: true,
     });
-    const agent = {
+    const agent = withVision({
         prompter: { profile: { native_vision: true, building_tools: true } },
         blocked_actions: [],
         worldMemory: {},
-    };
+    });
     await withProxy(agent, () => {
         const spec = serverProxy._commandSpec();
         const definitions = tools.getToolDefinitions(agent);
@@ -65,7 +66,7 @@ test('commands panel spec matches the native tool registry, including native-onl
 
 test('switching off native vision changes lookAt*/observe* in the panel exactly as in the registry', async () => {
     setSettings({ allow_insecure_coding: false, allow_vision: true, native_vision: true, building_tools: false, blocked_actions: [] });
-    const agent = { prompter: { profile: { native_vision: false } }, blocked_actions: [], worldMemory: {} };
+    const agent = withVision({ prompter: { profile: { native_vision: false } }, blocked_actions: [], worldMemory: {} });
     await withProxy(agent, () => {
         const spec = serverProxy._commandSpec();
         const definitions = tools.getToolDefinitions(agent);
@@ -102,7 +103,7 @@ test('run-command passes a command-shaped newAction prompt to the agent', async 
 
 test('get-commands and run-command validate against the same available list', async () => {
     setSettings({ allow_insecure_coding: false, allow_vision: true, native_vision: true, building_tools: true, blocked_actions: [] });
-    const agent = { prompter: { profile: { native_vision: true, building_tools: true } }, blocked_actions: [], worldMemory: {} };
+    const agent = withVision({ prompter: { profile: { native_vision: true, building_tools: true } }, blocked_actions: [], worldMemory: {} });
     await withProxy(agent, async (socket) => {
         const spec = await new Promise(resolve => socket.listeners('get-commands')[0](resolve));
         assert.deepEqual(spec.map(c => c.name), tools.getToolDefinitions(agent).map(d => d.function.name));

@@ -7,6 +7,7 @@ import { cancellable, assertActionOwner } from '../../action_context.js';
 import { toolResult } from '../../tool_result.js';
 import { walkOnFoot } from './walk_to_coordinates.js';
 import * as world from '../../library/world.js';
+import { visionOf } from '../../vision/points.js';
 
 const number = (name, description, required = false) => new Property(name, description, 'number', required);
 const orientation = [
@@ -24,7 +25,7 @@ function validateOrientation(targetX, targetY, targetZ, yaw, pitch) {
 }
 
 async function capture(agent, targetX, targetY, targetZ, yaw, pitch, requestedPosition) {
-    const bot = agent.bot, interpreter = agent.vision_interpreter, camera = interpreter?.camera;
+    const bot = agent.bot, interpreter = visionOf(agent), camera = interpreter?.camera;
     if (!camera) {
         const cameraError = interpreter?.cameraError;
         const error = new Error(cameraError ? `Camera unavailable: ${cameraError.message}` : 'Camera unavailable.');
