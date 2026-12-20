@@ -51,7 +51,7 @@ test('every kind of loop gets the check at the top of its body', () => {
     ].join('\n');
     const guarded = guardLoops(body);
     assert.equal(count(guarded, LOOP_CHECK), 6);
-    for (const line of guarded.split('\n')) assert.match(line, /\{ if \(bot\.interrupt_code\) return;/);
+    for (const line of guarded.split('\n')) assert.match(line, /\{ if \(__mc_bot\.interrupt_code\) return;/);
 });
 
 test('a loop body without braces gets them, and the code still means the same', async () => {
@@ -182,5 +182,24 @@ test('a generated augment gets the checks in the code it runs', async () => {
     let written;
     coder._register = (_name, _description, _parameters, source) => { written = source; return { name: 'spin' }; };
     await coder.generateAugment({ augment_name: 'spin', description: 'Spins.', parameters: [], task_context: '' });
-    assert.match(written, /while \(true\) \{ if \(bot\.interrupt_code\) return;/);
+    assert.match(written, /while \(true\) \{ if \(__mc_bot\.interrupt_code\) return;/);
+});
+
+test('a loop guard does not break code that declares its own bot inside a loop', () => {
+    // Generated code can shadow `bot` with a local of the same name. Before the capture, the check at the
+    // top of the loop body read that local, which is in its temporal dead zone until its declaration runs,
+    // and threw "Cannot access 'bot' before initialization" even when interruption was false. The check now
+    // reads a capture taken at the top of the function, so the local never interferes.
+    const guarded = guardLoops('for (const item of [1]) { const bot = { value: item }; return bot.value; }');
+    const run = new Function('bot', `return (async () => {\n${guarded}\n})();`);
+    assert.equal(run.constructor.length, 1);
+    // The code runs and returns the value, with no ReferenceError, whether or not the bot is stopped.
+    return run({ interrupt_code: false }).then(value => {
+        assert.equal(value, 1, 'the loop ran as written');
+        // And when the bot IS stopped, the guard still ends the loop rather than running the body.
+        const stopped = { get interrupt_code() { return true; } };
+        return run(stopped).then(ended => {
+            assert.equal(ended, undefined, 'the stopped loop left its function');
+        });
+    });
 });
