@@ -4874,14 +4874,23 @@ export async function avoidEnemies(bot, distance=16, max_seconds=-1) {
     activeFlees.set(bot, flee);
     const unregister = onActionCleanup(bot, clearFlee);
     const start = Date.now();
+    // The closest hostile seen so far, so a timeout can say how far the bot actually got from it rather
+    // than only that it did not reach the target distance. A chasing enemy keeps the flee loop running
+    // until the time limit, and the bot may well have put real ground between itself and the threat.
+    let closest = null;
     try {
         let enemy = world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), distance);
         while (enemy && !bot.interrupt_code) {
             if (max_seconds > 0 && Date.now() - start > max_seconds * 1000) {
                 bot.pathfinder.stop?.();
-                log(bot, `Could not get ${distance} away from the ${enemy.name} in ${max_seconds} seconds.`);
+                const got = closest ? bot.entity.position.distanceTo(closest.position) : 0;
+                log(bot, closest
+                    ? `Could not get ${distance} away from the ${closest.name} in ${max_seconds} seconds; got ${got.toFixed(1)} away.`
+                    : `Could not get ${distance} away from enemies in ${max_seconds} seconds.`);
                 return false;
             }
+            if (!closest || enemy.position.distanceTo(bot.entity.position) < closest.position.distanceTo(bot.entity.position))
+                closest = enemy;
             const follow = new pf.goals.GoalFollow(enemy, distance + 1);
             bot.pathfinder.setMovements(new pf.Movements(bot));
             bot.pathfinder.setGoal(new pf.goals.GoalInvert(follow), true);
