@@ -11,7 +11,7 @@ import * as world from './library/world.js';
 import { containsCommand, commandExists, executeCommand, truncCommandMessage, isAction, unblockableAmong } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
 import { MemoryBank } from './memory_bank.js';
-import { SelfPrompter } from './self_prompter.js';
+import { selfPrompterOf } from './self_prompting/points.js';
 import convoManager from './conversation.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
 import { keepChatPiecesPlain } from '../utils/text.js';
@@ -82,7 +82,6 @@ export class Agent {
         this.history = new History(this);
         this.coder = new Coder(this);
         this.memory_bank = new MemoryBank();
-        this.self_prompter = new SelfPrompter(this);
         this.decisions = new DecisionService(this, this.prompter.profile.decisions ?? settings.decisions);
         convoManager.initAgent(this);
         if (this.prompter.use_tools) this.agentSystem = new AgentSystem(this);
@@ -252,7 +251,7 @@ export class Agent {
             if (init_message) {
                 await this.history.add('system', init_message);
             }
-            await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state);
+            await selfPrompterOf(this).handleLoad(save_data.self_prompt, save_data.self_prompting_state);
         }
         if (note) this.bot.modes.behavior_log += note + '\n';
         const last_sender = save_data?.last_sender;
@@ -294,8 +293,8 @@ export class Agent {
     shutUp() {
         this.agentSystem?.cancelTask();
         this.shut_up = true;
-        if (this.self_prompter.isActive()) {
-            this.self_prompter.stop(false);
+        if (selfPrompterOf(this).isActive()) {
+            selfPrompterOf(this).stop(false);
         }
         convoManager.endAllConversations();
     }
@@ -368,9 +367,9 @@ export class Agent {
         const from_other_bot = convoManager.isOtherAgent(source);
 
         const checkInterrupt = () => legacyStopGeneration !== this.legacyStopGeneration ||
-            this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
+            selfPrompterOf(this).shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
 
-        if (!self_prompt && this.self_prompter.isActive()) // message is from user during self-prompting
+        if (!self_prompt && selfPrompterOf(this).isActive()) // message is from user during self-prompting
             max_responses = 1; // force only respond to this message, then let self-prompting take over
         if (this.agentSystem) {
             this.prompting = (this.prompting ?? 0) + 1;
@@ -412,7 +411,7 @@ export class Agent {
                 }
 
                 if (checkInterrupt()) break;
-                this.self_prompter.handleUserPromptedCmd(self_prompt, isAction(command_name, this));
+                selfPrompterOf(this).handleUserPromptedCmd(self_prompt, isAction(command_name, this));
 
                 if (settings.show_command_syntax === "full") {
                     fireAndForget(() => this.routeResponse(source, res), 'Error routing response');
@@ -688,7 +687,7 @@ export class Agent {
             // The loop stops once the agent is exiting, so no mode acts on the world while the modules save.
             while (!this._exiting) {
                 let start = Date.now();
-                // one error in a mode or the self prompter ended this loop for good, and with it every mode
+                // one error in a mode ended this loop for good, and with it every mode
                 try {
                     await this.update(start - last);
                 } catch (err) {
@@ -708,7 +707,6 @@ export class Agent {
     async update(delta) {
         this.agentSystem?.tick();
         await this.bot.modes.update();
-        this.self_prompter.update(delta);
         pushPositionIfMoved(this);
     }
 
@@ -724,7 +722,7 @@ export class Agent {
     getStatus() {
         if (!this.isIdle()) return { status: 'acting', action: (this.actions.currentActionLabel || 'an action').replace(/^(action|mode):/, '') };
         if ((this.prompting ?? 0) > 0) return { status: 'thinking' };
-        if (this.self_prompter?.isActive?.()) return { status: 'acting', action: 'its goal' };
+        if (selfPrompterOf(this).isActive()) return { status: 'acting', action: 'its goal' };
         return { status: 'idle' };
     }
 

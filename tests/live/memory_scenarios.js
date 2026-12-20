@@ -59,7 +59,8 @@ try {
     const { ActionManager } = await import('../../src/agent/action_manager.js');
     const { initModes } = await import('../../src/agent/modes.js');
     const { runTogether } = await import('../../src/agent/framework/index.js');
-    const { MODULES } = await import('../../src/agent/modules.js');
+    const { default: worldMemory } = await import('../../src/agent/memory/index.js');
+    const { default: fairPlay } = await import('../../src/agent/fairplay/index.js');
     const { getCommand } = await import('../../src/agent/commands/index.js');
     const { readByModel } = await import('../../src/agent/turn/result.js');
     const skills = await import('../../src/agent/library/skills.js');
@@ -107,7 +108,6 @@ try {
     const agent = {
         name: NAME, bot, shut_up: true, last_sender: null, blocked_actions: [],
         prompter: { profile: {}, getInitModes: () => ({}) },
-        self_prompter: { isActive: () => false, stopLoop: () => {} },
         openChat: () => {}, handleMessage: () => {},
         clearBotLogs: () => { bot.output = ''; bot.interrupt_code = false; },
         requestInterrupt: () => {
@@ -120,7 +120,7 @@ try {
     const memoryDir = mkdtempSync(path.join(tmpdir(), 'memory-live-'));
     // As at a start: the agent's modules are set up before any is told of the world, so that memory records
     // under fair play's rules and fair play sees with memory's perception.
-    const [handle, fair] = runTogether(MODULES, agent, { memoryDir });
+    const [handle, fair] = runTogether([worldMemory, fairPlay], agent, { memoryDir });
     assert.ok(storeOf(agent), 'world memory is on');
     assert.equal(Boolean(fair), FAIR_PLAY !== 'off', `fair play is ${FAIR_PLAY}`);
     const memory = () => storeOf(agent);

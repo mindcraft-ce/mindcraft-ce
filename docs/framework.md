@@ -1,11 +1,12 @@
 # The Framework: How Modules Attach to an Agent
 
-A feature that can be turned on or left off is a **module**: a folder under `src/agent/` with a manifest. An
+A feature that can be turned on or left off is a **module**: a folder under `src/agent/` with a manifest. So is
+a part of the agent that stands by itself, such as self-prompting, which every agent has. An
 agent sets its modules up through a **kernel**, which also tells them when the moments of the bot's life come
 and undoes what they attached. This page is the contract between the two.
 
-World memory and fair play are the two modules there are. The rest of the agent is as it was: a part of it
-becomes a module when something is gained by it.
+Self-prompting (`!goal`), world memory and fair play are the modules there are. The rest of the agent is as it
+was: a part of it becomes a module when something is gained by it.
 
 ## At a Glance
 
@@ -272,6 +273,7 @@ THE LIFE: the bot's own moments
 | `src/agent/library/world_queries.js` | The slot `WORLD_QUERIES`: every block and entity search of `world.js` |
 | `src/agent/perception/points.js` | Slots `SIGHT_RULES`, `PERCEPTION` |
 | `src/agent/memory/points.js` | The slot `WORLD_MEMORY`: world memory's handle |
+| `src/agent/self_prompting/points.js` | The slot `SELF_PROMPTER`: the agent's own goal (`!goal`), asked by the turn, the conversations and the history |
 
 Each point's own file says what it is handed, what it answers, and what each band decides.
 `tests/framework/points_catalog.test.js` keeps this table whole: a point that is defined and not listed here
@@ -308,7 +310,7 @@ An agent started the usual way gets its modules from the list. A test or a live 
 | `runAlone(manifest, agent, options)` | Sets one module up on an agent, which gets a kernel if it has none. Answers the module's handle, or null when its settings leave it off |
 | `runTogether(manifests, agent, options)` | Sets several up together, as a start does: on a bot already in the world, each is told of the world only once all are set up |
 | `installWorldMemory(agent, options)`, `installFairPlay(agent, options)` | World memory alone, and fair play alone (`runAlone`) |
-| `runTogether(MODULES, agent, options)` | Both, as a start sets them up (`MODULES` is the list, from `src/agent/modules.js`). On a bot already in the world this is the way to have both: memory opens the world the moment it is set up, under the rules of sight in force then, so either one added after the other is refused, with the reason |
+| `runTogether([worldMemory, fairPlay], agent, options)` | Both, as a start sets them up (each manifest is its folder's default export). On a bot already in the world this is the way to have both: memory opens the world the moment it is set up, under the rules of sight in force then, so either one added after the other is refused, with the reason |
 
 `options.config` is the settings to go by, in place of `settings.js`. `tests/helpers/slots.js` answers a slot
 for a test, and `tests/helpers/attach.js` sets up one piece of a module.
@@ -357,6 +359,7 @@ there that you would run yourself.
 | `src/agent/turn/points.js`, `src/agent/turn/result.js` | The result as the model reads it, and `readByModel`, which runs its pipeline |
 | `src/agent/perception/points.js` | What the bot may know: the rules of sight in force, answered by fair play, and what it perceives, answered by world memory or by fair play |
 | `src/agent/memory/points.js` | World memory's handle, for the modules that ask what the bot remembers |
+| `src/agent/self_prompting/points.js` | The agent's self-prompter, for whatever asks whether it has a goal, and `NO_SELF_PROMPTING`, the answer for an agent without the module |
 | `tests/framework/` | The tests of all of the above, the guard on what is imported of a module, the list of every point kept whole, and one module of every kind of point on an agent (`a_module_of_ones_own.test.js`) |
 | `tests/turn/` | The result's pipeline on the real action runner |
 | `tests/helpers/slots.js`, `tests/helpers/attach.js` | For a test: answers a slot, or sets one piece of a module up |

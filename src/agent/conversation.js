@@ -1,6 +1,7 @@
 import settings from './settings.js';
 import { containsCommand } from './commands/index.js';
 import { sendBotChatToServer } from './mindserver_proxy.js';
+import { selfPrompterOf } from './self_prompting/points.js';
 
 let agent;
 let agent_names = [];
@@ -117,7 +118,7 @@ class ConversationManager {
                         this._clearMonitorTimeouts();
                         return;
                     }
-                    if (!agent.self_prompter.isPaused()) {
+                    if (!selfPrompterOf(agent).isPaused()) {
                         this.endConversation(convo_partner);
                         runDetached(
                             agent.handleMessage('system', `${convo_partner} disconnected, conversation has ended.`),
@@ -149,8 +150,8 @@ class ConversationManager {
         convo.reset();
         const generation = convo.responseGeneration;
 
-        if (agent.self_prompter.isActive()) {
-            await agent.self_prompter.pause();
+        if (selfPrompterOf(agent).isActive()) {
+            await selfPrompterOf(agent).pause();
         }
         if (convo.responseGeneration !== generation || convo.active)
             return;
@@ -216,8 +217,8 @@ class ConversationManager {
         convo.queue(received);
 
         // responding to conversation takes priority over self prompting
-        if (agent.self_prompter.isActive()){
-            await agent.self_prompter.pause();
+        if (selfPrompterOf(agent).isActive()){
+            await selfPrompterOf(agent).pause();
         }
 
         if (convo.responseGeneration !== generation)
@@ -264,7 +265,7 @@ class ConversationManager {
         if (this.activeConversation?.name === sender) {
             this._stopMonitor();
             this.activeConversation = null;
-            if (agent.self_prompter.isPaused() && !this.inConversation()) {
+            if (selfPrompterOf(agent).isPaused() && !this.inConversation()) {
                 runDetached(_resumeSelfPrompter(), 'Failed to resume self-prompting after conversation end');
             }
         }
@@ -274,7 +275,7 @@ class ConversationManager {
         for (const sender in this.convos) {
             this.endConversation(sender);
         }
-        if (agent.self_prompter.isPaused()) {
+        if (selfPrompterOf(agent).isPaused()) {
             runDetached(_resumeSelfPrompter(), 'Failed to resume self-prompting after ending conversations');
         }
     }
@@ -387,7 +388,7 @@ function _tagMessage(message) {
 
 async function _resumeSelfPrompter() {
     await new Promise(resolve => setTimeout(resolve, 5000));
-    if (agent.self_prompter.isPaused() && !convoManager.inConversation()) {
-        agent.self_prompter.start();
+    if (selfPrompterOf(agent).isPaused() && !convoManager.inConversation()) {
+        selfPrompterOf(agent).start();
     }
 }

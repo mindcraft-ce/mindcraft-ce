@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-const STOPPED = 0;
-const ACTIVE = 1;
-const PAUSED = 2;
+export const STOPPED = 0;
+export const ACTIVE = 1;
+export const PAUSED = 2;
 const STALL_BACKOFF_MS = [2000, 10000, 30000, 60000];
 
 export class SelfPrompter {

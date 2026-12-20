@@ -67,7 +67,7 @@ export const worldMemory = defineModule({
 /**
  * Sets world memory up on an agent by hand: a test, a live scene, a host of its own. An agent that has it
  * already is handed the handle it has. With fair play as well, on a bot already in the world, set the two up
- * together (`runTogether`, with the agent's list of modules): memory asks for the rules of sight as it opens a
+ * together (`runTogether`, naming both): memory asks for the rules of sight as it opens a
  * world, and on such a bot it opens at once.
  *
  * The last save is made at the end of the agent's kernel, and when the bot's connection ends. An Agent comes to
