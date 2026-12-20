@@ -319,3 +319,22 @@ test('a command whose first parameter is not a string still requires the documen
     const r = parseCommandMessage('!stay thirty');
     assert.equal(typeof r, 'string', 'reports the arg count rather than guessing');
 });
+
+test('a bare word is not swallowed when a required parameter follows the string', () => {
+    // !goToPlayer takes (string, float): "Steve 10" is two arguments, not one name. Swallowing the
+    // whole rest as a single string would misread it, so the documented form is required here.
+    const r = parseCommandMessage('!goToPlayer Steve 10');
+    assert.equal(typeof r, 'string', 'reports the arg count rather than guessing');
+});
+
+test('a bare word fills a string parameter whose later parameters are all optional', () => {
+    // !followPlayer takes (string, float?, int?): "Bob" fills the name and the rest default.
+    assert.deepEqual(parseCommandMessage('!followPlayer Bob').args, ['Bob', 4, -1]);
+});
+
+test('the argument-count message singularises "arg" for one', () => {
+    // !stay requires 1 to 2 args; the message should read "1 arg", not "1 args".
+    const r = parseCommandMessage('!stay');
+    assert.equal(typeof r, 'string');
+    assert.match(r, /requires 1 arg to 2 args\./, 'singularises the count of one');
+});

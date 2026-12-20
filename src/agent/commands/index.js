@@ -154,20 +154,25 @@ export function parseCommandMessage(message) {
 
     // Split the call into argument tokens. The documented form is !command("text", 3), but a bare
     // !command text is what people (and models that drift from the docs) actually type: when the
-    // parenthesised form yields nothing and the command's first parameter is a string, treat
-    // everything after the command name as that parameter. Numbers, booleans and quoted strings
-    // keep their documented behaviour exactly.
+    // parenthesised form yields nothing and the command's first parameter is a string with only
+    // optional parameters after it (!recall, !namePlace, !findItem), everything after the command
+    // name is that string and the rest take their defaults. Numbers, booleans and quoted strings
+    // keep their documented behaviour exactly. A command with a required parameter after the string
+    // (!goToPlayer "Steve" 10) is left to the documented form, because swallowing the whole rest as
+    // one string would misread "Steve 10" as a single name.
     let args;
     if (commandMatch[2]) args = commandMatch[2].match(argRegex);
     else args = [];
-    if (args.length === 0 && params.length > 0 && params[0].type === 'string') {
+    if (args.length === 0 && params.length > 0 && params[0].type === 'string'
+        && params.slice(1).every(param => param.optional)) {
         const rest = message.slice(commandMatch.index + commandMatch[0].length).trim();
         if (rest) args = [rest];
     }
 
     if (args.length < required || args.length > params.length) {
-        const wanted = required === params.length ? `${params.length}` : `${required} to ${params.length}`;
-        return `Command ${command.name} was given ${args.length} args, but requires ${wanted} args.`;
+        const plural = n => `${n} ${n === 1 ? 'arg' : 'args'}`;
+        const wanted = required === params.length ? plural(params.length) : `${plural(required)} to ${plural(params.length)}`;
+        return `Command ${command.name} was given ${plural(args.length)}, but requires ${wanted}.`;
     }
 
     for (let i = 0; i < params.length; i++) {
