@@ -13,7 +13,7 @@ import { getKey } from '../utils/keys.js';
 export function extractEmbeddingVector(result) {
     const vector = result?.embeddings?.[0]?.values;
     if (!Array.isArray(vector) || !vector.every(value => typeof value === 'number' && Number.isFinite(value))) {
-        throw new Error('Gemini returned no numeric embedding vector.');
+        throw new Error('Gemini returned no embedding: missing a numeric embedding vector.');
     }
     return vector;
 }
