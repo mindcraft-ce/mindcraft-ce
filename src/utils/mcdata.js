@@ -79,28 +79,13 @@ export const WOOL_COLORS = [
     'red',
     'black'
 ];
-// Doors a hand can open, worked out from the game data rather than a fixed list: every block whose name
-// ends in `_door` except the iron door, which needs redstone. A game update that adds a door (mangrove,
-// cherry, bamboo, the copper variants, pale oak, poplar, and whatever comes next) is picked up automatically
-// instead of waiting for this list to be edited. Uses the version the bot is on once it has logged in, and
-// the newest installed data before then, so the answer is never stale within what is installed.
+// Doors a hand can open, read from the game data of the version the bot is on: every door but those that need
+// redstone (NOT_BY_HAND, the rule actsWhenClicked uses), so a door a game update adds is found with no edit here.
+// There is no game data before a bot logs in, and so no doors.
 export function getHandOpenedDoors() {
-    // Prefer the data for the version actually connected; fall back to the newest installed version so the
-    // list is useful before login too (and so a future door is never missed just because this runs early).
-    let data = mcdata;
-    if (!data?.blocksByName) {
-        for (const version of [...minecraftData.supportedVersions.pc].reverse()) {
-            const candidate = minecraftData(version);
-            if (candidate?.blocksByName) { data = candidate; break; }
-        }
-    }
-    if (!data?.blocksByName) return [];
-    return Object.keys(data.blocksByName).filter(name => name.endsWith('_door') && name !== 'iron_door');
+    if (!mcdata) return [];
+    return Object.keys(mcdata.blocksByName).filter(name => name.endsWith('_door') && !NOT_BY_HAND.has(name));
 }
-
-// Kept as a derived value for callers that want the list without calling the function. It is computed from
-// the newest installed game data, so it tracks updates the same way getHandOpenedDoors does.
-export const HAND_OPENED_DOORS = getHandOpenedDoors();
 
 
 /**
