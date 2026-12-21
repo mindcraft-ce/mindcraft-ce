@@ -9,7 +9,7 @@ import registryFactory from 'prismarine-registry';
 import rootSettings from '../settings.js';
 import { setSettings } from '../src/agent/settings.js';
 import { initBot } from '../src/utils/mcdata.js';
-import { getCommand, executeCommand, parseCommandMessage } from '../src/agent/commands/index.js';
+import { getCommand, executeCommand, parseCommandMessage, truncCommandMessage } from '../src/agent/commands/index.js';
 import { executeTool } from '../src/agent/commands/tool_registry.js';
 import { initModes } from '../src/agent/modes.js';
 import { serverProxy } from '../src/agent/mindserver_proxy.js';
@@ -332,9 +332,34 @@ test('a bare word fills a string parameter whose later parameters are all option
     assert.deepEqual(parseCommandMessage('!followPlayer Bob').args, ['Bob', 4, -1]);
 });
 
-test('the argument-count message singularises "arg" for one', () => {
-    // !stay requires 1 to 2 args; the message should read "1 arg", not "1 args".
+test('the argument-count message reads a range as "1 to 2 args"', () => {
+    // !stay requires between 1 and 2 args; the message reads "requires 1 to 2 args".
     const r = parseCommandMessage('!stay');
     assert.equal(typeof r, 'string');
-    assert.match(r, /requires 1 arg to 2 args\./, 'singularises the count of one');
+    assert.match(r, /requires 1 to 2 args\./, 'the range does not repeat the unit');
+});
+
+// agent.js cuts a model's reply with truncCommandMessage before it parses it, so the test does the same.
+const fromModel = reply => parseCommandMessage(truncCommandMessage(reply));
+
+test("a model's bare argument survives the cut agent.js makes", () => {
+    assert.deepEqual(fromModel('Let me check. !recall home').args, ['home']);
+});
+
+test('a bare argument ends at the end of its line', () => {
+    assert.deepEqual(parseCommandMessage('!recall home\nThen I will head back.').args, ['home']);
+    assert.equal(truncCommandMessage('!recall home\nThen I will head back.'), '!recall home');
+});
+
+test('single quotes in brackets read like the bare form', () => {
+    assert.deepEqual(parseCommandMessage("!recall('home')").args, ['home']);
+});
+
+test('a command with no bare form is still cut right after its name', () => {
+    assert.equal(truncCommandMessage('!stats please'), '!stats');
+    assert.equal(truncCommandMessage('!goToPlayer Steve 10'), '!goToPlayer');
+});
+
+test('the count message reads as a range', () => {
+    assert.match(parseCommandMessage('!stay'), /requires 1 to 2 args\./);
 });
