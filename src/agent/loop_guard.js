@@ -20,12 +20,13 @@ const espree = createRequire(import.meta.resolve('eslint'))('espree');
 
 const LOOPS = new Set(['ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement']);
 
-// The check reads a capture of `bot` taken at the top of the function, not `bot` itself: generated code
-// can declare its own `bot` inside a loop (`for (...) { const bot = ...; }`), and a `const` in a block is
-// in its temporal dead zone for the whole block, so a check at the top of that block reading `bot` would
-// throw "Cannot access 'bot' before initialization" even when interruption is false. The capture is given
-// a name the model will not use, and is taken once, before any model code runs.
-export const BOT_CAPTURE = 'const __mc_bot = bot; '; // trailing space, no newline: prepended to the first line so the line count is unchanged
+// The check reads a capture of `bot` taken outside the model's code, not `bot` itself: generated code
+// can declare its own `bot`, at its top level or inside a loop (`for (...) { const bot = ...; }`), and a
+// `const` in a block is in its temporal dead zone for the whole block, so a check reading `bot` before that
+// declaration runs would throw "Cannot access 'bot' before initialization" even when interruption is false.
+// The capture is given a name the model will not use, and the model's code goes in a block of its own, so
+// any `bot` it declares belongs to the block and can't put the capture in its temporal dead zone.
+export const BOT_CAPTURE = 'const __mc_bot = bot; { '; // the capture and the block's opening share the first line; the block closes after the last line
 export const LOOP_CHECK = 'if (__mc_bot.interrupt_code) return;';
 // For a loop with no function around it to return from: in a class's static block.
 export const LOOP_CHECK_THROWS = 'if (__mc_bot.interrupt_code) throw new Error("Code interrupted.");';
@@ -64,23 +65,15 @@ export function guardLoops(body, check = LOOP_CHECK) {
     });
     // From the end back, so each position still points where it did.
     inserts.sort((a, b) => b[0] - a[0]);
-    // When there are loops to guard, take a capture of `bot` on the first line, so the checks read the
-    // capture rather than a `bot` the model may shadow inside a loop. The capture is prepended to the
-    // first line (no newline), so the line count is unchanged and lint/error line numbers still match.
-    // Code with no loops, or that does not parse, is returned as it was: nothing to guard, nothing to inject.
+    // Code with no loops is returned as it was: nothing to guard, nothing to inject.
+    if (inserts.length === 0) return body;
     let guarded = source;
-    if (inserts.length > 0) {
-        guarded = head + BOT_CAPTURE + body + tail;
-        // The capture sits on the first line, so every loop position shifts right by its length.
-        const offset = BOT_CAPTURE.length;
-        for (const [at, text] of inserts) {
-            const pos = at + offset;
-            guarded = guarded.slice(0, pos) + text + guarded.slice(pos);
-        }
-    } else {
-        for (const [at, text] of inserts) guarded = guarded.slice(0, at) + text + guarded.slice(at);
-    }
-    return guarded.slice(head.length, guarded.length - tail.length);
+    for (const [at, text] of inserts) guarded = guarded.slice(0, at) + text + guarded.slice(at);
+    // The model's code goes in a block of its own and the capture is taken outside it, so a `bot` the code
+    // declares, at its top level or in a loop, belongs to the block and can't put the capture in its temporal
+    // dead zone. The capture and the block's opening share the first line and the block closes on a line after
+    // the last, so the code's line numbers still match.
+    return BOT_CAPTURE + guarded.slice(head.length, guarded.length - tail.length) + '\n}';
 }
 
 // Calls `each` with every node, and whether its nearest enclosing function-like scope is a class's static block.
