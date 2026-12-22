@@ -151,9 +151,9 @@ export const queryList = [
         },
         perform: function (agent, x, y, z) {
             const pos = new Vec3(x, y, z);
-            const block = worldQueries().believedAt(agent.bot, pos);
+            const block = worldQueries(agent.bot).believedAt(agent.bot, pos);
             if (!block) {
-                const why = worldQueries().whyNoBlock(agent.bot, pos);
+                const why = worldQueries(agent.bot).whyNoBlock(agent.bot, pos);
                 return pad(why === 'unseen'
                     ? `The block at (${x}, ${y}, ${z}) has not been seen.`
                     : `The block at (${x}, ${y}, ${z}) is too far away to read.`);
@@ -182,13 +182,14 @@ export const queryList = [
         name: "!craftable",
         description: "Get the craftable items with the bot's inventory.",
         perform: function (agent) {
-            let craftable = world.getCraftableItems(agent.bot);
-            let res = 'CRAFTABLE_ITEMS';
+            // Sorted so the list is stable and scannable rather than in catalogue order, and headed
+            // with a count so a long list reads as a summary first.
+            let craftable = world.getCraftableItems(agent.bot).sort();
+            let res = craftable.length
+                ? `CRAFTABLE_ITEMS (${craftable.length}):`
+                : 'CRAFTABLE_ITEMS: none';
             for (const item of craftable) {
                 res += `\n- ${item}`;
-            }
-            if (res == 'CRAFTABLE_ITEMS') {
-                res += ': none';
             }
             return pad(res);
         }

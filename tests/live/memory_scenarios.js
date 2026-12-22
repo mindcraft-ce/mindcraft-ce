@@ -5,8 +5,8 @@
 //
 // The unit tests check each layer on hand-built worlds with a stand-in bot. These check what only a real
 // server can: real chunk data, a door and a bed with both their halves, a real double chest, a sign a
-// player wrote, a real container window, the bot's real movement. World memory is installed as agent.js
-// installs it, before fair play, and the checks are of what the model is told. The server console builds each
+// player wrote, a real container window, the bot's real movement. World memory and fair play are set up
+// together, as an agent's start sets them up, and the checks are of what the model is told. The server console builds each
 // scene and moves the bot about, so the bot never needs a command or operator rights itself.
 // One scenario waits a minute on purpose: a change counts as news only when the bot had not seen the spot
 // for that long, and what changes in front of it counts as seen.
@@ -58,9 +58,10 @@ try {
     const { initBot } = await import('../../src/utils/mcdata.js');
     const { ActionManager } = await import('../../src/agent/action_manager.js');
     const { initModes } = await import('../../src/agent/modes.js');
-    const { installFairPlay } = await import('../../src/agent/fairplay/install.js');
-    const { installWorldMemory } = await import('../../src/agent/memory/index.js');
+    const { runTogether } = await import('../../src/agent/framework/index.js');
+    const { MODULES } = await import('../../src/agent/modules.js');
     const { getCommand } = await import('../../src/agent/commands/index.js');
+    const { readByModel } = await import('../../src/agent/turn/result.js');
     const skills = await import('../../src/agent/library/skills.js');
     const { propsOfState } = await import('../../src/agent/memory/block_state.js');
 
@@ -117,13 +118,15 @@ try {
     agent.actions = new ActionManager(agent);
     initModes(agent);
     const memoryDir = mkdtempSync(path.join(tmpdir(), 'memory-live-'));
-    // As agent.js does: memory first, then fair play, which sees with memory's perception.
-    const handle = installWorldMemory(agent, { memoryDir });
+    // As at a start: the agent's modules are set up before any is told of the world, so that memory records
+    // under fair play's rules and fair play sees with memory's perception.
+    const [handle, fair] = runTogether(MODULES, agent, { memoryDir });
     assert.ok(storeOf(agent), 'world memory is on');
-    assert.equal(Boolean(installFairPlay(agent)), FAIR_PLAY !== 'off', `fair play is ${FAIR_PLAY}`);
+    assert.equal(Boolean(fair), FAIR_PLAY !== 'off', `fair play is ${FAIR_PLAY}`);
     const memory = () => storeOf(agent);
-    const act = (label, fn) => agent.actions.runAction(label, fn, { timeout: 1 });
-    const recall = what => getCommand('!recall').perform(agent, what);
+    // What an action's result reads as to the model: the result, with what the modules add in passing.
+    const act = async (label, fn) => readByModel(agent, await agent.actions.runAction(label, fn, { timeout: 1 }));
+    const recall = what => getCommand('!recall', agent).perform(agent, what);
     /** Lets the recorder finish the look-around it is in, and any it starts right after. */
     const settled = async () => { await delay(400); await waitFor(() => !recorderOf(agent).busy, 20000, () => 'the look-around never finished'); await delay(300); };
     const cellsOf = thing => [thing, thing.also].filter(Boolean).map(p => [p.x, p.y, p.z].join(',')).sort();
@@ -148,7 +151,7 @@ try {
         const chest = things.get(...CHEST[1]);
         assert.equal(chest?.kind, 'container', JSON.stringify(chest));
         assert.deepEqual(cellsOf(chest), CHEST.map(String), 'with its other half');
-        const places = getCommand('!places').perform(agent);
+        const places = getCommand('!places', agent).perform(agent);
         assert.match(places, /an unnamed site near [^\n]*chest 1/, places);
         return { state: chest.state };
     });
@@ -235,16 +238,20 @@ try {
 
     await step('walking laid a trail it can route back along', () => {
         const trail = memory().trail;
-        assert.ok(trail.size >= 4, `only ${trail.size} crumbs`);
         const from = trail.nearest(bot.entity.position, { maxDistance: 6 });
         const to = trail.nearest({ x: 2, y: 70, z: 0 }, { maxDistance: 6 });
         const route = trail.route(from.id, to.id);
         assert.ok(route, 'no route back to the chest');
-        return { crumbs: trail.size, routeSeconds: Number(route.seconds.toFixed(1)), stops: route.ids.length };
+        // How many crumbs that is depends on where the bot's jumps land. What holds for any walk is that no two
+        // in a row are so far apart (twice the join radius) that a walk across the gap would miss them both.
+        assert.ok(route.points.length >= 3, `only ${route.points.length} crumbs on the way back`);
+        const longest = Math.max(...route.points.slice(1).map((p, i) => Math.hypot(p.x - route.points[i].x, p.y - route.points[i].y, p.z - route.points[i].z)));
+        assert.ok(longest <= 5.1, `${longest.toFixed(1)} blocks between two crumbs`);
+        return { crumbs: trail.size, longestGap: Number(longest.toFixed(1)), routeSeconds: Number(route.seconds.toFixed(1)), stops: route.ids.length };
     });
 
     await step('a spot named where the bot stands is a place it can recall by name', () => {
-        assert.match(getCommand('!namePlace').perform(agent, 'west end'), /west end/);
+        assert.match(getCommand('!namePlace', agent).perform(agent, 'west end'), /west end/);
         assert.equal(memory().places.byName('west end').kind, 'named');
         assert.match(recall('west end'), /^PLACE\n- "west end"/);
     });

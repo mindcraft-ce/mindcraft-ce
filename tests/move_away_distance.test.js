@@ -52,3 +52,57 @@ test('moveAway asked to flee with no enemy near makes the plain move', async () 
     assert.equal(goals.length, 0);
     assert.equal(searched[0].goal.rangeSq, 30 * 30);
 });
+
+// A chasing enemy keeps the flee loop running until its time limit, so the bot may have put real ground
+// between itself and the threat even though it never reached the target distance. The timeout message
+// says how far off the enemy is, not just that it failed.
+test('avoidEnemies says how far off the enemy is when a chasing enemy outruns the flee', async () => {
+    // The zombie stays 4 blocks away no matter where the bot goes, and the bot is stopped after one goal
+    // so the loop runs to its time limit rather than escaping.
+    const mob = { id: 1, name: 'zombie', type: 'hostile', position: new Vec3(4, 64, 0) };
+    const chat = [];
+    const bot = {
+        username: 'Bot', output: '', interrupt_code: false, registry: minecraftData('1.21.6'),
+        entity: { position: new Vec3(0, 64, 0) },
+        entities: { 1: mob },
+        modes: { exists: () => true, isOn: () => false, pause() {}, unpause() {} },
+        inventory: { items: () => [] },
+        chat: message => chat.push(message),
+        pathfinder: {
+            setMovements() {}, stop() {},
+            setGoal() {}, // never escape: the loop runs to its limit
+        },
+        nearestEntity: match => (match(mob) ? mob : null),
+    };
+    // A short time limit so the test does not wait: the loop checks the clock each 500ms iteration.
+    const started = Date.now();
+    const result = await skills.avoidEnemies(bot, 12, 1);
+    assert.equal(result, false, 'it did not reach 12 blocks from a chasing zombie');
+    const message = bot.output;
+    assert.match(message, /Could not get 12 away from the zombie in 1 seconds; it is 4\.0 away/, 'says how far off it is');
+    assert.ok(Date.now() - started >= 900, 'it waited about its time limit');
+});
+
+// The timeout names the hostile that is nearest when time runs out, and its distance then, not one that was
+// nearest earlier: a zombie the bot left behind is not what it failed to get away from.
+test('avoidEnemies times out on the hostile that is nearest at the end', async () => {
+    const zombie = { id: 1, name: 'zombie', type: 'hostile', position: new Vec3(4, 64, 0) };
+    const skeleton = { id: 2, name: 'skeleton', type: 'hostile', position: new Vec3(0, 64, 30) };
+    const bot = {
+        username: 'Bot', output: '', interrupt_code: false, registry: minecraftData('1.21.6'),
+        entity: { position: new Vec3(0, 64, 0) },
+        entities: { 1: zombie, 2: skeleton },
+        modes: { exists: () => true, isOn: () => false, pause() {}, unpause() {} },
+        inventory: { items: () => [] },
+        chat() {},
+        pathfinder: {
+            setMovements() {}, stop() {},
+            // The bot gets clear of the zombie, and a skeleton comes up on the other side.
+            setGoal() { zombie.position = new Vec3(11, 64, 0); skeleton.position = new Vec3(0, 64, 6); },
+        },
+        nearestEntity: match => [zombie, skeleton].filter(match)
+            .sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0] ?? null,
+    };
+    assert.equal(await skills.avoidEnemies(bot, 12, 0.4), false);
+    assert.match(bot.output, /Could not get 12 away from the skeleton in 0.4 seconds; it is 6\.0 away/);
+});

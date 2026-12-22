@@ -20,6 +20,7 @@ These docs are published at [docs.mindcraft-ce.com/mindcraft-ce/](https://docs.m
 - [Cartography](cartography.md) and [prompt caching](prompt-caching.md): optional map routing and request caching.
 - [Online servers, MindServer and Docker](running.md).
 - [Andy models](andy.md): open models built for Minecraft, to run locally.
+- [The framework](framework.md): for contributors, how a module (world memory, fair play, one of your own) attaches to an agent.
 
 > [!TIP]
 > Looking for AI players inside the real game client, with mods? That is [Mindcraft Unleashed](https://docs.mindcraft-ce.com/unleashed/).

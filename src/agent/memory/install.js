@@ -1,26 +1,33 @@
 // Turns world memory on for one agent, behind its own setting (`world_memory`), with fair play on or off.
 //
 // Memory records only what was in view. Those are perception's eyes (perception/perception.js): it says what the
-// bot saw, and only that is stored, so memory is never x-ray. Memory needs the eyes and nothing else of fair play.
-// With fair play on, memory records under fair play's rules of sight and fair play answers from memory's
-// perception, so the two see alike and a search finds what the bot remembers as well as what it sees. With fair
-// play off, memory records under strict sight all round the bot (nothing behind a wall, in every direction), and
-// world.js keeps answering as the stock bot does: what memory holds is asked for with !recall.
+// bot saw, and only that is stored, so memory is never x-ray. Memory needs the eyes and nothing else of fair play,
+// and imports none of it. Under rules of sight another module answers (perception/points.js `SIGHT_RULES`: fair
+// play's), memory records under those and its perception is the one the bot goes by, so the two see alike and a
+// search finds what the bot remembers as well as what it sees. With no rules in force, memory makes a perception
+// just to record, under strict sight all round the bot (nothing behind a wall, in every direction), and world.js
+// keeps answering as the stock bot does: what memory holds is asked for with !recall.
 //
 // Each world and dimension gets its own memory: a spawn in a new dimension closes one and opens another.
-import settings from '../settings.js';
+import { ask, defineModule, runAlone } from '../framework/index.js';
+import { PERCEPTION, SIGHT_RULES } from '../perception/points.js';
+import { WORLD_MEMORY } from './points.js';
+import { OPEN_BLOCK } from '../body/points.js';
+import { RESULT } from '../turn/points.js';
+import { COMMANDS } from '../commands/points.js';
 import { createPerception } from '../perception/perception.js';
 import { sightRules } from '../perception/rules.js';
-import { resolvePolicy } from '../fairplay/policy.js';
 import { scopeOf } from '../scope/scope.js';
-import { withNotes } from './commands.js';
+import { memoryList, withNotes } from './commands.js';
 import { createRecorder } from './recorder.js';
 import { openMemory } from './store.js';
 import { RECORDER, STORE, memoryQuestions } from './handle.js';
 
 /**
  * Opens the memory for a scope, and makes the recorder that fills it and the perception that answers
- * from it.
+ * from it. Nothing is started, and nothing is attached to the bot. Whoever calls this starts the two, and tells
+ * the recorder of each container the bot opens (`recorder.opened(block, window)`), as the module does from an
+ * observer of the bot's openBlock (`OPEN_BLOCK`, src/agent/body/points.js).
  * @param {object} options
  * @param {object} options.bot - the mineflayer bot, spawned
  * @param {object} options.rules - the rules of sight perception works under (perception/rules.js)
@@ -41,51 +48,59 @@ export function attachWorldMemory({ bot, rules, scope, baseDir, perceptionOption
 }
 
 /**
- * The rules of sight memory records under with fair play off: strict sight all round the bot. Only what a line
- * from its eyes reaches, in every direction, as nothing turns the bot to look.
+ * The rules of sight memory records under when none are in force: strict sight all round the bot. Only what a
+ * line from its eyes reaches, in every direction, as nothing turns the bot to look.
  */
 export const RECORDING_RULES = sightRules({ fov_degrees: 360 });
 
+/** World memory, as a module of the agent (docs/framework.md). */
+export const worldMemory = defineModule({
+    name: 'world_memory',
+    about: 'The bot remembers what it has seen: chests, places, the ground it walked',
+    // Off unless `world_memory` is true; a profile's own `world_memory` wins for its bot.
+    enabled: (config, profile) => ({ ...config, ...profile }).world_memory === true,
+    // The two files that only know about blocks: what a chest, a door or a crop is, and block states by name.
+    shares: ['kinds.js', 'block_state.js'],
+    setup,
+});
+
 /**
- * Turns world memory on for an agent, once: opens it at every spawn into a new world or dimension, records what
- * the bot sees, saves it, and adds what the bot noticed had changed to the result of the action it noticed it
- * during. Called from agent.js before fair play is installed, so that fair play can see with memory's eyes.
+ * Sets world memory up on an agent by hand: a test, a live scene, a host of its own. An agent that has it
+ * already is handed the handle it has. With fair play as well, on a bot already in the world, set the two up
+ * together (`runTogether`, with the agent's list of modules): memory asks for the rules of sight as it opens a
+ * world, and on such a bot it opens at once.
+ *
+ * The last save is made at the end of the agent's kernel, and when the bot's connection ends. An Agent comes to
+ * that end on every way out of its process; a host of its own calls `kernelOf(agent).end()` before it lets its
+ * process go.
  * @param {object} agent - the CE Agent, after initModes
- * @param {object} [options]
- * @param {object} [options.config] - the settings; the profile's own win
- * @param {object} [options.rules] - the rules of sight to record under: fair play's when it is on, else
- *   RECORDING_RULES
- * @param {string} [options.memoryDir] - where each world's memory is kept
- * @param {object} [options.proc] - the process whose exit and stop signals make the last save (tests pass their own)
+ * @param {object} [options] - the module's options (see `setup`), and `config`, the settings to go by; the
+ *   profile's own win
  * @returns {object|null} the memory handle (also on agent.worldMemory), or null when `world_memory` is off
  */
-export function installWorldMemory(agent, { config = settings, rules = null, memoryDir = null, perceptionOptions = {},
-    saveEveryMs = 60_000, proc = process } = {}) {
-    if (agent.worldMemory) return agent.worldMemory;
-    const merged = { ...config, ...(agent.prompter?.profile ?? {}) };
-    if (merged.world_memory !== true) return null;
-    const bot = agent.bot;
-    const policy = resolvePolicy(merged);
-    const sight = rules ?? (policy.mode === 'off' ? RECORDING_RULES : policy);
+export const installWorldMemory = (agent, options) => agent.worldMemory ?? runAlone(worldMemory, agent, options);
+
+/**
+ * Opens memory in every world and dimension the bot comes to, records what the bot sees, saves it, and adds what
+ * the bot noticed had changed to the next result the model reads. Under rules of sight another
+ * module answers (`SIGHT_RULES`), it records under those and its perception is the bot's (`PERCEPTION`).
+ * @param {object} ctx - the module's context. Its options: `rules`, the rules of sight to record under whatever
+ *   else is in force; `memoryDir`, where each world's memory is kept; `perceptionOptions`, passed on to
+ *   createPerception; `saveEveryMs`
+ * @returns {object} the memory handle (also on agent.worldMemory)
+ */
+function setup(ctx) {
+    const { agent, bot } = ctx;
+    const { rules = null, memoryDir = null, perceptionOptions = {}, saveEveryMs = 60_000 } = ctx.options;
+    const merged = { ...ctx.config, ...ctx.profile };
     const worldDir = memoryDir ?? `./bots/${agent.name}/memory`;
-    const perceptionListeners = new Set();
     // The store and the recorder are memory's own, under keys only its files hold (handle.js); code elsewhere
     // asks the handle's questions instead.
     const handle = {
         [STORE]: null, [RECORDER]: null,
-        perception: null, scope: null, rules: sight,
-        /** The action result with any change the bot noticed along the way added, once each. */
+        perception: null, scope: null, rules,
+        /** A result, or its words, with any change the bot noticed along the way added, once each. */
         withNotes: result => withNotes(result, handle[STORE]),
-        /**
-         * Calls `listener(perception)` with each new perception memory opens (one per world and dimension),
-         * and with the one open now. Fair play sees with it.
-         * @returns {() => void} stops listening
-         */
-        onPerception(listener) {
-            perceptionListeners.add(listener);
-            if (handle.perception) listener(handle.perception);
-            return () => perceptionListeners.delete(listener);
-        },
         /** Saves what the bot remembers. The timer's saves get a few milliseconds and carry on next time. */
         save({ budgetMs = 8 } = {}) {
             try {
@@ -95,53 +110,58 @@ export function installWorldMemory(agent, { config = settings, rules = null, mem
     };
     Object.defineProperties(handle, Object.getOwnPropertyDescriptors(memoryQuestions(handle)));
 
-    // Each spawn may be a new dimension (or a new world identity), and each scope has its own memory.
-    const onSpawn = () => {
-        const scope = scopeOf(bot, merged);
-        if (handle.scope === scope && handle.perception) return;
-        handle.save({ budgetMs: Infinity });
+    /**
+     * Stops looking and saves everything. The kernel calls it when the world's stretch ends (another world is
+     * opened, or the module is taken off), and it is called at the end and when the bot's connection ends.
+     * Every save is synchronous, so it is written whole by the time this returns.
+     */
+    const close = () => {
         handle[RECORDER]?.stop();
         handle.perception?.stop();
+        handle.save({ budgetMs: Infinity });
+    };
+
+    // Every world and dimension has its own memory, opened when the bot comes to it, and closed by the kernel
+    // when the bot leaves it. A respawn in the same one is not a new scope, and changes nothing.
+    ctx.at('scope', life => {
+        const scope = scopeOf(bot, merged);
+        // The rules of sight in force are asked for now, not at setup, so that it does not matter which module
+        // was set up first. With none in force memory looks for itself, all round the bot.
+        const inForce = ask(bot, SIGHT_RULES);
+        handle.rules = rules ?? inForce ?? RECORDING_RULES;
         handle.scope = scope;
-        const { memory, recorder, perception } = attachWorldMemory({ bot, rules: sight, scope, baseDir: worldDir, perceptionOptions });
+        const { memory, recorder, perception } = attachWorldMemory({ bot, rules: handle.rules, scope, baseDir: worldDir, perceptionOptions });
         Object.assign(handle, { [STORE]: memory, [RECORDER]: recorder, perception });
         recorder.start();
         perception.start();
-        for (const listener of perceptionListeners) listener(perception);
-    };
-    bot.on('spawn', onSpawn);
-    if (bot.entity?.position && bot.registry) onSpawn(); // already spawned (tests, late install)
-
-    const saveTimer = setInterval(() => handle.save(), saveEveryMs);
-    saveTimer.unref?.();
-    // The last save is made as the process ends. A bot's 'end' is not enough: agent.js ends the process on a
-    // disconnect before memory's own 'end' listener runs, and a stop (cleanKill, or the MindServer's SIGINT)
-    // ends it with no 'end' at all. Every save is synchronous, so one made on 'exit' is written whole. A stop
-    // signal is caught for the save and raised again, so the process still ends by that signal.
-    const saveAll = () => handle.save({ budgetMs: Infinity });
-    const onSignal = signal => { saveAll(); releaseProcess(); proc.kill(proc.pid, signal); };
-    const signals = { SIGINT: () => onSignal('SIGINT'), SIGTERM: () => onSignal('SIGTERM') };
-    const releaseProcess = () => {
-        proc.off('exit', saveAll);
-        for (const [signal, listener] of Object.entries(signals)) proc.off(signal, listener);
-    };
-    proc.on('exit', saveAll);
-    for (const [signal, listener] of Object.entries(signals)) proc.on(signal, listener);
-    bot.on('end', () => {
-        clearInterval(saveTimer);
-        releaseProcess();
-        handle[RECORDER]?.stop();
-        handle.perception?.stop();
-        saveAll();
+        life.own(close);
+        // Under rules in force, what memory perceives is what the bot perceives.
+        if (inForce) life.provide(PERCEPTION, perception);
     });
 
-    // What the bot noticed had changed is told with the result of the action it was doing at the time.
-    if (agent.actions?.runAction) {
-        const runAction = agent.actions.runAction.bind(agent.actions);
-        agent.actions.runAction = async (label, fn, options) => handle.withNotes(await runAction(label, fn, options));
-    }
+    const saveTimer = ctx.every(saveEveryMs, () => handle.save());
+    saveTimer.unref?.();
+    // The last save: when the bot's connection ends, and at the agent's end, which comes without it when the
+    // agent is told to stop. The agent waits for the end before it lets the process go (agent.js `exit`).
+    ctx.listen(bot, 'end', close);
+    ctx.at('end', close);
+
+    // Every way of opening a container block goes through the bot's openBlock, so one observer of it sees them
+    // all, and tells whichever recorder is open now.
+    ctx.observe(OPEN_BLOCK, ({ outcome, args, result }) => {
+        if (outcome === 'done') handle[RECORDER]?.opened(args[0], result);
+    });
+
+    // Any change the bot noticed along the way is added to the next result the model reads, once. Not to an
+    // action's result as it is made: a mode's action has a result too, which nobody reads.
+    ctx.intercept(RESULT, 'notes', (next, text) => handle.withNotes(next(text)));
+
+    // The model's ways to ask what the bot remembers: this agent's, for as long as it has memory.
+    for (const command of memoryList) ctx.register(COMMANDS, command);
 
     agent.worldMemory = handle;
+    ctx.own(() => { if (agent.worldMemory === handle) delete agent.worldMemory; });
+    ctx.provide(WORLD_MEMORY, handle);
     console.log('[world memory] On.');
     return handle;
 }

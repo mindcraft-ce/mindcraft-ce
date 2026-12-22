@@ -5,6 +5,8 @@ import { collectBlocks, blockTypes, timedDig } from './mining.js';
 import { opening } from './windows.js';
 import { assertActionOwner, actionContext, onActionCleanup, cancellable, withoutAction } from '../action_context.js';
 import { holdHand } from '../hand.js';
+import { reportSkillProgress, withCraftProgress } from '../skill_progress.js';
+export { reportSkillProgress };
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
 import settings from "../../../settings.js";
@@ -12,6 +14,7 @@ import settings from "../../../settings.js";
 
 const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_place_delay;
 const useDelay = blockPlaceDelay > 0;
+
 
 // below this health, out of 20, the bot gets away from mobs instead of fighting them
 export const RETREAT_HEALTH = 8;
@@ -139,7 +142,8 @@ async function craftOwnTable(bot, recipes) {
             .every(([name, count]) => (have[name] ?? 0) - (table_needs[name] ?? 0) >= count));
         if (!enough) continue;
         try {
-            await bot.craft(table_recipe, 1, null);
+            reportSkillProgress(bot, 'Crafting a crafting table.');
+            await withCraftProgress(bot, 'Crafting a crafting table', () => bot.craft(table_recipe, 1, null));
         } catch (err) {
             await syncInventory(bot);
             return false;
@@ -262,13 +266,17 @@ export async function craftRecipe(bot, itemName, num=1) {
                 // craft before the server's replies to the last have arrived.
                 for (let i = 0; i < step.num; i++) {
                     if (bot.interrupt_code) break;
-                    await opening(bot, () => bot.craft(recipes[step.recipe], 1, craftingTable));
+                    reportSkillProgress(bot, `Crafting ${itemName} (${i + 1}/${step.num}).`);
+                    await opening(bot, () => withCraftProgress(bot, `Crafting ${itemName} (${i + 1}/${step.num})`, () => bot.craft(recipes[step.recipe], 1, craftingTable)));
                     crafted++;
+                    reportSkillProgress(bot, `Crafted ${itemName} (${i + 1}/${step.num}).`);
                     if (i < step.num - 1) await syncInventory(bot);
                 }
             } else {
-                await bot.craft(recipes[step.recipe], step.num, craftingTable);
+                reportSkillProgress(bot, `Crafting ${step.num} ${itemName}.`);
+                await withCraftProgress(bot, `Crafting ${step.num} ${itemName}`, () => bot.craft(recipes[step.recipe], step.num, craftingTable));
                 crafted += step.num;
+                reportSkillProgress(bot, `Crafted ${step.num} ${itemName}.`);
             }
         }
         await syncInventory(bot);
@@ -2116,7 +2124,7 @@ export async function pickupNearbyItems(bot, allowDig=false) {
      * Pick up nearby dropped items with bounded navigation and cancellation.
      * @param {MinecraftBot} bot, reference to the Minecraft bot.
      * @param {boolean} allowDig, allow digging or placing blocks to reach an item that walking can't get close to. Defaults to false.
-     * @returns {Promise<boolean>} whether any item pickup was attempted.
+     * @returns {Promise<boolean>} true if the bot picked up at least one item, false otherwise.
      * @example
      * await skills.pickupNearbyItems(bot);
      **/
@@ -2136,7 +2144,14 @@ export async function pickupNearbyItems(bot, allowDig=false) {
     walking.liquidCost = WADING_COST;
     digging.liquidCost = WADING_COST;
     const inLiquid = cell => Boolean(bot.pathfinder.movements?.getBlock?.(cell, 0, 0, 0)?.liquid);
-    let pickedUp = 0;
+    // The items this bot collected, by the server's word. An item that is gone is no proof of a pickup: it may
+    // have despawned, or another player may have taken it. Counted from the event alone, so a pickup still counts
+    // when the walk to it ends in an error, and so does an item picked up on the way to another.
+    const collected = new Set();
+    const onCollect = (collector, item) => {
+        if (collector?.username === bot.username && item?.name === 'item') collected.add(item.id);
+    };
+    bot.on?.('playerCollect', onCollect);
     const restore = () => { if (previous) bot.pathfinder.setMovements(previous); };
     const unregister = onActionCleanup(bot, restore);
     try {
@@ -2163,7 +2178,6 @@ export async function pickupNearbyItems(bot, allowDig=false) {
                     await stepToward(bot, nearest);
                     await new Promise(resolve => setTimeout(resolve, 250));
                 }
-                if (!bot.entities[nearest.id]) pickedUp++;
             } catch (error) {
                 if (bot.interrupt_code) break;
             }
@@ -2173,10 +2187,15 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         if (!bot.interrupt_code) rememberUnreached(bot, [...attempts].filter(([id, tries]) => tries >= TRIES && bot.entities[id]).map(([id]) => id));
     } finally {
         unregister();
+        bot.off?.('playerCollect', onCollect);
         if (!actionContext(bot)?.signal.aborted) restore();
     }
-    log(bot, `Picked up ${pickedUp} item entities.`);
-    return true;
+    if (collected.size > 0) {
+        log(bot, `Picked up ${collected.size} item entities${bot.interrupt_code ? ' before being interrupted' : ''}.`);
+        return true;
+    }
+    log(bot, bot.interrupt_code ? 'Item collection was interrupted.' : 'No items were picked up.');
+    return false;
 }
 
 
@@ -2228,7 +2247,9 @@ export async function breakBlockAt(bot, x, y, z) {
                 return false;
             }
         }
+        reportSkillProgress(bot, `Digging ${block.name} at ${block.position}.`);
         await timedDig(bot, block, true);
+        reportSkillProgress(bot, `Broke ${block.name} at ${block.position}.`);
         log(bot, `Broke ${block.name} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
     }
     else {
@@ -2451,12 +2472,15 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     let releaseHand = null;
     try {
         if (item_name.includes('bucket')) {
+            reportSkillProgress(bot, `Placing ${blockType} at ${target_dest}.`);
             if (!await useToolOnBlock(bot, item_name, buildOffBlock)) return false;
+            reportSkillProgress(bot, `Placed ${blockType} at ${target_dest}.`);
             log(bot, `Placed ${blockType} at ${target_dest}.`);
             return true;
         }
         else {
             releaseHand = holdHand(bot, 'place'); // the block stays in hand until it is placed: see hand.js
+            reportSkillProgress(bot, `Preparing to place ${blockType} at ${target_dest}.`);
             await bot.equip(block_item, 'hand');
             const explicitStairs = Object.keys(desiredProperties).length && item_name.endsWith('_stairs');
             if (explicitStairs) {
@@ -2483,12 +2507,14 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
                 // _placeBlockWithOptions is the only way to aim the click at the top
                 // or bottom of the face (half) without turning the bot back toward the
                 // block, which would undo the facing set above (forceLook: 'ignore').
+                reportSkillProgress(bot, `Placing ${blockType} at ${target_dest}.`);
                 if (explicitStairs)
                     await bot._placeBlockWithOptions(buildOffBlock, faceVec, {forceLook:'ignore', half:desiredProperties.half, swingArm:'right'});
                 else await bot.placeBlock(buildOffBlock, faceVec);
             } finally {
                 if (sneak) bot.setControlState('sneak', false);
             }
+            reportSkillProgress(bot, `Placed ${blockType} at ${target_dest}.`);
             log(bot, `Placed ${blockType} at ${target_dest}.`);
             await new Promise(resolve => setTimeout(resolve, 200));
             return true;
@@ -2496,6 +2522,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     } catch (err) {
         assertActionOwner(bot);
         if (desiredMatches(bot.blockAt(target_dest))) {
+            reportSkillProgress(bot, `Confirmed ${blockType} at ${target_dest}.`);
             log(bot, `Confirmed ${blockType} at ${target_dest} after placement feedback: ${err.message}.`);
             return true;
         }
@@ -2949,11 +2976,11 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
 // acts on blocks it has seen or remembers. The default provider reads the bot directly, as stock Mindcraft
 // always did. Actions handed a block to dig or place still use that block's own object.
 function queryBlock(bot, pos) {
-    const queries = worldQueries();
+    const queries = worldQueries(bot);
     return (queries.believedAt ?? queries.blockAt)(bot, pos);
 }
 function unknownUnseen(bot, pos) {
-    return worldQueries().whyNoBlock(bot, pos) === 'unseen';
+    return worldQueries(bot).whyNoBlock(bot, pos) === 'unseen';
 }
 
 const DEATH_MEMORY_MS = 2 * 60 * 1000;
@@ -4768,6 +4795,10 @@ export async function moveAway(bot, distance, flee=false) {
      * @example
      * await skills.moveAway(bot, 8);
      **/
+    if (!Number.isFinite(distance) || distance <= 0 || !bot.entity?.position) {
+        log(bot, 'The distance to move away must be a positive number.');
+        return false;
+    }
     const pos = bot.entity.position;
     // Fleeing is done by avoidEnemies, with an eye on where the enemies all are, and given up after twelve seconds
     // when there is nowhere to run.
@@ -4801,6 +4832,12 @@ export async function moveAway(bot, distance, flee=false) {
         return false;
     }
     let new_pos = bot.entity.position;
+    // Confirm the bot got there before claiming success, by the goal's own measure, in whole cells: from where
+    // in its cell the bot started to the middle of the last one can be a little less than `distance`.
+    if (!inverted_goal.isEnd(new_pos.floored())) {
+        log(bot, `Moved away only ${new_pos.distanceTo(from).toFixed(1)} of ${distance} blocks.`);
+        return false;
+    }
     log(bot, `Moved away from ${from.floored()} to ${new_pos.floored()}.`);
     return true;
 }
@@ -4815,6 +4852,10 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
      * @param {Entity[]} others, more entities to end up that far from as well. None by default.
      * @returns {Promise<boolean>} true if the bot moved away, false otherwise.
      **/
+    if (!Number.isFinite(distance) || distance <= 0 || !entity?.position || !bot.entity?.position) {
+        log(bot, 'Moving away needs an entity to move away from and a positive distance.');
+        return false;
+    }
     // Measured from where the entity is to the middle of a cell, not from the cell the entity's feet are in:
     // on a dirt path, farmland or a slab the feet are in the block's own cell and the search starts one above
     // it, so an inverted GoalFollow counted the bot as already away, and it never moved.
@@ -4826,6 +4867,13 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
     goal.hasChanged = () => false;
     bot.pathfinder.setMovements(new pf.Movements(bot));
     await bot.pathfinder.goto(goal);
+    // Confirm the bot got away before claiming success, by asking the goal of the cell the bot is in, so that
+    // the two can't disagree (on a climb out of reach, say, which the goal takes as away).
+    const end = bot.entity.position.floored();
+    if (!goal.isEnd(end)) {
+        log(bot, `Moved away only ${apart(end).toFixed(1)} of ${distance} blocks from the target.`);
+        return false;
+    }
     return true;
 }
 
@@ -4879,7 +4927,9 @@ export async function avoidEnemies(bot, distance=16, max_seconds=-1) {
         while (enemy && !bot.interrupt_code) {
             if (max_seconds > 0 && Date.now() - start > max_seconds * 1000) {
                 bot.pathfinder.stop?.();
-                log(bot, `Could not get ${distance} away from the ${enemy.name} in ${max_seconds} seconds.`);
+                // Say how far off the nearest one is, so a near miss reads as one, not as a bot that never moved.
+                const away = bot.entity.position.distanceTo(enemy.position).toFixed(1);
+                log(bot, `Could not get ${distance} away from the ${enemy.name} in ${max_seconds} seconds; it is ${away} away.`);
                 return false;
             }
             const follow = new pf.goals.GoalFollow(enemy, distance + 1);
@@ -4965,7 +5015,7 @@ export async function useDoor(bot, door_pos=null) {
     if (!door_pos) {
         // One search for every kind of door at once, which also finds the nearest door, not the nearest of
         // the first kind listed. A search per kind scanned the area once for each of them.
-        door_pos = world.getNearestBlocks(bot, mc.HAND_OPENED_DOORS, 16, 1)[0]?.position;
+        door_pos = world.getNearestBlocks(bot, mc.getHandOpenedDoors(), 16, 1)[0]?.position;
     } else {
         door_pos = Vec3(door_pos.x, door_pos.y, door_pos.z);
     }

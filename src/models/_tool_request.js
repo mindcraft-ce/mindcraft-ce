@@ -4,6 +4,7 @@ import { markForCache } from './prompt_cache.js';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
 import { readFile, stat } from 'node:fs/promises';
 import { parseBuildingSnapshot, buildingSnapshotSummary } from '../agent/building_inspections.js';
+import { extractQwenFinalAnswer } from './gpt_utils.js';
 
 const defaults = {
     openai: 'gpt-5.4-mini', anthropic: 'claude-sonnet-4-6', google: 'gemini-2.5-flash',
@@ -199,7 +200,15 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
     if (!choice?.message) throw new Error('Provider returned no completion');
     if (choice.finish_reason === 'length') throw new Error('Tool response was truncated; increase the output token limit');
     if (choice.message.refusal) throw new Error(`Provider declined completion: ${choice.message.refusal}`);
-    const normalized = normalizeToolResponse(choice.message.content, choice.message.tool_calls);
-    if (nativeVision && choice.message.reasoning_content != null) for (const call of normalized[1]) call.reasoning_content = choice.message.reasoning_content;
+    // Qwen can leave its reasoning in <think> tags inside the content. Those tags are not an answer and
+    // must not reach the command parser, so the content is reduced to the final answer first. The separate
+    // reasoning_content field is kept on the calls: it is internal multi-turn state for providers that need
+    // it to carry a tool call across turns, and is never shown to the user or parsed as a command.
+    const content = provider.constructor.prefix === 'qwen'
+        ? extractQwenFinalAnswer(choice.message)
+        : choice.message.content;
+    const normalized = normalizeToolResponse(content, choice.message.tool_calls);
+    if (nativeVision && choice.message.reasoning_content != null)
+        for (const call of normalized[1]) call.reasoning_content = choice.message.reasoning_content;
     return normalized;
 }

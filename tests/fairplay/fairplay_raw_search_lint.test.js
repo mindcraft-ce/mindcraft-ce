@@ -37,11 +37,6 @@ const ALLOWED = [
     },
     {
         file: 'src/agent/library/skills.js',
-        line: 'if (!bot.entities[nearest.id]) pickedUp++;',
-        why: 'Confirms that a dropped item the bot just walked onto is gone. It learns nothing about where anything is.',
-    },
-    {
-        file: 'src/agent/library/skills.js',
         line: 'if (bot.entities[nearest.id]) {',
         why: 'The same check before the last half step to an item the bot found through world.*: is it still there.',
     },
@@ -113,7 +108,7 @@ test('nothing outside the fair-play boundary searches the raw world', () => {
         readFileSync(file, 'utf8').split('\n').forEach((text, index) => {
             const line = text.trim();
             if (line.startsWith('//') || line.startsWith('*')) return; // comments and doc examples
-            if (line.includes('worldQueries()')) return; // world.js asking the provider: the fair route
+            if (line.includes('worldQueries(bot)')) return; // world.js asking the bot's world queries: the fair route
             for (const [pattern, what] of file.startsWith(TOOLS) ? [...RAW_SEARCH, ...RAW_IN_TOOLS] : RAW_SEARCH) {
                 if (!pattern.test(line)) continue;
                 const allowed = ALLOWED.find(a => a.file === file && a.line === line);
@@ -124,6 +119,19 @@ test('nothing outside the fair-play boundary searches the raw world', () => {
     }
     assert.deepEqual(found, [], 'Use world.* instead (see docs/fair-play.md), or add the line to ALLOWED with a reason:\n' + found.join('\n'));
     assert.deepEqual(ALLOWED.filter(a => !used.has(a)).map(a => a.line), [], 'these ALLOWED entries no longer match anything; remove them');
+});
+
+test('the world queries are always asked for a bot', () => {
+    // Each bot has its own. Asked for no bot they are the raw ones, whatever fair play answers for the bot.
+    const found = [];
+    for (const file of sourceFiles(ROOT)) {
+        readFileSync(file, 'utf8').split('\n').forEach((text, index) => {
+            const line = text.trim();
+            if (line.startsWith('//') || line.startsWith('*')) return;
+            if (/\bworldQueries\(\s*\)/.test(line) && !line.startsWith('export function')) found.push(`${file}:${index + 1}: ${line}`);
+        });
+    }
+    assert.deepEqual(found, [], 'Pass the bot: worldQueries(bot)\n' + found.join('\n'));
 });
 
 test('every allowed raw read says why', () => {

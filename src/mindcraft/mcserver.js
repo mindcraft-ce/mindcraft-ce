@@ -2,11 +2,15 @@ import net from 'net';
 import { resolveSrv } from 'dns/promises';
 import mc from 'minecraft-protocol';
 
+// How long the server in the settings has to answer. The limit covers looking up its name, connecting and its
+// reply, so a distant or busy server needs seconds. One that answers, or refuses the connection, ends the wait at once.
+const SERVER_PING_TIMEOUT_MS = 5000;
+
 /**
  * Pings a Minecraft server and returns its advertised metadata.
  * @param {string} ip - The IP address to scan.
  * @param {number} port - The port to check.
- * @param {number} timeout - The connection timeout in ms.
+ * @param {number} timeout - How long the server has to answer in ms, from when the connection to it is begun.
  * @param {boolean} verbose - Whether to print output on connection errors.
  * @returns {Promise<Object|null>}
  */
@@ -14,6 +18,7 @@ export function serverInfo(ip, port, timeout = 1000, verbose = false) {
     return new Promise((resolve) => {
         let settled = false;
         let pingClient;
+        let timeoutId;
         const finish = (value) => {
             if (settled) return;
             settled = true;
@@ -23,14 +28,15 @@ export function serverInfo(ip, port, timeout = 1000, verbose = false) {
             resolve(value);
         };
 
-        const timeoutId = setTimeout(() => {
-            if (verbose)
-                console.error(`Timeout pinging server ${ip}:${port}`);
-            finish(null);
-        }, timeout);
-
         const connect = (client) => {
             pingClient = client;
+            // The clock starts here, not before mc.ping: the first ping of a process builds the protocol's tables
+            // first, which can take seconds on a slow or busy machine, and is no fault of the server's.
+            timeoutId = setTimeout(() => {
+                if (verbose)
+                    console.error(`Timeout pinging server ${ip}:${port}`);
+                finish(null);
+            }, timeout);
             const openSocket = (host, targetPort) => {
                 if (!settled)
                     client.setSocket(net.createConnection({ host, port: targetPort }));
@@ -51,7 +57,9 @@ export function serverInfo(ip, port, timeout = 1000, verbose = false) {
             host: ip,
             port,
             closeTimeout: timeout,
-            noPongTimeout: timeout,
+            // A server that has said what it is but never answers the ping after it (which only times the
+            // connection) is still found: that wait ends well before the limit on the whole.
+            noPongTimeout: Math.min(timeout / 2, 1000),
             connect,
         }, (err, response) => {
             if (settled) return;
@@ -182,7 +190,7 @@ export async function getServer(host, port, version) {
             throw new Error('No server found on LAN.');
     }
     else {
-        server = await serverInfo(host, port, 1000, true);
+        server = await serverInfo(host, port, SERVER_PING_TIMEOUT_MS, true);
     }
 
     if (server == null)

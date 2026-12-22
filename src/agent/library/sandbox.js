@@ -11,7 +11,8 @@
 //   end, quit, connect                 - connection control
 //   emit, _events, _eventsCount, listeners, rawListeners, removeAllListeners, newListener
 //                                      - faking lifecycle events like 'kicked' or 'idle' or reaching listeners
-//                                        through the prototype confuses the agent; listening with on/once still works
+//                                        through the prototype confuses the agent. Registration for newListener and
+//                                        removeListener is blocked; removing an ordinary listener still works.
 //
 // tests/sandbox.test.js tries the known ways out. Run it after adding a plugin or a package.
 
@@ -91,7 +92,10 @@ export function makeSandbox(bot) {
     endowments.goals = membrane.wrap(load('mineflayer-pathfinder').goals);
     if (bot.version) endowments.mcData = membrane.wrap(load('minecraft-data')());
 
-    return { bot: membrane.wrap(bot), endowments, unwrap: membrane.unwrap };
+    // Error reporting only needs the original host error. A thrown function must never be
+    // handed back as a callable or cause a second exception while describing the first.
+    const unwrap = thrown => typeof thrown === 'function' ? 'a thrown function' : membrane.unwrap(thrown);
+    return { bot: membrane.wrap(bot), endowments, unwrap };
 }
 
 /** Just the wrapped bot, for tests. */

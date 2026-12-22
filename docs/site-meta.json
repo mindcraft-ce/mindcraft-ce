@@ -127,6 +127,14 @@
       "order": 79
     },
     {
+      "source": "framework.md",
+      "target": "framework.md",
+      "title": "The framework: how modules attach to an agent",
+      "description": "For contributors: the kernel, a module's manifest, and the points a module attaches at.",
+      "order": 80,
+      "nav_title": "Framework"
+    },
+    {
       "source": "andy.md",
       "target": "andy-models.md",
       "title": "Andy models",

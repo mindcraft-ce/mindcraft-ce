@@ -10,7 +10,8 @@ import minecraftData from 'minecraft-data';
 import * as world from '../src/agent/library/world.js';
 import * as skills from '../src/agent/library/skills.js';
 import { isBabyPiglin, isHarmless, isHostile, isNeutral, noteAggro } from '../src/agent/library/mobs.js';
-import { setWorldQueries } from '../src/agent/library/world_queries.js';
+import { WORLD_QUERIES } from '../src/agent/library/world_queries.js';
+import { answer } from './helpers/slots.js';
 import { setSettings } from '../src/agent/settings.js';
 import { initBot } from '../src/utils/mcdata.js';
 import rootSettings from '../settings.js';
@@ -177,7 +178,7 @@ test('ownAir reads the bot entity metadata and remembers death places', () => {
 
 // ---- combat helpers and fair-play entity queries -------------------------------------------------------
 
-test('archerInSight and flyersInSight query entities through world queries', t => {
+test('archerInSight and flyersInSight query entities through world queries', () => {
     const bot = {
         entity: { id: 1, position: new Vec3(0, 64, 0), eyeHeight: 1.62, height: 1.8 },
         entities: {
@@ -188,14 +189,13 @@ test('archerInSight and flyersInSight query entities through world queries', t =
         blockAt: () => ({ name: 'air', boundingBox: 'empty' }),
     };
     // A fair provider that only reveals the skeleton and the bot: the raw ghast must not show up.
-    setWorldQueries({ entities: bot => [
+    answer(bot, WORLD_QUERIES, { entities: bot => [
         bot.entities[1],
         { ...bot.entities[9], name: 'ghast_hidden' },
     ] });
-    t.after(() => setWorldQueries(null));
     assert.equal(skills.archerInSight(bot, 16), null, 'the hidden skeleton is not seen');
     assert.deepEqual(skills.flyersInSight(bot, 40), [], 'the hidden ghast is not seen');
-    setWorldQueries({ entities: bot => Object.values(bot.entities) });
+    answer(bot, WORLD_QUERIES, { entities: bot => Object.values(bot.entities) });
     assert.equal(skills.archerInSight(bot, 16)?.name, 'skeleton');
     assert.equal(skills.flyersInSight(bot, 40)[0]?.name, 'ghast');
 });
@@ -268,7 +268,8 @@ test('moveAwayFromEntity measures from the middle of a cell and supports several
     let goal = null;
     const bot = {
         output: '', registry: minecraftData('1.21.11'), entity: { position: new Vec3(0.5, 64, 0.5) },
-        pathfinder: { setMovements() {}, goto: g => { goal = g; return Promise.resolve(); } },
+        // The walk ends where the goal is met for both entities.
+        pathfinder: { setMovements() {}, goto: g => { goal = g; bot.entity.position = new Vec3(6.5, 64, 0.5); return Promise.resolve(); } },
     };
     const one = { position: new Vec3(1.5, 64, 0.5) };
     const two = { position: new Vec3(0.5, 64, 10.5) };

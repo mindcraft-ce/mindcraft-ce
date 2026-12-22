@@ -217,7 +217,8 @@ class MindServerProxy {
         if (typeof this.tools?.getToolDefinitions !== 'function') return [];
         const definitions = this.tools.getToolDefinitions(agent) || [];
         const legacy = new Map();
-        for (const command of this.commands?.getCommands?.() || []) {
+        // The agent's own list: what its modules added is on the page too.
+        for (const command of this.commands?.getCommands?.(agent) || []) {
             const name = String(command?.name ?? '').replace(/^!/, '');
             if (name) legacy.set(name, command);
         }
@@ -230,7 +231,7 @@ class MindServerProxy {
             const command = legacy.get(name);
             const action = typeof this.tools.isToolAction === 'function'
                 ? this.tools.isToolAction(agent, name)
-                : !!command && !!this.commands?.isAction?.(command.name ?? `!${name}`);
+                : !!command && !!this.commands?.isAction?.(command.name ?? `!${name}`, agent);
             const params = Object.entries(properties).map(([paramName, property]) => {
                 const prop = property && typeof property === 'object' ? property : {};
                 const original = command?.params?.[paramName] || {};
