@@ -253,7 +253,17 @@ export function createTrail({ scope, now = Date.now, canWalkStraight = () => tru
             // Time for a crumb: far enough along, a level up or down, or a door, ladder or water begins or ends.
             const kindChanged = kind !== previousKind;
             if (d >= spacing || Math.abs(p.y - here.y) >= 2 || (kindChanged && d > 1)) {
-                arrive(findJoin(p, here) ?? addCrumb(p, kind, t), t);
+                // A jump can land well past the spacing: a sprint with jumps covers four blocks in the air. Crumbs
+                // more than two join radii apart leave a gap a crossing walk goes through without joining, so the
+                // spot the jump left from gets one too, and the time is shared out by the distances.
+                const before = dist(tookOff, here);
+                if (d > 2 * joinRadius && before > 1) {
+                    const ms = travelMs, share = before / (before + dist(p, tookOff));
+                    travelMs = ms * share;
+                    arrive(findJoin(tookOff, here) ?? addCrumb(tookOff, previousKind, t), t);
+                    travelMs = ms * (1 - share);
+                }
+                arrive(findJoin(p, current) ?? addCrumb(p, kind, t), t);
                 checkedAt = p;
             } else if (kindChanged && kind !== 'walk' && here.kind === 'walk') {
                 here.kind = kind; // the crumb turned out to be in a doorway or at the foot of a ladder
