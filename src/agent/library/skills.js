@@ -2448,17 +2448,32 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         'powered_rail', 'activator_rail', 'tripwire_hook', 'tripwire', 'water_bucket', 'string'];
     if (!dont_move_for.includes(item_name) && (pos.distanceTo(targetBlock.position) < 1.1 || pos_above.distanceTo(targetBlock.position) < 1.1)) {
         // too close
-        let goal = new pf.goals.GoalNear(targetBlock.position.x, targetBlock.position.y, targetBlock.position.z, 2);
-        let inverted_goal = new pf.goals.GoalInvert(goal);
+        // The step back is on foot, and changes nothing on its way. Left to itself the pathfinder also builds with
+        // the dirt and cobblestone in the bag and digs through what is in its way: a block nobody asked for beside
+        // the spot, or a hole in the wall of the bot's own shelter.
+        const stepBack = new pf.Movements(bot);
+        stepBack.canDig = false;
+        stepBack.scafoldingBlocks = [];
+        stepBack.allow1by1towers = false;
+        // Two blocks off where there is room for it. In a small room, any column beside the spot.
+        const spot = targetBlock.position;
+        const wellClear = new pf.goals.GoalInvert(new pf.goals.GoalNear(spot.x, spot.y, spot.z, 2));
+        const beside = new pf.goals.GoalInvert(new pf.goals.GoalXZ(spot.x, spot.z));
         const putBack = keepMovements(bot);
-        bot.pathfinder.setMovements(new pf.Movements(bot));
+        bot.pathfinder.setMovements(stepBack);
         // With no way to step back, the block can't go in: say so like any other placement that can't be
         // made. A stop during the walk still stops the skill.
         try {
-            await bot.pathfinder.goto(inverted_goal);
+            try {
+                await bot.pathfinder.goto(wellClear);
+            } catch (err) {
+                assertActionOwner(bot);
+                if (bot.interrupt_code) throw err;
+                await bot.pathfinder.goto(beside);
+            }
         } catch (err) {
             assertActionOwner(bot);
-            log(bot, `Cannot place ${blockType} at ${targetBlock.position}: could not step back from the spot (${err.message}).`);
+            log(bot, `Cannot place ${blockType} at ${targetBlock.position}: could not step back from the spot without digging or building (${err.message}).`);
             return false;
         } finally {
             putBack();
