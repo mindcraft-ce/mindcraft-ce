@@ -293,7 +293,8 @@ export class Agent {
     shutUp() {
         this.agentSystem?.cancelTask();
         this.shut_up = true;
-        if (selfPrompterOf(this).isActive()) {
+        // A paused goal too, and before the conversations end: their end is what starts a paused goal again.
+        if (!selfPrompterOf(this).isStopped()) {
             selfPrompterOf(this).stop(false);
         }
         convoManager.endAllConversations();

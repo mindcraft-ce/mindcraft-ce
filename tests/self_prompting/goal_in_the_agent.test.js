@@ -6,7 +6,9 @@ import { Vec3 } from 'vec3';
 import rootSettings from '../../settings.js';
 import { setSettings } from '../../src/agent/settings.js';
 import { Agent } from '../../src/agent/agent.js';
+import { getCommand } from '../../src/agent/commands/index.js';
 import { COMMANDS } from '../../src/agent/commands/points.js';
+import convoManager from '../../src/agent/conversation.js';
 import { kernelOf, runAlone } from '../../src/agent/framework/index.js';
 import { selfPrompting } from '../../src/agent/self_prompting/index.js';
 
@@ -71,4 +73,48 @@ test('a goal\'s turn ends too when the module goes while its message is still co
     agent.shut_up = true;
     assert.equal(calls, 0);
     assert.equal(prompter.loop_active, false);
+});
+
+/** Has the agent talk with another bot, Bob, with its goal waiting for the conversation to end. */
+function goalWaitingOnBob(t, agent, prompter) {
+    convoManager.convos = {};
+    convoManager.activeConversation = null;
+    convoManager.initAgent(agent);
+    convoManager.updateAgents([{ name: 'Andy', in_game: true }, { name: 'Bob', in_game: true }]);
+    t.after(() => {
+        for (const convo of Object.values(convoManager.convos)) convo.clearTimer();
+        convoManager._stopMonitor();
+        convoManager.convos = {};
+        convoManager.activeConversation = null;
+        convoManager.updateAgents([]);
+    });
+    convoManager.startConversationFromOtherBot('Bob');
+    prompter.setPromptPaused('gather wood');
+}
+
+/** Lets what waits on settled promises run, which mocked timers do not hold back. */
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('!stfu stops a goal that waits for a conversation, which would start again once the conversation ends', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+    const { agent, prompter } = agentWithGoals(t);
+    agent.handleMessage = () => new Promise(() => {});
+    goalWaitingOnBob(t, agent, prompter);
+    await getCommand('!stfu', agent).perform(agent);
+    assert.equal(prompter.isStopped(), true);
+    t.mock.timers.tick(6000);
+    await settle();
+    assert.equal(prompter.isStopped(), true, 'nor is it started again after the conversation');
+    assert.equal(prompter.loop_active, false);
+});
+
+test('a goal that waits for a conversation is taken up again once the conversation ends by itself', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+    const { agent, prompter } = agentWithGoals(t);
+    agent.handleMessage = () => new Promise(() => {});
+    goalWaitingOnBob(t, agent, prompter);
+    convoManager.endConversation('Bob');
+    t.mock.timers.tick(6000);
+    await settle();
+    assert.equal(prompter.isActive(), true);
 });
