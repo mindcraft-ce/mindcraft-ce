@@ -22,7 +22,9 @@ test('cancelling an in-flight Andy sendRequest propagates abort without retrying
     assert.equal(calls, 1);
 });
 
-test('cancelling Andy sendRequest during retry backoff aborts the wait immediately', async t => {
+test('cancelling Andy sendRequest during retry backoff aborts the wait immediately', { timeout: 30_000 }, async t => {
+    // The backoff never runs out by itself, so only the cancel can end it, however slow the machine is.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const provider = new Andy('auto', 'https://andy.example.test');
     const controller = new AbortController();
     const reason = new Error('Cancelled during backoff');
