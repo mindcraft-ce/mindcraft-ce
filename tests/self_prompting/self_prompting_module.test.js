@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { kernelOf, runAlone } from '../../src/agent/framework/index.js';
-import { getCommand, getCommands, isAction, parseCommandMessage, truncCommandMessage } from '../../src/agent/commands/index.js';
+import { getCommand, getCommandDocs, getCommands, isAction, parseCommandMessage, truncCommandMessage } from '../../src/agent/commands/index.js';
 import convoManager from '../../src/agent/conversation.js';
 import { selfPrompting } from '../../src/agent/self_prompting/index.js';
 import { NO_SELF_PROMPTING, selfPrompterOf } from '../../src/agent/self_prompting/points.js';
@@ -69,6 +69,8 @@ test('blocked_actions cannot take !goal from the agent, and can take !endGoal', 
     t.after(() => kernelOf(agent)?.dispose());
     assert.ok(getCommand('!goal', agent));
     assert.equal(getCommand('!endGoal', agent), undefined);
+    assert.match(getCommandDocs(agent), /^!goal: /m);
+    assert.doesNotMatch(getCommandDocs(agent), /^!endGoal: /m);
 });
 
 test('!goal sets the goal through the module, and !endGoal stops it', async t => {
