@@ -255,7 +255,8 @@ class ConversationManager {
 
         // check if any convo is active besides the sender
         if (this.inConversation() && !this.inConversation(sender)) {
-            this.sendToBot(sender, `I'm talking to someone else, try again later. !endConversation("${sender}")`, false, false);
+            // Sent past sendToBot, which keeps silent to a bot turned away before and minds the conversation under way.
+            this._sendEnding(sender, "I'm talking to someone else, try again later.");
             this.endConversation(sender);
             return;
         }

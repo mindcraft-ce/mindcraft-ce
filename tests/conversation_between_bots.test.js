@@ -154,3 +154,40 @@ test('a bot whose partner goes away is told once, and does not wait on it', asyn
     await assertOver(talk);
 });
 
+test('a bot in a conversation turns a third one away, each time it asks, and goes on with its own', async t => {
+    const talk = await startTalk(t, { Andy: { replies: ['Hello Bob.'] }, Bob: {}, Carl: {} });
+    await talk.Bob.run('!startConversation', 'Andy', 'Hello Andy.');
+    await talk.pass(1000);
+    await talk.Bob.keepBusy('action:collectBlocks'); // Bob takes his time, and Andy waits
+    for (let time = 1; time <= 2; time++) {
+        await talk.Carl.run('!startConversation', 'Andy', 'Hi, it is Carl.');
+        await talk.pass(500);
+        const carl = await talk.Carl.state();
+        assert.deepEqual(carl.talkingTo, [], `Carl is told the ${time === 1 ? 'first' : 'second'} time`);
+        assert.equal(carl.history.filter(line => /ended.*talking to someone else/.test(line)).length, time);
+        assert.equal(carl.calls.length, 0);
+    }
+    assert.deepEqual((await talk.Andy.state()).talkingTo, ['Bob']);
+});
+
+test('a bot goes on waiting for the one it talks to after it turned a third one away', async t => {
+    const talk = await startTalk(t, { Andy: { replies: ['Bob?'] }, Bob: {}, Carl: {} });
+    await talk.Bob.keepBusy('action:collectBlocks');
+    await talk.Andy.run('!startConversation', 'Bob', 'Hello Bob.');
+    await talk.pass(1000);
+    await talk.Carl.run('!startConversation', 'Andy', 'Hi, it is Carl.');
+    await talk.pass(33000, 500);
+    assert.match((await talk.Andy.state()).calls.at(-1)?.about ?? 'not asked', /Bob hasn't responded in 30 seconds/);
+});
+
+test('turning a third bot away does not make a bot wait for an answer from the one it talks to', async t => {
+    const talk = await startTalk(t, { Andy: { mode: 'text', settings: { max_commands: 1 }, replies: ['\t'] }, Bob: {}, Carl: {} });
+    await talk.Bob.run('!startConversation', 'Andy', 'Wait here until I call.');
+    await talk.pass(1000);
+    await talk.Bob.keepBusy('action:collectBlocks');
+    const before = await asked(talk.Andy);
+    await talk.Carl.run('!startConversation', 'Andy', 'Hi, it is Carl.');
+    await talk.pass(40000, 500);
+    assert.equal(await asked(talk.Andy), before);
+});
+

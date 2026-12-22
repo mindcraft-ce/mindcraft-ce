@@ -127,6 +127,8 @@ text commands, or a Brain on either side.
 - **An ending asks no model anything.** The other bot finds it in its history, a Brain in its own, with the last
   words said. A goodbye is not answered, so two bots can't go on saying goodbye, and work one asked of the other
   goes on. A goal paused for the conversation is taken up again.
+- **A third bot that asks for a conversation is turned away,** each time it asks, by an ending with the words "I'm
+  talking to someone else, try again later."
 - **A bot that waits for an answer** and has nothing to do is told so after 30 seconds, then after 60, 120 and so
   on, for as long as the conversation lasts.
 - **A partner that leaves the game** ends the conversation after ten seconds, and the bot is told once.
