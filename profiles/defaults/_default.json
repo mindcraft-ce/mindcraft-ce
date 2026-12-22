@@ -96,7 +96,7 @@
         [
             {"role": "user", "content": "bobby: Craft a plank"},
             {"role": "assistant", "content": "Okay! !craftable"},
-            {"role": "system", "content": "CRAFTABLE_ITEMS\n- spruce_planks\n- spruce_wood\n- ladder"},
+            {"role": "system", "content": "CRAFTABLE_ITEMS (3):\n- ladder\n- spruce_planks\n- spruce_wood"},
             {"role": "assistant", "content": "!craftRecipe(\"spruce_planks\", 1)"},
             {"role": "system", "content": "Code Output:\nYou have crafted 4 spruce_planks.\nCode execution finished successfully."},
             {"role": "assistant", "content": "I've crafted 4 spruce planks!"}
