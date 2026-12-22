@@ -3,8 +3,11 @@ import { actionContext, assertActionOwner, cancellable } from '../action_context
 import { toolResult } from '../tool_result.js';
 
 const failures = new WeakMap();
-const counts = bot => Object.fromEntries(bot.inventory.items().map(i => [i.name,
-    bot.inventory.items().filter(x => x.name === i.name).reduce((sum, x) => sum + x.count, 0)]));
+const counts = bot => {
+    const out = {};
+    for (const item of bot.inventory.items()) out[item.name] = (out[item.name] ?? 0) + item.count;
+    return out;
+};
 
 export function blockTypes(type) {
     const types = new Set([type]);
