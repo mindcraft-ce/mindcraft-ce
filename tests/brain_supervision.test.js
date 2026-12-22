@@ -127,6 +127,25 @@ test('an RP completion generated before stop is never delivered afterwards',asyn
     await system.handleMessage('Player','stop');finish('Old completion.');await pending;
     assert.deepEqual(said.map(s=>s[1]),['Stopped.']);
 });
+test('a Brain that only stops the task is asked what comes next, so a change of mind gets its new job',async t=>{
+    const {system,counts}=setup(t,[turn(call('stopTask'),call('removeGoal',{name:'stone'})),turn(call('directTask',{objective:'Craft a chest'}))]);
+    const started=[];let finish;
+    system.task.performTask=objective=>{started.push(objective);return new Promise(resolve=>{finish=resolve;});};
+    const cancel=system.task.cancelTask.bind(system.task);
+    system.task.cancelTask=()=>{cancel();finish({work_done:false});};
+    system.brain.goals.addGoal('stone','Mine sixty stone');
+    await system.startDirective({objective:'Mine sixty stone'},'Player');
+    await system.handleMessage('Player','Forget the stone. Craft a chest.');
+    assert.deepEqual(started,['Mine sixty stone','Craft a chest']);
+    assert.equal(system.currentDirective.objective,'Craft a chest');assert.equal(counts().brainCalls,2);
+});
+test('a Brain that stops the task and answers the player in one reply is not asked again',async t=>{
+    const {system,said,counts}=setup(t,[turn(call('stopTask'),call('say',{message:'Stopped mining.'}))]);
+    system.task.performTask=()=>new Promise(()=>{});
+    await system.startDirective({objective:'Mine sixty stone'},'Player');
+    await system.handleMessage('Player','That is enough stone, thanks.');
+    assert.equal(system.currentDirective,null);assert.equal(counts().brainCalls,1);assert.deepEqual(said.map(s=>s[1]),['Stopped mining.']);
+});
 test('near-identical instructions become context while a task is running',async t=>{
     const {system,agent}=setup(t);let finish;
     system.task.performTask=()=>new Promise(resolve=>{finish=resolve;});

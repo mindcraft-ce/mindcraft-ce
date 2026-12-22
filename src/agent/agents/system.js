@@ -105,7 +105,9 @@ export class AgentSystem {
                 let result;
                 try {
                     result=await this.apply(call,source,interrupted);
-                    if(['directTask','injectNote','stopTask','say','wait'].includes(call.name)) terminal=true;
+                    // stopTask alone does not end the turn: a Brain that stops the work and then waits to be told it
+                    // stopped has not yet given the job that takes its place.
+                    if(['directTask','injectNote','say','wait'].includes(call.name)) terminal=true;
                 } catch(error) {result=`Error: ${error.message}`;errorText=result;}
                 this.brain.recordToolResult(call,result);
             }
