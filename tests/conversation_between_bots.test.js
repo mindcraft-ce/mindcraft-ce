@@ -191,3 +191,16 @@ test('turning a third bot away does not make a bot wait for an answer from the o
     assert.equal(await asked(talk.Andy), before);
 });
 
+test('a bot that comes back knowing nothing of the conversation it is in goes on with its goal once that ends', async t => {
+    const talk = await startTalk(t, { Andy: {}, Bob: { replies: [...WORKS, 'Yes.', ...WORKS] } });
+    await talk.Bob.run('!goal', 'build a house');
+    await talk.pass(100);
+    // Andy goes on with a conversation that Bob, started again without his memory, never saw begin.
+    await talk.Bob.hear('Andy', { message: 'Still there?', start: false, end: false });
+    await talk.pass(1000);
+    assert.deepEqual([await promptedByGoal(talk.Bob), (await talk.Bob.state()).talkingTo], [1, ['Andy']]);
+    await talk.Bob.hear('Andy', { message: '!endConversation("Bob")', start: false, end: true });
+    await talk.pass(6000);
+    assert.equal(await promptedByGoal(talk.Bob), 2);
+});
+

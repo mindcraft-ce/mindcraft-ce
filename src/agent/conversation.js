@@ -261,10 +261,11 @@ class ConversationManager {
             return;
         }
 
-        if (received.start) {
+        if (received.start)
             convo.reset();
+        // A message can also come from the middle of a conversation this bot knows nothing of, having restarted.
+        if (received.start || this.activeConversation !== convo)
             this.startConversationFromOtherBot(sender);
-        }
 
         this._clearMonitorTimeouts();
         convo.clearTimer();
