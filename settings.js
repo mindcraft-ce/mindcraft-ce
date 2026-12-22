@@ -148,6 +148,11 @@ const settings = {
     // remembers as well as what it sees. It records only what was in view either way. See docs/world-memory.md.
     "world_memory": false,
 
+    // Modules of your own, by name, set up after the built-in ones in the order listed. Each name is looked for
+    // in the extra_modules/ folder at the repository's root (not committed): extra_modules/<name>/index.js or
+    // extra_modules/<name>.js. Names only, never paths. See docs/framework.md.
+    "extra_modules": [],
+
     // Allows generated executable code (newAction/executeCode/augments) with host access.
     // Ordinary mining, crafting and building tools work while this is false.
     "allow_insecure_coding": false,

@@ -8,6 +8,7 @@ Thanks for helping improve Mindcraft CE. We are generally more responsive to pul
 - Keep changes focused. Update or add tests where behaviour changes, and run `npm test`.
 - Generated code is sandboxed and disabled by default (`allow_insecure_coding: false`); keep it that way unless your change specifically concerns generated code.
 - Never commit `keys.json`, local profiles with credentials, bot data under `bots/`, or live test worlds.
+- A feature that can be turned on or left off (world memory, fair play) is a module: a folder under `src/agent/` with a manifest, listed in `src/agent/modules.js` and set up through a small kernel instead of edits to `agent.js`. See [docs/framework.md](docs/framework.md) before adding one or attaching to an agent.
 - Patches live in `patches/` and are applied automatically by `npm install` / `npm ci` through `patches/apply.js`. To add one, edit the local module and run `npx patch-package [package-name]`, then update [patches/README.md](patches/README.md).
 - AI-generated code is allowed, but please vet it carefully. Submitting large amounts of unreviewed code or documentation harms development.
 

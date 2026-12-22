@@ -51,7 +51,9 @@ test('every kind of loop gets the check at the top of its body', () => {
     ].join('\n');
     const guarded = guardLoops(body);
     assert.equal(count(guarded, LOOP_CHECK), 6);
-    for (const line of guarded.split('\n')) assert.match(line, /\{ if \(bot\.interrupt_code\) return;/);
+    // The capture and the block's opening share the first line; the block closes on a line of its own after
+    // the last, so the closing line is not one of the loop lines.
+    for (const line of guarded.split('\n').slice(0, -1)) assert.match(line, /\{ if \(__mc_bot\.interrupt_code\) return;/);
 });
 
 test('a loop body without braces gets them, and the code still means the same', async () => {
@@ -78,7 +80,8 @@ return hits + inner();`;
 test('the checks go on the lines the loops are on, so line numbers still match', () => {
     const body = 'const a = 1;\nwhile (a) {\n    break;\n}\nfor (const x of [1])\n    log(x);\nreturn a;';
     const guarded = guardLoops(body);
-    assert.equal(guarded.split('\n').length, body.split('\n').length);
+    // The model's code goes in a block of its own, which closes on a line after the last, so one line more.
+    assert.equal(guarded.split('\n').length, body.split('\n').length + 1);
     assert.equal(guardLoops('const s = "while (true) {}"; // for (;;) {}'), 'const s = "while (true) {}"; // for (;;) {}',
         'loops in strings and comments are not loops');
 });
@@ -182,5 +185,46 @@ test('a generated augment gets the checks in the code it runs', async () => {
     let written;
     coder._register = (_name, _description, _parameters, source) => { written = source; return { name: 'spin' }; };
     await coder.generateAugment({ augment_name: 'spin', description: 'Spins.', parameters: [], task_context: '' });
-    assert.match(written, /while \(true\) \{ if \(bot\.interrupt_code\) return;/);
+    assert.match(written, /while \(true\) \{ if \(__mc_bot\.interrupt_code\) return;/);
+});
+
+test('a loop guard does not break code that declares its own bot inside a loop', () => {
+    // Generated code can shadow `bot` with a local of the same name. Before the capture, the check at the
+    // top of the loop body read that local, which is in its temporal dead zone until its declaration runs,
+    // and threw "Cannot access 'bot' before initialization" even when interruption was false. The check now
+    // reads a capture taken at the top of the function, so the local never interferes.
+    const guarded = guardLoops('for (const item of [1]) { const bot = { value: item }; return bot.value; }');
+    const run = new Function('bot', `return (async () => {\n${guarded}\n})();`);
+    assert.equal(run.constructor.length, 1);
+    // The code runs and returns the value, with no ReferenceError, whether or not the bot is stopped.
+    return run({ interrupt_code: false }).then(value => {
+        assert.equal(value, 1, 'the loop ran as written');
+        // And when the bot IS stopped, the guard still ends the loop rather than running the body.
+        const stopped = { get interrupt_code() { return true; } };
+        return run(stopped).then(ended => {
+            assert.equal(ended, undefined, 'the stopped loop left its function');
+        });
+    });
+});
+
+// The executor's and an augment's wrapper: the body runs in a function of its own inside one that takes `bot`.
+const runWrapped = (body, bot) =>
+    new Function('bot', 'agent', `return (async () => {\n${guardLoops(body)}\n})();`)(bot, { bot });
+
+test('a body that starts with its own bot and has a loop still runs', async () => {
+    // The capture is taken outside the model's code, so a `bot` the code declares at its top level is in the
+    // code's own block and does not put the capture in its temporal dead zone. Before the fix the capture was
+    // prepended to the first line, ahead of the code's own `const bot`, and read it before it existed.
+    const body = 'const bot = agent.bot;\nlet n = 0;\nfor (let i = 0; i < 3; i++) { n++; }\nreturn n;';
+    assert.equal(await runWrapped(body, { interrupt_code: false }), 3);
+});
+
+test('a stopped bot still leaves that loop', async () => {
+    const body = 'const bot = agent.bot;\nlet n = 0;\nwhile (true) { n++; }\nreturn n;';
+    assert.equal(await runWrapped(body, { interrupt_code: true }), undefined);
+});
+
+test('a bot declared inside a loop does not break the check', async () => {
+    const body = 'for (const item of [1]) { const bot = { value: item }; return bot.value; }';
+    assert.equal(await runWrapped(body, { interrupt_code: false }), 1);
 });

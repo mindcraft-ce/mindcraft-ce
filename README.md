@@ -435,6 +435,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for contributi
 
 While AI generated code is allowed, please vet it carefully. Submitting tons of sloppy code and documentation actively harms development.
 
+## Modules
+
+A feature that can be turned on or left off (world memory, fair play) is a module: a folder under `src/agent/` with a manifest, set up through a small kernel instead of edits to `agent.js`. See [docs/framework.md](docs/framework.md) for how one attaches, and how to run a module of your own from `extra_modules/`.
+
 ## Patches
 
 Some of the node modules that we depend on have bugs in them. Patches live in `patches/` and `npm install`/`npm ci` apply them automatically through `patches/apply.js`; every required patch must apply or the install fails. To add a patch, change your local node module file and run `npx patch-package [package-name]`. See [patches/README.md](patches/README.md) for what each patch covers.
