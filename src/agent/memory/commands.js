@@ -13,6 +13,7 @@ import settings from '../settings.js';
 import { topographyList } from '../commands/topography.js';
 import { terrainUnavailableMessage } from '../topography/service.js';
 import { STORE } from './handle.js';
+import { withLines } from '../turn/result.js';
 import { isCrop, isHerdAnimal, kindOf } from './kinds.js';
 
 export const ago = ms => {
@@ -163,10 +164,11 @@ export function namePlace(memory, here, name) {
 
 /** Adds any change notes not yet shown to an action's result, so the model hears of them once, in passing. */
 export function withNotes(result, memory) {
-    if (!memory || !result || typeof result !== 'object') return result;
+    if (!memory || result == null || (typeof result !== 'object' && typeof result !== 'string')) return result;
     const notes = memory.changes.fresh();
     if (!notes.length) return result;
-    const add = text => (typeof text === 'string' ? `${text}\n${notes.map(note => note.text).join('\n')}` : text);
+    const add = text => (typeof text === 'string' ? withLines(text, notes.map(note => note.text)) : text);
+    if (typeof result === 'string') return add(result);
     return { ...result, text: add(result.text), message: add(result.message) };
 }
 

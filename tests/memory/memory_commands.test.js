@@ -9,19 +9,23 @@ import path from 'node:path';
 import Vec3 from 'vec3';
 import { fixtureWorld, stubBot, NO_BUDGETS } from '../helpers/fixture_world.js';
 import { initModes } from '../../src/agent/modes.js';
-import { getCommand, isCommandHidden } from '../../src/agent/commands/index.js';
+import { getCommand, getCommandDocs, getCommands, isCommandHidden } from '../../src/agent/commands/index.js';
 import { topographyList } from '../../src/agent/commands/topography.js';
-import { setWorldQueries, worldQueries } from '../../src/agent/library/world_queries.js';
-import { installFairPlay } from '../../src/agent/fairplay/install.js';
+import { worldQueries } from '../../src/agent/library/world_queries.js';
+import { fairPlay, installFairPlay } from '../../src/agent/fairplay/install.js';
 import { SEARCH_HINT } from '../../src/agent/fairplay/commands.js';
+import { runTogether } from '../../src/agent/framework/index.js';
+import { MODULES } from '../../src/agent/modules.js';
 import { openMemory } from '../../src/agent/memory/store.js';
 import { scopeDir } from '../../src/agent/scope/files.js';
-import { installWorldMemory } from '../../src/agent/memory/install.js';
-import { namePlace, placesText, recallText, withNotes } from '../../src/agent/memory/commands.js';
+import { installWorldMemory, worldMemory } from '../../src/agent/memory/install.js';
+import { kernelFor, kernelOf } from '../../src/agent/framework/index.js';
+import { readByModel } from '../../src/agent/turn/result.js';
+import { memoryList, namePlace, placesText, recallText, withNotes } from '../../src/agent/memory/commands.js';
 import { recorderOf, storeOf } from '../../src/agent/memory/handle.js';
 
 // The handle's public keys: its parts, and the questions code outside memory asks (docs/world-memory.md).
-const HANDLE_KEYS = ['perception', 'scope', 'rules', 'withNotes', 'onPerception', 'save',
+const HANDLE_KEYS = ['perception', 'scope', 'rules', 'withNotes', 'save',
     'isOpen', 'dir', 'blockAt', 'seenOpen', 'tagOf', 'nearestBlocks', 'lookedAt', 'hasCells', 'eachCell',
     'contentsAt', 'thingsWithin', 'findItem', 'fieldsNear', 'viewTakenIn'];
 
@@ -121,6 +125,10 @@ test('a change note is added to an action result once, and never when there is n
     assert.equal(withNotes(result, memory), result, 'each note is passed on once');
     assert.equal(withNotes(result, null), result);
     assert.equal(withNotes('plain text', memory), 'plain text');
+    // A command's result is its words alone, and they get the note the same way.
+    const noticed = { changes: { fresh: () => [{ text: 'Noticed at a site near 20, 64, 2: Gone: chest 1.' }] } };
+    assert.equal(withNotes('You have reached the base.', noticed), 'You have reached the base.\nNoticed at a site near 20, 64, 2: Gone: chest 1.');
+    assert.equal(withNotes('', noticed), 'Noticed at a site near 20, 64, 2: Gone: chest 1.', 'a result with no words still carries the note');
 });
 
 /** A bot standing on a stone floor beside a chest, with a wall between it and some sand, and an agent round it. */
@@ -137,7 +145,7 @@ function standing(name, { worldIdentity, gameMode = 'survival', runAction = asyn
     bot.worldIdentity = worldIdentity;
     bot.chat = () => {};
     bot.entity.onGround = true;
-    const agent = { name, bot, openChat: () => {}, prompter: { profile: {}, getInitModes: () => ({}) }, actions: { runAction } };
+    const agent = { name, bot, blocked_actions: [], openChat: () => {}, prompter: { profile: {}, getInitModes: () => ({}) }, actions: { runAction } };
     initModes(agent);
     return { agent, bot };
 }
@@ -148,9 +156,8 @@ test('world_memory: true with fair play on: fair play sees with memory\'s eyes, 
     const memoryDir = mkdtempSync(path.join(tmpdir(), 'fair-memory-'));
     // Seeing all around: the chests are on different sides of the bot.
     const config = { fair_play: 'custom', fair_play_custom: { fov_degrees: 360 }, world_memory: true, host: 'localhost', port: 1 };
-    // As agent.js does: memory first, then fair play.
-    const memory = installWorldMemory(agent, { config, memoryDir, perceptionOptions: { ...NO_BUDGETS } });
-    const fair = installFairPlay(agent, { config, perceptionOptions: { ...NO_BUDGETS } });
+    // As at a start: the agent's modules are set up before any is told of the world the bot is in.
+    const [memory, fair] = runTogether(MODULES, agent, { config, memoryDir, perceptionOptions: { ...NO_BUDGETS } });
     try {
         assert.equal(memory.rules.fov_degrees, 360, 'memory records under fair play\'s rules');
         assert.equal(fair.perception, memory.perception, 'and fair play sees with memory\'s perception');
@@ -161,11 +168,13 @@ test('world_memory: true with fair play on: fair play sees with memory\'s eyes, 
         assert.equal(storeOf(agent).cells.read(8, 1, 0), null, 'the sand behind the wall was not seen');
 
         // The model's commands answer from it.
-        assert.equal(isCommandHidden(agent, '!recall'), false);
-        assert.match(getCommand('!recall').perform(agent, 'chest'), /^REMEMBERED chest \(nearest first\)\n- at 3, 1, 3/);
-        assert.match(getCommand('!recall').perform(agent, 'sand'), /^You don't remember any "sand"/);
-        assert.match(getCommand('!places').perform(agent), /an unnamed site near 0, 1, 0: chest 2/);
-        assert.equal(getCommand('!namePlace').perform(agent, 'hut'), 'This place is now called "hut".');
+        assert.ok(getCommands(agent).some(command => command.name === '!recall'), 'the agent has memory\'s commands');
+        assert.match(getCommand('!recall', agent).perform(agent, 'chest'), /^REMEMBERED chest \(nearest first\)\n- at 3, 1, 3/);
+        assert.match(getCommand('!recall', agent).perform(agent, 'sand'), /^You don't remember any "sand"/);
+        assert.match(getCommand('!places', agent).perform(agent), /an unnamed site near 0, 1, 0: chest 2/);
+        assert.equal(getCommand('!namePlace', agent).perform(agent, 'hut'), 'This place is now called "hut".');
+        assert.match(getCommandDocs(agent), /!recall: Ask what you remember/, 'and the model is told of them');
+        assert.equal(getCommand('!recall'), undefined, 'they are this agent\'s: an agent without memory has none');
 
         // A new dimension gets a memory of its own, and fair play its perception; the old one is saved on the way out.
         const before = fair.perception;
@@ -179,7 +188,6 @@ test('world_memory: true with fair play on: fair play sees with memory\'s eyes, 
         assert.equal(openMemory({ baseDir: memoryDir, scope: 'world:w1/overworld' }).places.byName('hut').id, 1);
     } finally {
         bot.emit('end');
-        setWorldQueries(null);
     }
 });
 
@@ -187,21 +195,21 @@ test('a search in vain and a change noticed both reach the model, each on a line
     let reply = 'done';
     const { agent, bot } = standing('Notes', { worldIdentity: 'w3', runAction: async () => ({ success: false, text: reply, message: reply }) });
     const config = { fair_play: 'strict', world_memory: true, host: 'localhost', port: 1 };
-    installWorldMemory(agent, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'notes-memory-')), perceptionOptions: { ...NO_BUDGETS } });
-    installFairPlay(agent, { config, perceptionOptions: { ...NO_BUDGETS } });
+    runTogether(MODULES, agent, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'notes-memory-')), perceptionOptions: { ...NO_BUDGETS } });
     try {
         // A note settled while the action ran (notes are worded and timed in memory_changes.test.js).
         const changes = storeOf(agent).changes;
         let waiting = [{ text: 'Noticed at a site near 3, 1, 3: Gone: chest 1.' }];
         changes.fresh = () => { const out = waiting; waiting = []; return out; };
         reply = 'Could not find any sand in 64 blocks.';
-        const result = await agent.actions.runAction('action:search', async () => {});
-        assert.deepEqual(result.message.split('\n'), ['Could not find any sand in 64 blocks.' + SEARCH_HINT, 'Noticed at a site near 3, 1, 3: Gone: chest 1.'],
+        // A mode acts first, and nobody reads its result: the note is not spent on it.
+        assert.equal((await agent.actions.runAction('mode:torch_placing', async () => {})).message, reply, 'an action\'s own result is left as it is');
+        const result = readByModel(agent, (await agent.actions.runAction('action:search', async () => {})).message);
+        assert.deepEqual(result.split('\n'), ['Could not find any sand in 64 blocks.' + SEARCH_HINT, 'Noticed at a site near 3, 1, 3: Gone: chest 1.'],
             'the sentence that points at !recall follows the search, and the note has a line of its own');
-        assert.equal((await agent.actions.runAction('action:search', async () => {})).message.split('\n').length, 1, 'a note is told once');
+        assert.equal(readByModel(agent, (await agent.actions.runAction('action:search', async () => {})).message).split('\n').length, 1, 'a note is told once');
     } finally {
         bot.emit('end');
-        setWorldQueries(null);
     }
 });
 
@@ -220,7 +228,7 @@ test('with fair play off, world_memory still records only what was in view, and 
         assert.equal(storeOf(agent).cells.read(3, 1, 3), 'chest');
         assert.equal(storeOf(agent).cells.read(-3, 1, -3), 'chest');
         assert.equal(storeOf(agent).cells.read(8, 1, 0), null, 'the sand behind the wall was not seen');
-        assert.match(getCommand('!recall').perform(agent, 'chest'), /^REMEMBERED chest \(nearest first\)/);
+        assert.match(getCommand('!recall', agent).perform(agent, 'chest'), /^REMEMBERED chest \(nearest first\)/);
 
         // Code outside memory asks the handle's questions, and finds no store or recorder to reach into.
         assert.deepEqual(Object.keys(handle).sort(), [...HANDLE_KEYS].sort(), 'the handle holds the documented keys and no others');
@@ -234,49 +242,112 @@ test('with fair play off, world_memory still records only what was in view, and 
 
         // Nothing of fair play: world.js answers as the stock bot does.
         assert.equal(agent.fairPlay, undefined);
-        assert.equal(worldQueries().blockAt(bot, new Vec3(8, 1, 0))?.name, 'sand', 'world.js still sees the sand');
-        assert.equal((await agent.actions.runAction('action:test', async () => {})).message, 'done');
+        assert.equal(worldQueries(bot).blockAt(bot, new Vec3(8, 1, 0))?.name, 'sand', 'world.js still sees the sand');
+        assert.equal(readByModel(agent, (await agent.actions.runAction('action:test', async () => {})).message), 'done');
     } finally {
         bot.emit('end');
-        setWorldQueries(null);
     }
 });
 
-test('what the bot saw since the last timed save is saved as the process ends, however it ends', () => {
-    // agent.js ends the process on a disconnect before memory's 'end' listener runs, and a stop ends it with no
-    // 'end' at all, so the last save is made on the process's own exit and stop signals.
-    const fakeProcess = () => Object.assign(new EventEmitter(), { pid: 4242, killed: [], kill(pid, signal) { this.killed.push([pid, signal]); } });
+test('every container the bot opens is recorded, in whichever world it is, and its openBlock is its own again after', async () => {
+    const { agent, bot } = standing('Opens', { worldIdentity: 'w9' });
+    const window = { inventoryStart: 27, containerItems: () => [{ name: 'bread', count: 5 }] };
+    const openBlock = () => Promise.resolve(window);
+    bot.openBlock = openBlock;
+    const config = { fair_play: 'off', world_memory: true, host: 'localhost', port: 1 };
+    const handle = installWorldMemory(agent, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'opens-memory-')), perceptionOptions: { ...NO_BUDGETS } });
+
+    assert.equal(await bot.openBlock({ position: new Vec3(3, 1, 3) }), window, 'the caller gets its window');
+    assert.deepEqual(handle.contentsAt(3, 1, 3).items, { bread: 5 });
+
+    // Another dimension has a recorder of its own, and the same one observer tells it.
+    bot.game.dimension = 'the_nether';
+    bot.emit('spawn');
+    assert.equal(handle.contentsAt(3, 1, 3), null, 'nothing is remembered of this world yet');
+    await bot.openBlock({ position: new Vec3(3, 1, 3) });
+    assert.deepEqual(handle.contentsAt(3, 1, 3).items, { bread: 5 });
+
+    kernelOf(agent).dispose();
+    assert.equal(bot.openBlock, openBlock, 'with memory taken off, the bot\'s method is as it was');
+});
+
+test('fair play set up after world memory has opened a world says so, and is not left half on', () => {
+    const { agent } = standing('Late', { worldIdentity: 'w8' });
+    const config = { fair_play: 'strict', world_memory: true, host: 'localhost', port: 1 };
+    const kernel = kernelFor(agent);
+    kernel.add(worldMemory, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'late-memory-')), perceptionOptions: { ...NO_BUDGETS } });
+    assert.throws(() => kernel.add(fairPlay, { config }), /"fair_play".*set the two up together/s);
+    assert.equal(agent.fairPlay, undefined);
+    assert.equal(worldQueries(agent.bot).blockAt(agent.bot, new Vec3(8, 1, 0))?.name, 'sand', 'world.js reads as the stock bot does');
+    kernel.dispose();
+});
+
+test('each is set up by itself, and the other is not brought along', () => {
+    const config = { fair_play: 'strict', world_memory: true, host: 'localhost', port: 1 };
+    const fairOnly = standing('FairOnly', { worldIdentity: 'w10' }).agent;
+    assert.ok(installFairPlay(fairOnly, { config, perceptionOptions: { ...NO_BUDGETS } }));
+    assert.equal(fairOnly.worldMemory, undefined, 'fair play set up by hand is fair play alone, whatever the settings say of memory');
+    assert.ok(fairOnly.fairPlay.perception, 'and it sees with a perception of its own');
+    // Memory added to a bot whose fair play already perceives this world is refused too, with both named.
+    assert.throws(() => installWorldMemory(fairOnly, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'second-memory-')), perceptionOptions: { ...NO_BUDGETS } }),
+        /"world_memory".*"fair_play" already does/s);
+    assert.equal(fairOnly.worldMemory, undefined);
+    kernelOf(fairOnly).dispose();
+
+    const memoryOnly = standing('MemoryOnly', { worldIdentity: 'w11' }).agent;
+    assert.ok(installWorldMemory(memoryOnly, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'only-memory-')), perceptionOptions: { ...NO_BUDGETS } }));
+    assert.equal(memoryOnly.fairPlay, undefined);
+    assert.equal(memoryOnly.worldMemory.rules.fov_degrees, 360, 'memory alone records under its own rules');
+    kernelOf(memoryOnly).dispose();
+});
+
+test('what the bot saw since the last timed save is saved at the end, however the agent ends', async () => {
+    // A lost connection ends the bot; a stop (cleanKill, a stop signal) ends the agent with no bot 'end' at all.
+    // The agent waits for its modules' end before it lets the process go, and memory makes its last save there.
     const config = { fair_play: 'off', world_memory: true, host: 'localhost', port: 1 };
     const savedPlace = (memoryDir, name) => openMemory({ baseDir: memoryDir, scope: 'world:w5/overworld' }).places.byName(name);
+    const endings = {
+        'the agent\'s end': agent => kernelOf(agent).end({ deadlineMs: 1000 }),
+        'the bot\'s end': agent => agent.bot.emit('end'),
+    };
 
-    for (const ending of ['exit', 'SIGINT', 'SIGTERM']) {
-        const { agent, bot } = standing(`Ends-${ending}`, { worldIdentity: 'w5' });
+    for (const [ending, end] of Object.entries(endings)) {
+        const { agent } = standing('Ends', { worldIdentity: 'w5' });
         const memoryDir = mkdtempSync(path.join(tmpdir(), 'exit-memory-'));
-        const proc = fakeProcess();
-        installWorldMemory(agent, { config, memoryDir, proc, saveEveryMs: 3_600_000, perceptionOptions: { ...NO_BUDGETS } });
+        installWorldMemory(agent, { config, memoryDir, saveEveryMs: 3_600_000, perceptionOptions: { ...NO_BUDGETS } });
         recorderOf(agent).tick({ budgetMs: Infinity });
-        getCommand('!namePlace').perform(agent, 'doorstep');
+        getCommand('!namePlace', agent).perform(agent, 'doorstep');
         assert.equal(savedPlace(memoryDir, 'doorstep'), null, 'nothing is on disk before the timer');
 
-        proc.emit(ending);
-        assert.equal(savedPlace(memoryDir, 'doorstep')?.name, 'doorstep', `saved on ${ending}`);
+        const ended = end(agent);
+        // The save is synchronous: it is whole by the time the end has been called. So it is made as well when
+        // nothing can be waited for, in a process that is going by itself (an uncaught error).
+        assert.equal(savedPlace(memoryDir, 'doorstep')?.name, 'doorstep', `saved at ${ending}`);
+        await ended;
         assert.equal(openMemory({ baseDir: memoryDir, scope: 'world:w5/overworld' }).cells.read(3, 1, 3), 'chest');
-        if (ending !== 'exit') {
-            assert.deepEqual(proc.killed, [[4242, ending]], 'the signal is raised again, so the process still ends by it');
-            assert.equal(proc.listenerCount(ending), 0, 'with nothing of memory left to catch it');
-        }
-        bot.emit('end');
-        assert.equal(proc.listenerCount('exit') + proc.listenerCount('SIGINT') + proc.listenerCount('SIGTERM'), 0,
-            'a bot that ends lets the process go');
+        kernelOf(agent).dispose();
     }
 });
 
-test('world_memory left out or false opens nothing, and its commands are hidden', () => {
+test('memory hooks nothing on the process: the agent\'s one exit is what waits for the last save', () => {
+    const { agent } = standing('NoHooks', { worldIdentity: 'w7' });
+    const before = ['exit', 'SIGINT', 'SIGTERM'].map(event => process.listenerCount(event));
+    installWorldMemory(agent, {
+        config: { fair_play: 'off', world_memory: true, host: 'localhost', port: 1 },
+        memoryDir: mkdtempSync(path.join(tmpdir(), 'no-hooks-memory-')), perceptionOptions: { ...NO_BUDGETS },
+    });
+    assert.deepEqual(['exit', 'SIGINT', 'SIGTERM'].map(event => process.listenerCount(event)), before);
+    kernelOf(agent).dispose();
+    assert.equal(agent.worldMemory, undefined, 'taken off the agent, memory leaves no handle on it');
+});
+
+test('world_memory left out or false opens nothing, and the agent has none of its commands', () => {
     const { agent, bot } = standing('Off', { worldIdentity: 'w4' });
     assert.equal(installWorldMemory(agent, { config: { host: 'localhost', port: 1 } }), null, 'off unless asked for');
     assert.equal(installWorldMemory(agent, { config: { world_memory: false, host: 'localhost', port: 1 } }), null);
     assert.equal(agent.worldMemory, undefined);
-    for (const name of ['!recall', '!places', '!namePlace']) assert.equal(isCommandHidden(agent, name), true, name);
+    for (const name of ['!recall', '!places', '!namePlace']) assert.equal(getCommand(name, agent), undefined, name);
+    assert.doesNotMatch(getCommandDocs(agent), /!recall|!places|!namePlace/, 'nor is the model told of them');
     bot.emit('end');
 });
 
@@ -291,9 +362,9 @@ test('memory commands say the bot is not in the world when it has no position', 
     try {
         for (const noPosition of [null, { id: 1 }]) {
             bot.entity = noPosition;
-            assert.equal(getCommand('!recall').perform(agent, 'chest'), 'You are not in the world right now.');
-            assert.equal(getCommand('!places').perform(agent), 'You are not in the world right now.');
-            assert.equal(getCommand('!namePlace').perform(agent, 'here'), 'You are not in the world right now.');
+            assert.equal(getCommand('!recall', agent).perform(agent, 'chest'), 'You are not in the world right now.');
+            assert.equal(getCommand('!places', agent).perform(agent), 'You are not in the world right now.');
+            assert.equal(getCommand('!namePlace', agent).perform(agent, 'here'), 'You are not in the world right now.');
         }
     } finally {
         bot.entity = entity;
@@ -307,7 +378,7 @@ test('!recall shows with the map off, and passes the map a spot when the map is 
     map.perform = (agent, x, z) => `the map at ${x}, ${z}`;
     try {
         const agent = name => ({ prompter: { profile: { cartography_enabled: name === 'on' } }, worldMemory: {}, bot: { entity: { position: { x: 0, y: 64, z: 0 } } } });
-        const recall = getCommand('!recall');
+        const recall = memoryList.find(command => command.name === '!recall');
         assert.equal(isCommandHidden(agent('off'), '!recall'), false, 'the map being off does not hide memory\'s command');
         assert.equal(isCommandHidden(agent('off'), '!overview'), true, 'it still hides the map\'s own');
         assert.equal(recall.perform(agent('on'), '120 -40'), 'the map at 120, -40');

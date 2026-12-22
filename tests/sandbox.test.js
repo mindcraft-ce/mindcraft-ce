@@ -34,6 +34,7 @@ function makeBot() {
     return bot;
 }
 
+const initialError = Error;
 lockdown();
 
 /** Runs the body of an async function as generated code. It gets `bot`, and returns what the body returns. */
@@ -91,6 +92,24 @@ test('the prototypes of host classes can not be changed', async () => {
     assert.equal(typeof goals.GoalNear.prototype.isEnd, 'function');
 });
 
+test('shared host constructors reject static changes and hide static setters', async () => {
+    const bot = makeBot();
+    const capture = EventEmitter.captureRejections;
+    const max = EventEmitter.defaultMaxListeners;
+    for (const body of [
+        `bot.constructor.captureRejections = !bot.constructor.captureRejections;`,
+        `bot.inventory.constructor.defaultMaxListeners = 0;`,
+        `Vec3.zero = new Vec3(0, 0, 0);`,
+        `Object.defineProperty(bot.entity.position.constructor, 'zero', { value: 0 });`,
+        `delete bot.constructor.defaultMaxListeners;`,
+    ]) await assert.rejects(run(bot, body), /read-only/);
+    const { result } = await run(bot, `return Object.getOwnPropertyDescriptor(bot.constructor, 'captureRejections').set;`);
+    assert.equal(result, undefined);
+    assert.equal(EventEmitter.captureRejections, capture);
+    assert.equal(EventEmitter.defaultMaxListeners, max);
+    assert.equal(Object.hasOwn(Vec3, 'zero'), false);
+});
+
 test('listeners, callbacks and objects given to the host do not get the real bot', async () => {
     const bot = makeBot();
     await run(bot, `${PLANT}
@@ -117,6 +136,19 @@ test('host constructors and the process stay out of reach', async () => {
         ]) { try { out.push(String(probe())); } catch (err) { out.push('threw'); } }
         return out;`);
     assert.deepEqual([...result], ['threw', 'threw', 'undefined', 'threw', 'threw', 'threw', 'threw', 'threw', 'threw']);
+});
+
+test('host-only values are refused and the host Error constructor maps to the shared one', async () => {
+    const bot = makeBot();
+    for (const value of [process, globalThis, Function, globalThis.eval]) {
+        bot.getValue = () => value;
+        await assert.rejects(run(bot, `return bot.getValue();`), /not available/);
+    }
+    for (const ctor of [initialError, Error]) {
+        bot.getValue = () => ctor;
+        const { result } = await run(bot, `return bot.getValue() === Error;`);
+        assert.equal(result, true);
+    }
 });
 
 test('built-in constructors reached through the bot still go through the membrane traps', async () => {
@@ -216,6 +248,32 @@ test('listener and event methods are blocked on the bot by every route', async (
     assert.equal(bot.listenerCount('kicked'), 1);
     bot.emit('kicked', 'real');
     assert.equal(fired, 1);
+});
+
+test('blocked host functions cannot be handed back as callbacks', async () => {
+    const bot = makeBot();
+    for (const body of [
+        `bot.on('messagestr', bot.inventory.emit);`,
+        `bot.once('tick', Object.getPrototypeOf(bot).removeAllListeners);`,
+        `bot.callback = bot.inventory.emit;`,
+        `bot.on('tick', bot.constructor.getEventListeners);`,
+    ]) await assert.rejects(run(bot, body), /not available/);
+    assert.equal(bot.listenerCount('messagestr'), 0);
+    assert.equal(bot.listenerCount('tick'), 0);
+    assert.equal(bot.callback, undefined);
+    const sandbox = makeSandbox(bot);
+    assert.equal(sandbox.unwrap(sandbox.bot.inventory.emit), 'a thrown function');
+});
+
+test('bot listener meta-events are unavailable through all registration methods', async () => {
+    const bot = makeBot();
+    for (const method of ['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']) {
+        for (const event of ['newListener', 'removeListener']) {
+            await assert.rejects(run(bot, `bot.inventory.${method}.call(bot, '${event}', () => {});`), /not available/);
+            assert.equal(bot.listenerCount(event), 0);
+        }
+    }
+    await assert.rejects(run(bot, `bot.on(new String('removeListener'), () => {});`), /event names/);
 });
 
 test('ordinary generated code still works through the membrane', async () => {

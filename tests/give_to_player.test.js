@@ -25,15 +25,20 @@ function makeBot({ playerPos = new Vec3(3, 64, 0), stacks = [{ name: 'dirt', cou
     bot.modes = { isOn: () => false, pause() {} };
     const slots = stacks.map((stack, slot) => ({ ...stack, slot, type: 3 }));
     bot.inventory = {
+        slots,
         items: () => slots.filter(Boolean),
         findInventoryItem: name => slots.find(item => item?.name === name) ?? null,
     };
+    // Nothing is worn: once the stacks are gone, discard looks at the equipment slots and finds them empty.
+    bot.supportFeature = () => false;
+    bot.getEquipmentDestSlot = () => 45;
     bot.lookAt = async () => {};
     bot.nextEntityId = 100;
     bot.tossed = [];
-    bot.toss = async (type, metadata, count) => {
-        const slot = slots.findIndex(item => item?.type === type);
-        assert.notEqual(slot, -1, 'toss has an item to throw');
+    // discard() throws a stack with bot.transfer, out of its own slot to outside the window (-999).
+    bot.transfer = async ({ sourceStart: slot, destStart, count }) => {
+        assert.equal(destStart, -999, 'the stack is thrown out of the window');
+        assert.ok(slots[slot], 'the transfer has an item to throw');
         const thrown = slots[slot];
         thrown.count -= count;
         if (thrown.count === 0) slots[slot] = null;

@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import Vec3 from 'vec3';
 import { attackEntity } from '../src/agent/library/skills.js';
-import { setWorldQueries } from '../src/agent/library/world_queries.js';
+import { WORLD_QUERIES } from '../src/agent/library/world_queries.js';
+import { answer } from './helpers/slots.js';
 import { guardBotActions, withAction } from '../src/agent/action_context.js';
 import { handBusy } from '../src/agent/hand.js';
 import settings from '../settings.js';
@@ -48,9 +49,8 @@ test('a mob seen as a stand-in is still alive: the bot shoots at it before it cl
     const target = zombie();
     const standIn = standInFor(target);
     let dead = false;
-    setWorldQueries({ entities: bot => (dead ? [bot.entity] : [bot.entity, standIn]) });
-    t.after(() => setWorldQueries(null));
     const bot = archerBot(target);
+    answer(bot, WORLD_QUERIES, { entities: bot => (dead ? [bot.entity] : [bot.entity, standIn]) });
     // the first arrow kills it: the server takes it away
     const loose = bot.deactivateItem;
     bot.deactivateItem = function () {
@@ -67,9 +67,8 @@ test('a mob seen as a stand-in is still alive: the bot shoots at it before it cl
 
 test('a mob out of view, still tracked by the server, is not claimed as killed', async t => {
     const target = zombie();
-    setWorldQueries({ entities: bot => [bot.entity] });
-    t.after(() => setWorldQueries(null));
     const bot = archerBot(target);
+    answer(bot, WORLD_QUERIES, { entities: bot => [bot.entity] });
     assert.equal(await attackEntity(bot, target, true), false);
     assert.equal(bot.shots, 0);
     assert.doesNotMatch(bot.output, /Successfully killed/);
@@ -78,7 +77,6 @@ test('a mob out of view, still tracked by the server, is not claimed as killed',
 
 test('a stop in the middle of a draw lets the bow go', async t => {
     const target = zombie();
-    setWorldQueries(null);
     const bot = archerBot(target);
     const uses = [];
     bot.activateItem = () => { uses.push('draw'); };
@@ -98,9 +96,8 @@ test('a stop in the middle of a draw lets the bow go', async t => {
 test('a mob the server takes away without its dying is lost, not killed', async t => {
     const target = zombie();
     let gone = false;
-    setWorldQueries({ entities: bot => (gone ? [bot.entity] : [bot.entity, target]) });
-    t.after(() => setWorldQueries(null));
     const bot = archerBot(target);
+    answer(bot, WORLD_QUERIES, { entities: bot => (gone ? [bot.entity] : [bot.entity, target]) });
     // the first arrow misses, and the zombie walks out of tracking range
     const loose = bot.deactivateItem;
     bot.deactivateItem = function () {

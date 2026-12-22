@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Vec3 } from 'vec3';
 import { fixtureWorld, stubBot, NO_BUDGETS } from './helpers/fixture_world.js';
-import { setWorldQueries } from '../src/agent/library/world_queries.js';
+import { WORLD_QUERIES } from '../src/agent/library/world_queries.js';
+import { answer } from './helpers/slots.js';
 import { fairQueries, registerFairPlay, unregisterFairPlay } from '../src/agent/fairplay/fair_queries.js';
 import { resolvePolicy } from '../src/agent/fairplay/policy.js';
 import { createPerception } from '../src/agent/perception/perception.js';
@@ -27,8 +28,7 @@ test('isSheltered and inMidAir follow the world query provider', t => {
             ?? block('air', 'empty'),
     };
     assert.equal(skills.isSheltered(bot), true, 'raw provider sees the enclosed cell');
-    setWorldQueries({ blockAt: () => null, whyNoBlock: () => 'unseen' });
-    t.after(() => setWorldQueries(null));
+    answer(bot, WORLD_QUERIES, { blockAt: () => null, whyNoBlock: () => 'unseen' });
     assert.equal(skills.isSheltered(bot), false, 'provider hides the walls/roof');
     assert.equal(skills.inMidAir(bot, { position: new Vec3(0, 64, 0) }), false, 'unseen air is not assumed open');
 });
@@ -42,8 +42,8 @@ test('strict fair-play !blockAt and !scanBlocks do not reveal a buried diamond o
     const policy = resolvePolicy({ fair_play: 'strict' });
     const perception = createPerception({ bot, rules: policy, getStateId: land.getStateId, ...NO_BUDGETS });
     registerFairPlay(bot, { perception, policy });
-    setWorldQueries(fairQueries);
-    t.after(() => { setWorldQueries(null); unregisterFairPlay(bot); });
+    answer(bot, WORLD_QUERIES, fairQueries);
+    t.after(() => { answer(bot, WORLD_QUERIES, null); unregisterFairPlay(bot); });
 
     const agent = { bot };
     const blockText = getCommand('!blockAt').perform(agent, 3, 2, 0);

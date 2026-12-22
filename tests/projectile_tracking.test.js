@@ -8,7 +8,8 @@ import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import { startTickPhase } from '../src/utils/tick.js';
 import { installReflexes } from '../src/agent/reflexes.js';
-import { setWorldQueries } from '../src/agent/library/world_queries.js';
+import { WORLD_QUERIES } from '../src/agent/library/world_queries.js';
+import { answer } from './helpers/slots.js';
 
 function reflexBot(offHand = null) {
     const me = { id: 0, name: 'player', type: 'player', position: new Vec3(0, 64, 0), yaw: 0, pitch: 0, onGround: true, velocity: new Vec3(0, 0, 0) };
@@ -36,17 +37,16 @@ function reflexBot(offHand = null) {
 const ticks = (bot, n) => { for (let i = 0; i < n; i++) bot.emit('physicsTick'); };
 
 // A provider like fair play's: it hands out what the bot knows of, and `hidden` is out of its sight.
-function sightProvider(hidden) {
+function sightProvider(bot, hidden) {
     const provider = { calls: 0, entities: bot => { provider.calls++; return Object.values(bot.entities).filter(e => !hidden.has(e.id)); } };
-    setWorldQueries(provider);
+    answer(bot, WORLD_QUERIES, provider);
     return provider;
 }
 
-test('an arrow out of sight for a tick is still blocked once it is seen', t => {
+test('an arrow out of sight for a tick is still blocked once it is seen', () => {
     const hidden = new Set();
-    sightProvider(hidden);
-    t.after(() => setWorldQueries(null));
     const bot = reflexBot({ name: 'shield' });
+    sightProvider(bot, hidden);
     const arrow = { id: 30, name: 'arrow', position: new Vec3(16, 65, 0), velocity: new Vec3(-1.5, 0, 0) };
     bot.entities[30] = arrow;
     hidden.add(30);
@@ -58,11 +58,10 @@ test('an arrow out of sight for a tick is still blocked once it is seen', t => {
     assert.deepEqual(bot.uses, ['shield'], 'the shield goes up for it once it is seen');
 });
 
-test('a fireball out of sight for a tick is still batted back once it is seen', t => {
+test('a fireball out of sight for a tick is still batted back once it is seen', () => {
     const hidden = new Set();
-    sightProvider(hidden);
-    t.after(() => setWorldQueries(null));
     const bot = reflexBot();
+    sightProvider(bot, hidden);
     const ghast = { id: 40, name: 'ghast', type: 'hostile', height: 4, position: new Vec3(20, 62, 0) };
     const fireball = { id: 41, name: 'fireball', position: new Vec3(12, 65.5, 0), velocity: new Vec3(0, 0, 0) };
     bot.entities[40] = ghast;
@@ -75,10 +74,9 @@ test('a fireball out of sight for a tick is still batted back once it is seen', 
     assert.ok(bot.hits.includes('fireball'), 'batted back');
 });
 
-test('with a shield and nothing in the air, the entity list is not asked for on every tick', t => {
-    const provider = sightProvider(new Set());
-    t.after(() => setWorldQueries(null));
+test('with a shield and nothing in the air, the entity list is not asked for on every tick', () => {
     const bot = reflexBot({ name: 'shield' });
+    const provider = sightProvider(bot, new Set());
     ticks(bot, 20);
     // the shield looks for a mob taking aim five times a second, and the phantom reflex twice
     assert.ok(provider.calls <= 7, `asked ${provider.calls} times in 20 ticks`);

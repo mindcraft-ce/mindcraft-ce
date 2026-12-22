@@ -486,7 +486,13 @@ export class Prompter {
             signal.removeEventListener('abort', abort);
             this.pendingControllers.delete(controller);
         }
-        await this._saveLog(prompt, (vision.buildingTools ? compactBuildingInspections(structuredClone(messages), 0, {summaries:true}) : messages), JSON.stringify({ text, calls }), 'tools');
+        // The compacted, cloned conversation is only needed when prompts are logged;
+        // building it eagerly would clone and reprocess the whole history on every
+        // request even when logging is off (the default).
+        const loggedMessages = settings.log_all_prompts
+            ? (vision.buildingTools ? compactBuildingInspections(structuredClone(messages), 0, {summaries:true}) : messages)
+            : messages;
+        await this._saveLog(prompt, loggedMessages, JSON.stringify({ text, calls }), 'tools');
         return [text.includes('</think>') ? text.split('</think>').pop() : text, calls];
     }
 
