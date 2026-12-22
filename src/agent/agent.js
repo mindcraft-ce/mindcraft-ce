@@ -18,6 +18,7 @@ import { keepChatPiecesPlain } from '../utils/text.js';
 import { addBrowserViewer } from './vision/browser_viewer.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
+import { isFailureReply } from '../models/failure_replies.js';
 import { speak } from './speak.js';
 import { AgentSystem } from './agents/system.js';
 import { DecisionService } from './decisions.js';
@@ -447,7 +448,10 @@ export class Agent {
             }
             else { // conversation response
                 await this.history.add(this.name, res);
-                fireAndForget(() => this.routeResponse(source, res), 'Error routing response');
+                // A failed request is said in open chat, for people to see. Told to another bot it would be answered,
+                // and two bots whose requests fail would tell each other so without end.
+                if (isFailureReply(res) && this.botListening(source)) fireAndForget(() => this.openChat(res), 'Error sending chat');
+                else fireAndForget(() => this.routeResponse(source, res), 'Error routing response');
                 fireAndForget(() => this.history.save(), 'Failed to save history');
                 break;
             }
@@ -490,18 +494,23 @@ export class Agent {
         return result;
     }
 
-    async routeResponse(to_player, message) {
-        if (this.shut_up) return;
+    /** The bot that hears what is said in answer to `to_player`, when that is one it is in conversation with; else null. */
+    botListening(to_player) {
         let self_prompt = to_player === 'system' || to_player === this.name;
         if (self_prompt && this.last_sender) {
             // this is for when the agent is prompted by system while still in conversation
             // so it can respond to events like death but be routed back to the last sender
             to_player = this.last_sender;
         }
+        return convoManager.isOtherAgent(to_player) && convoManager.inConversation(to_player) ? to_player : null;
+    }
 
-        if (convoManager.isOtherAgent(to_player) && convoManager.inConversation(to_player)) {
+    async routeResponse(to_player, message) {
+        if (this.shut_up) return;
+        const bot = this.botListening(to_player);
+        if (bot) {
             // if we're in an ongoing conversation with the other bot, send the response to it
-            convoManager.sendToBot(to_player, message);
+            convoManager.sendToBot(bot, message);
         }
         else {
             // otherwise, use open chat

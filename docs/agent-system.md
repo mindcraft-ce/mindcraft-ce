@@ -131,6 +131,7 @@ text commands, or a Brain on either side.
   talking to someone else, try again later."
 - **A bot that waits for an answer** and has nothing to do is told so after 30 seconds, then after 60, 120 and so
   on, for as long as the conversation lasts.
+- **A request that fails** is said in open chat, where people see it, and not to the other bot, which would answer it.
 - **A partner that leaves the game** ends the conversation after ten seconds, and the bot is told once.
   A bot that restarts with its memory takes the conversation up again, and the other joins in, also when it had
   given the first up.

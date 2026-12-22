@@ -231,3 +231,17 @@ test('a bot asked to speak up after a long wait speaks to the one it waits for',
     assert.deepEqual(talk.messages.map(m => m.message), ['Hello', 'Bob, are you there?']);
 });
 
+test('bots whose requests fail do not go on telling each other so', async t => {
+    // On native tools a request that fails is an error; on text commands the provider gives these words for an answer.
+    for (const [mode, other] of [['native', 'native'], ['brain', 'native'], ['text', 'text']]) {
+        const failing = mode === 'text' ? Array(100).fill('My brain disconnected, try again.') : [];
+        const talk = await startTalk(t, { Andy: { mode, replies: failing }, Bob: { mode: other, replies: failing } });
+        await talk.Andy.run('!startConversation', 'Bob', 'Hello');
+        await talk.pass(20000);
+        assert.equal(await asked(talk.Bob), 1, `${other}: the hello is all Bob is asked about`);
+        assert.equal(await asked(talk.Andy), 0, mode);
+        const { said } = await talk.Bob.state();
+        assert.equal(said.length, 1, 'it is said in chat, once');
+        assert.match(said[0], /trouble|disconnected/);
+    }
+});
