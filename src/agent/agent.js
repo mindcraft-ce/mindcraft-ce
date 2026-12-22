@@ -121,8 +121,8 @@ export class Agent {
         });
 
         initModes(this);
-        // The agent's modules (src/agent/modules.js), each off unless its setting turns it on. One that fails to
-        // set up throws, and the agent does not start without it.
+        // The agent's modules (src/agent/modules.js), those its settings turn on and those that are always on. One
+        // that fails to set up throws, and the agent does not start without it.
         startModules(this, modules);
         this.endModulesOnExit();
 
