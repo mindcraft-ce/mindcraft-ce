@@ -263,7 +263,8 @@ export class Agent {
         if (last_sender && convoManager.otherAgentInGame(last_sender)) {
             const msg_package = {
                 message: `You have restarted and this message is auto-generated. Continue the conversation with me.`,
-                start: true
+                start: true,
+                resumed: true
             };
             convoManager.receiveFromBot(last_sender, msg_package);
         }

@@ -17,6 +17,7 @@ export class Conversation {
         this.name = name;
         this.active = false;
         this.ignore_until_start = false;
+        this.resumed = false; // taken up again after a restart, and nothing sent yet
         this.blocked = false;
         this.in_queue = [];
         this.inMessageTimer = null;
@@ -36,6 +37,7 @@ export class Conversation {
         this.clearTimer();
         this.active = false;
         this.ignore_until_start = false;
+        this.resumed = false;
         this.in_queue = [];
     }
 
@@ -192,11 +194,13 @@ class ConversationManager {
         convo.active = true;
 
         const end = endsConversationWith(send_to, message);
+        // The other bot may have given this one up while it was away, so the first word after that starts anew.
         const json = {
             'message': message,
-            start,
+            start: start || convo.resumed,
             end,
         };
+        convo.resumed = false;
 
         this.awaiting_response = !end;
         sendBotChatToServer(send_to, json);
@@ -266,6 +270,7 @@ class ConversationManager {
         // A message can also come from the middle of a conversation this bot knows nothing of, having restarted.
         if (received.start || this.activeConversation !== convo)
             this.startConversationFromOtherBot(sender);
+        convo.resumed = !!received.resumed;
 
         this._clearMonitorTimeouts();
         convo.clearTimer();

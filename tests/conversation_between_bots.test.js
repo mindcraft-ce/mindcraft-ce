@@ -204,3 +204,22 @@ test('a bot that comes back knowing nothing of the conversation it is in goes on
     assert.equal(await promptedByGoal(talk.Bob), 2);
 });
 
+test('a bot that restarts in a conversation takes it up again, though the other had given it up', async t => {
+    const talk = await startTalk(t, { Andy: { replies: ['He left.', 'Welcome back!'] }, Bob: {} });
+    await talk.Bob.keepBusy('action:collectBlocks');
+    await talk.Andy.run('!startConversation', 'Bob', 'Hello');
+    await talk.pass(1000);
+    await talk.Bob.stop();
+    await talk.pass(12000);
+    assert.deepEqual((await talk.Andy.state()).talkingTo, []);
+    await talk.start('Bob', { replies: ['I am back, Andy.', '\t'], save: { last_sender: 'Andy' } });
+    await talk.pass(1000);
+    const andy = await talk.Andy.state();
+    assert.deepEqual(andy.talkingTo, ['Bob']);
+    assert.match(andy.calls.at(-1).about, /I am back, Andy/, 'Andy hears him');
+    assert.ok((await talk.Bob.state()).history.some(line => /Welcome back!/.test(line)), 'and answers');
+    await talk.Bob.run('!endConversation', 'Andy');
+    await talk.pass(100);
+    await assertOver(talk);
+});
+
