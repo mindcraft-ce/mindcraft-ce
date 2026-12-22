@@ -9,6 +9,7 @@ import {History} from '../src/agent/history.js';
 import {Goals} from '../src/agent/goals/goals.js';
 import {getCommand} from '../src/agent/commands/index.js';
 import {setSettings} from '../src/agent/settings.js';
+import {ActionManager} from '../src/agent/action_manager.js';
 import {Replay} from '../src/models/replay.js';
 import {writeFileSync} from 'node:fs';
 
@@ -67,6 +68,24 @@ test('a plain stop cancels immediately without invoking the Brain or an optional
     const {system,agent,counts,said}=setup(t);
     agent.decisions={enabled:true,triage:()=>{throw new Error('Stop must bypass classification');}};
     await system.handleMessage('Player','stop');assert.equal(counts().brainCalls,0);assert.equal(counts().stops,1);assert.equal(said[0][1],'Stopped.');
+});
+test('a follow that was stopped is not taken up again when the bot is idle',async t=>{
+    // What a player says, and what the Brain does in answer to a longer message.
+    const ways={plain:['stop',[]],'the Brain':['Never mind that now, thanks.',[turn(call('stopTask'),call('say',{message:'Stopped.'}))]],
+        'a new job':['Mine iron instead',[turn(call('directTask',{objective:'Mine iron',replace:true}))]]};
+    for(const [way,[message,brain]] of Object.entries(ways)) {
+        const {system,agent,said}=setup(t,brain,[turn(call('taskDone',{summary:'Mined'}))]);
+        Object.assign(agent,{clearBotLogs:()=>{},requestInterrupt:()=>{}});agent.actions=new ActionManager(agent);
+        agent.self_prompter={handleUserPromptedCmd:()=>{},isActive:()=>false};
+        let follows=0;
+        system.task.performTask=()=>agent.actions.runAction('action:followPlayer',()=>{follows++;return new Promise(()=>{});},{resume:true}).then(()=>({work_done:false}));
+        await system.startDirective({objective:'Follow the player'},'Player');await settle();assert.equal(follows,1);
+        delete system.task.performTask;
+        await system.handleMessage('Player',message);await system.activeTask;
+        agent.actions.resumeAction();await settle();
+        assert.equal(follows,1,`stopped by ${way}`);
+        if(way!=='a new job') assert.deepEqual(said.map(s=>s[1]),['Stopped.']);
+    }
 });
 test('decision triage ignores confident unrelated chat and uncertainty falls back to Brain',async t=>{
     const {system,agent,counts}=setup(t,[turn(call('wait'))]);

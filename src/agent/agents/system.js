@@ -26,6 +26,18 @@ export class AgentSystem {
         if(this.currentDirective) this.lastDirective={...this.currentDirective,outcome:'stopped'};
         this.currentDirective=null;
     }
+    /** Halts the bot, and drops the action it would take up again by itself when idle, such as an endless follow. */
+    async halt() {
+        this.agent.actions?.cancelResume?.();
+        await this.agent.actions?.stop();
+    }
+    /** A player's stop: ends the work in hand and what waits behind it. */
+    async stopEverything(source) {
+        this.cancelTask();
+        await this.halt();
+        await this.say(source,'Stopped.');
+        return true;
+    }
     async recordWorldEvent(note) {
         if (this.agent.prompter.use_brain) this.brain.message_history.push({ role: 'system', content: note });
         await this.agent.history.add('system', note);
@@ -34,10 +46,7 @@ export class AgentSystem {
     handleMessage(source,message,shouldInterrupt=()=>false,maxResponses=settings.agent_max_steps??50,onResult=null) {
         if(maxResponses<=0) return Promise.resolve(false);
         const addressed=message.trim().replace(new RegExp(`^${String(this.agent.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}[, ]+`,'i'),'');
-        if(/^(?:stop|cancel|stop it|cancel that|stop now)[.!\s]*$/i.test(addressed)) {
-            this.cancelTask();
-            return Promise.resolve(this.agent.actions?.stop()).then(async()=>{await this.say(source,'Stopped.');return true;});
-        }
+        if(/^(?:stop|cancel|stop it|cancel that|stop now)[.!\s]*$/i.test(addressed)) return this.stopEverything(source);
         const generation=this.generation;
         const interrupted=()=>generation!==this.generation||shouldInterrupt();
         const operation=this.pending.then(async()=>{
@@ -53,9 +62,7 @@ export class AgentSystem {
                 if(interrupted()) return false;
                 const named=message.toLowerCase().includes(String(this.agent.name).toLowerCase());
                 if(!named&&triage?.addressed<=1-this.agent.decisions.config.min_probability) return false;
-                if(triage?.intent==='stop'&&triage.addressed>=this.agent.decisions.config.min_probability) {
-                    this.cancelTask();await this.agent.actions.stop();await this.say(source,'Stopped.');return true;
-                }
+                if(triage?.intent==='stop'&&triage.addressed>=this.agent.decisions.config.min_probability) return await this.stopEverything(source);
             }
             if(!this.agent.prompter.use_brain) {
                 const runner=new TaskAgent(this.agent);
@@ -143,7 +150,7 @@ export class AgentSystem {
             await this.say(source,a.message,true);return 'Message delivered.';
         }
         if(call.name==='wait') return 'Waiting for relevant events.';
-        if(call.name==='stopTask') {this.task.cancelTask();await this.agent.actions.stop();this.currentDirective=null;return 'Task stopped.';}
+        if(call.name==='stopTask') {this.task.cancelTask();await this.halt();this.currentDirective=null;return 'Task stopped.';}
         if(call.name==='injectNote') {
             if(typeof a.note!=='string') throw new Error('injectNote requires a note');
             if(!this.activeTask&&this.lastDirective?.outcome!=='stopped'&&this.lastDirective)
@@ -171,7 +178,7 @@ export class AgentSystem {
                 this.queue.enqueue({source,message:args.briefing||args.objective,type:'context'});
                 return 'Task is running; context queued. Set replace=true to change objectives.';
             }
-            this.task.cancelTask();await this.agent.actions.stop();await this.activeTask;this.queue.clear();
+            this.task.cancelTask();await this.halt();await this.activeTask;this.queue.clear();
         }
         if(interrupted()) return false;
         const fingerprint=this.fingerprint();
