@@ -1994,6 +1994,8 @@ function reserveBlocks(bot, names, minutes = 5) {
     }
 }
 
+const LIQUIDS = new Set(['water', 'lava']);
+
 export async function collectBlockResult(bot, blockType, num=1, exclude=null) {
     assertActionOwner(bot);
     const normalized = mc.normalizeMinecraftName(blockType);
@@ -2001,12 +2003,15 @@ export async function collectBlockResult(bot, blockType, num=1, exclude=null) {
     reserveBlocks(bot, names);
     const movements = new pf.Movements(bot);
     movements.dontCreateFlow = true;
+    // A dig beside water or lava lets it in, so such a block is passed over. The liquid itself is not dug but taken
+    // up with a bucket, and in a pond every source has more of it beside it. The search also asks of a kind of
+    // block, before it has one with a place.
+    const mayTake = block => !block.position || LIQUIDS.has(block.name) || block.name === 'obsidian' || movements.safeToBreak(block);
     let result;
     try {
         result = await collectBlocks(bot, normalized, num, {
-            find: predicate => world.getNearestBlocksWhere(bot, block => predicate(block) &&
-                (!block.position || movements.safeToBreak(block) || block.name === 'obsidian'), 64, 128)
-                .filter(block => predicate(block) && (movements.safeToBreak(block) || block.name === 'obsidian')),
+            find: predicate => world.getNearestBlocksWhere(bot, block => predicate(block) && mayTake(block), 64, 128)
+                .filter(block => predicate(block) && mayTake(block)),
             // A plant's drops land where the bot can walk. Digging for them would dig through the farmland and the
             // young crops beside it, so only a solid block's drops may be dug for.
             pickup: target => pickupNearbyItems(bot, target?.boundingBox !== 'empty'),
