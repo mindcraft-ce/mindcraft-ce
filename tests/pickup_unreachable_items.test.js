@@ -40,9 +40,12 @@ function botBesideAStuckItem() {
     return { bot, item };
 }
 
-// The item-collecting rule hands an item over once it has been noticed for a moment: here, at the second look.
+// The item-collecting rule hands an item over once it has been noticed for a moment: here, with no wait, at the
+// second look, or already at the first when a millisecond went by inside it (a busy machine). Once handed over it
+// is not handed over again, so the first look's answer counts.
 async function noticed(bot, memory) {
-    await itemToCollect(bot, memory, 0);
+    const first = await itemToCollect(bot, memory, 0);
+    if (first) return first;
     await new Promise(resolve => setTimeout(resolve, 5));
     return await itemToCollect(bot, memory, 0);
 }
