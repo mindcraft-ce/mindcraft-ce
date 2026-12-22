@@ -301,6 +301,7 @@ export class Agent {
 
     async handleMessage(source, message, max_responses=null, onResult=null) {
         const legacyStopGeneration = this.legacyStopGeneration;
+        const selfPrompter = selfPrompterOf(this);
         if (!source || !message) {
             console.warn('Received empty message from', source);
             return false;
@@ -328,7 +329,7 @@ export class Agent {
         message = await handleEnglishTranslation(message);
         console.log('received message from', source, ':', message);
         this.storeMessage(source, message);
-        return await this.answerMessage(source, message, max_responses, legacyStopGeneration, onResult);
+        return await this.answerMessage(source, message, max_responses, legacyStopGeneration, onResult, selfPrompter);
     }
 
     /** Puts a message into history, after what the bot did since the last one (the behavior log). */
@@ -353,9 +354,12 @@ export class Agent {
      * @param {number} legacyStopGeneration - legacyStopGeneration when the message came in; a stop since then
      * ends the answer.
      * @param {Function|null} onResult - called with how the answer went (see handleMessage).
+     * @param {object} selfPrompter - the self-prompter when the message came in. A goal's turn is interrupted
+     * through the one that began it, which the slot no longer answers with once the module is off the agent.
      * @returns {Promise<boolean>} whether the model used a command.
      */
-    async answerMessage(source, message, max_responses=null, legacyStopGeneration=this.legacyStopGeneration, onResult=null) {
+    async answerMessage(source, message, max_responses=null, legacyStopGeneration=this.legacyStopGeneration, onResult=null,
+        selfPrompter=selfPrompterOf(this)) {
         let used_command = false;
         if (max_responses === null) {
             max_responses = settings.max_commands === -1 ? Infinity : settings.max_commands;
@@ -367,9 +371,9 @@ export class Agent {
         const from_other_bot = convoManager.isOtherAgent(source);
 
         const checkInterrupt = () => legacyStopGeneration !== this.legacyStopGeneration ||
-            selfPrompterOf(this).shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
+            selfPrompter.shouldInterrupt(self_prompt) || this.shut_up || convoManager.responseScheduledFor(source);
 
-        if (!self_prompt && selfPrompterOf(this).isActive()) // message is from user during self-prompting
+        if (!self_prompt && selfPrompter.isActive()) // message is from user during self-prompting
             max_responses = 1; // force only respond to this message, then let self-prompting take over
         if (this.agentSystem) {
             this.prompting = (this.prompting ?? 0) + 1;
@@ -411,7 +415,7 @@ export class Agent {
                 }
 
                 if (checkInterrupt()) break;
-                selfPrompterOf(this).handleUserPromptedCmd(self_prompt, isAction(command_name, this));
+                selfPrompter.handleUserPromptedCmd(self_prompt, isAction(command_name, this));
 
                 if (settings.show_command_syntax === "full") {
                     fireAndForget(() => this.routeResponse(source, res), 'Error routing response');
