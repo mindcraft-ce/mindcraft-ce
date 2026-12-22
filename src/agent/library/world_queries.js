@@ -1,12 +1,14 @@
 // Where world.js gets its block and entity searches from.
 //
-// Every search in world.js (nearest blocks, nearby entities, the block at a spot) goes through the
-// provider below. The default reads the bot directly, exactly as Mindcraft always has. Another module can
-// install a different provider, for example one that answers only from what the bot has actually seen,
-// and every caller of world.js (commands, skills, modes, prompts) follows without being edited.
+// Every search in world.js (nearest blocks, nearby entities, the block at a spot) goes through the bot's
+// world queries, a slot (docs/framework.md). With no module answering it they read the bot directly, exactly as
+// Mindcraft always has. A module can answer with others, for example ones that know only what the bot has
+// actually seen, and every caller of world.js (commands, skills, modes, prompts) follows without being edited.
+// The answer is each bot's own: one bot under fair play leaves another, in the same process, reading as before.
 //
-// The setter lives here rather than in world.js on purpose: world.js is handed to generated code, so a
-// setter there would let that code swap the provider back.
+// The slot lives here rather than in world.js on purpose: world.js is handed to generated code, so a way of
+// answering there would let that code put the raw queries back.
+import { ask, defineSlot } from '../framework/index.js';
 
 const rawQueries = Object.freeze({
     /** Positions of matching blocks, nearest first (mineflayer's findBlocks options). */
@@ -29,23 +31,24 @@ const rawQueries = Object.freeze({
     whyNoBlock: (_bot, _position) => 'unloaded',
 });
 
-let current = rawQueries;
+/**
+ * A bot's world queries: the methods above, `(bot, ...) => answer`. An answer may hold only some of them: the
+ * rest stay the raw ones. One that holds one of the two block readers answers the other with it too, so a
+ * caller of either never reads the bot directly past it.
+ */
+export const WORLD_QUERIES = defineSlot({
+    name: 'world_queries',
+    about: 'The block and entity searches behind world.js',
+    fallback: rawQueries,
+    merge: (raw, given) => {
+        const merged = { ...raw, ...given };
+        if (typeof given.blockAt === 'function' && typeof given.believedAt !== 'function') merged.believedAt = given.blockAt;
+        if (typeof given.believedAt === 'function' && typeof given.blockAt !== 'function') merged.blockAt = given.believedAt;
+        return Object.freeze(merged);
+    },
+});
 
-export function worldQueries() {
-    return current;
-}
-
-/** Installs a provider; missing methods fall back to the raw ones. Pass null to restore the default. */
-export function setWorldQueries(provider) {
-    if (!provider) {
-        current = rawQueries;
-        return;
-    }
-    const merged = { ...rawQueries, ...provider };
-    // A provider that replaces one block reader replaces the other's default too, unless it supplies both.
-    if (typeof provider.blockAt === 'function' && typeof provider.believedAt !== 'function')
-        merged.believedAt = provider.blockAt;
-    if (typeof provider.believedAt === 'function' && typeof provider.blockAt !== 'function')
-        merged.blockAt = provider.believedAt;
-    current = Object.freeze(merged);
+/** The queries world.js asks for this bot. */
+export function worldQueries(bot) {
+    return ask(bot, WORLD_QUERIES);
 }

@@ -216,8 +216,9 @@ All of it lives in `src/agent/memory/`:
 | `noticing.js` | What a cell the recorder read means: a difference worth a note, whose work a block is, a new build spreading to the blocks touching it, fields and herds. Handed names and positions, never the game |
 | `commands.js` | What the model can ask, and how the answers read |
 | `handle.js` | **What code outside the folder may ask at run time:** the questions on `agent.worldMemory` |
-| `install.js` | Starts it for one agent, fair play on or off |
-| `index.js` | **What code outside the folder may import** |
+| `install.js` | The module: starts it for one agent, fair play on or off |
+| `points.js` | The `WORLD_MEMORY` slot, where another module asks for the handle |
+| `index.js` | **What code outside the folder may import,** and the module's manifest for the agent's list |
 
 Which world and dimension the bot is in (`scope.js`), and the folder per world with its atomic writes and
 damaged files set aside (`files.js`), are in `src/agent/scope/`, for any module that keeps a file per world.
@@ -235,19 +236,27 @@ each edition keeps them in a block entity of its own shape.
 
 **How it hooks in.**
 
-- `agent.js` installs world memory before fair play. Perception takes memory as its memory (its `memory`
-  option), and the recorder does the looking around.
-- Fair play, when on, sees with memory's perception: it asks `agent.worldMemory.onPerception`, which hands it
-  each perception memory opens, one per world and dimension.
-- Memory wraps `agent.actions.runAction` to add what the bot noticed to the result of the action. Fair play's
-  "not found means not seen" sentence goes right after the line it is about, so the two wrappers can run in
-  either order.
-- The commands are in Mindcraft-CE's command list, and `isCommandHidden` hides them while world memory is off.
+- World memory is a module of the agent (`src/agent/modules.js`, [framework.md](framework.md)). It opens a
+  memory in each world and dimension the bot comes to, and saves it on a timer, when the bot's connection ends
+  and at the agent's end. Perception takes memory as its memory (its `memory` option), and the recorder does the
+  looking around.
+- It imports nothing of fair play. As it opens a world it asks for the rules of sight in force (the
+  `SIGHT_RULES` slot, which fair play answers) and records under them; its perception is then the one the bot
+  goes by (the `PERCEPTION` slot), so fair play sees with memory's eyes.
+- What the bot noticed is added to the next result the model reads (the `RESULT` pipeline, `turn/points.js`),
+  once. Fair play's "not found means not seen" sentence stands in the same pipeline, in a band of its own, right
+  after the line it is about. An action whose result nobody reads (a mode's) uses up no note.
+- Every way of opening a container goes through `bot.openBlock`, a pipeline (`OPEN_BLOCK`, `body/points.js`)
+  that memory observes, to record what was inside.
+- The commands are the agent's own: memory adds them to the agent it is set up on (the `COMMANDS` registry,
+  `commands/points.js`), so an agent without world memory has none of them.
 
-Code outside the folder imports only `index.js`, and `kinds.js` and `block_state.js`, which only know about
-blocks and run nothing. `tests/memory/memory_imports.test.js` keeps that so.
+Code outside the folder imports only `index.js`, `points.js`, and `kinds.js` and `block_state.js`, which only
+know about blocks and run nothing (the manifest's `shares`). `tests/framework/module_imports.test.js` keeps that
+so, for every module alike.
 
-At run time a module asks the agent's handle, `agent.worldMemory`, which is null with world memory off. The store
+At run time a module asks for memory's handle at the `WORLD_MEMORY` slot (`memory/points.js`), which is null with
+world memory off; a host or a test can read the same handle as `agent.worldMemory`. The store
 and the recorder behind it are kept under keys only memory's own files hold (`handle.js`), so their insides can
 change without breaking anyone. While no world is open (before the first spawn), each question answers as if
 nothing were remembered. The table is everything on the handle; `tests/memory/memory_commands.test.js` checks it
@@ -265,9 +274,8 @@ holds nothing else:
 | `thingsWithin(min, max, {kinds, names})`, `findItem(query, from)`, `fieldsNear(from)` | Things in a box, containers holding an item, and fields of crops |
 | `viewTakenIn` | Whether memory has taken in all that is in view where the bot stands |
 | `perception`, `scope`, `rules` | Memory's perception, the world and dimension, and the rules of sight memory records under |
-| `withNotes(result)` | An action's result with any change the bot noticed along the way added, once each |
-| `onPerception(listener)` | Calls `listener` with each perception memory opens (one per world and dimension) and the one open now; returns a function that stops it |
-| `save({budgetMs})` | Saves what changed, the cells within `budgetMs`; memory saves on a timer, when the bot's connection ends and when the process exits or is stopped, so this is for a host that needs it sooner |
+| `withNotes(result)` | A result, or its words, with any change the bot noticed along the way added, once each |
+| `save({budgetMs})` | Saves what changed, the cells within `budgetMs`; memory saves on a timer, when the bot's connection ends and at the agent's end, so this is for a host that needs it sooner |
 
 **Tests.** `tests/memory/*.test.js` cover each layer, the recorder on hand-built worlds, and the commands.
 `tests/live/memory_scenarios.js` runs the whole thing on a real server with no model calls:

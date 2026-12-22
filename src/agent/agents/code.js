@@ -102,6 +102,11 @@ export class CodeAgent {
                 );
                 response = this._parseResponse(generation);
             } catch (error) {
+                if (error?.code === 'cancelled' || error?.name === 'AbortError'
+                    || /request cancelled|operation cancelled|aborted/i.test(error?.message || '')) {
+                    log.info('Generation cancelled.');
+                    return null;
+                }
                 log.error(`LLM call failed (attempt ${attempt}):`, error.message);
                 continue;
             }

@@ -2,6 +2,7 @@ import { executeTool, getToolDefinitions, isToolAction } from '../commands/tool_
 import { toolCallMessage, supportsToolImages } from '../../models/_tool_request.js';
 import settings from '../settings.js';
 import { asToolResult, toolResult, toolResultText } from '../tool_result.js';
+import { readByModel } from '../turn/result.js';
 import { ToolNarrator } from '../narration.js';
 import { parseObject, chatText, functionTool, validateArguments } from './structured.js';
 import { playerNarration, problemMessage } from '../user_messages.js';
@@ -130,11 +131,17 @@ export class TaskAgent {
                         } else result = {...result, text:`${result.text}\n[Image saved; this model has no configured native vision and no vision model can describe it.]`, attachments: []};
                     }
                     if(this.cancelJob||shouldInterrupt()) break;
+                    const snapshot=visionSettings(this.agent.prompter.profile, settings).buildingTools && call.name === 'inspectBuilding' && result.status === 'ok' ? parseBuildingSnapshot(toolResultText(result), {summaries:true}) : null;
+                    // A building inspection is a grid that is parsed again, here and at each later request (to
+                    // shorten the older ones), so nothing is added under it: what the modules have to tell the
+                    // model waits for the next result.
+                    // The stall guard goes by the tool's own words: a note added once would make a repeat look new.
+                    const ownContent=snapshot ? buildingSnapshotSummary(snapshot) : toolResultText(result);
+                    if(!snapshot) result=readByModel(this.agent,result);
                     const content=toolResultText(result);
-                    const snapshot=visionSettings(this.agent.prompter.profile, settings).buildingTools && call.name === 'inspectBuilding' && result.status === 'ok' ? parseBuildingSnapshot(content, {summaries:true}) : null;
-                    const recordedContent=snapshot ? buildingSnapshotSummary(snapshot) : content;
+                    const recordedContent=snapshot ? ownContent : content;
                     if(!control) {
-                        const verdict=stallGuard.record(call,result,recordedContent);
+                        const verdict=stallGuard.record(call,result,ownContent);
                         if(verdict.progressed) {attemptProgressed=true;loopWarning=null;}
                         else if(verdict.warning&&!loopWarning) loopWarning=verdict.warning;
                         if(verdict.stalled) {stalled=true;stallKind=stallKind||verdict.stallKind;}

@@ -148,6 +148,11 @@
         "default": false,
         "description": "World memory: the bot remembers every block it has seen, chests and their contents, and places, and notices when a place has changed. Adds !recall, !places and !namePlace. Works with fair play on or off, and records only what was in view either way. See docs/world-memory.md."
     },
+    "extra_modules": {
+        "type": "array",
+        "description": "Modules of your own, by name, from the extra_modules folder (names only, never paths; see docs/framework.md)",
+        "default": []
+    },
     "blocked_actions": {
         "type": "array",
         "description": "List of actions that are blocked",

@@ -7,7 +7,8 @@ import minecraftData from 'minecraft-data';
 import { initModes } from '../src/agent/modes.js';
 import { TRAVEL } from '../src/agent/combat.js';
 import { fixtureWorld, stubBot } from './helpers/fixture_world.js';
-import { setWorldQueries } from '../src/agent/library/world_queries.js';
+import { WORLD_QUERIES } from '../src/agent/library/world_queries.js';
+import { answer } from './helpers/slots.js';
 
 function baseBot(overrides = {}) {
     const bot = new EventEmitter();
@@ -169,13 +170,13 @@ test('door_closing shuts an open door in reach through the world query provider'
     const hiddenBot = stubBot(hiddenWorld);
     hiddenBot.activated = [];
     hiddenBot.activateBlock = block => { hiddenBot.activated.push(block); return Promise.resolve(); };
-    setWorldQueries({ findBlocks: () => [], entities: () => [hiddenBot.entity] });
+    answer(hiddenBot, WORLD_QUERIES, { findBlocks: () => [], entities: () => [hiddenBot.entity] });
     try {
         const hidden = baseAgent(hiddenBot);
         hidden.agent.bot.modes.setOn('door_closing', true);
         await hiddenBot.modes.update();
         assert.deepEqual(hiddenBot.activated, []);
     } finally {
-        setWorldQueries(null);
+        answer(hiddenBot, WORLD_QUERIES, null);
     }
 });

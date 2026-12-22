@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import Vec3 from 'vec3';
 import { fixtureWorld, NO_BUDGETS } from './helpers/fixture_world.js';
 import { diggingBot, loadGameData } from './helpers/digging_bot.js';
-import { setWorldQueries } from '../src/agent/library/world_queries.js';
+import { WORLD_QUERIES } from '../src/agent/library/world_queries.js';
+import { answer } from './helpers/slots.js';
 import { fairQueries, registerFairPlay, unregisterFairPlay } from '../src/agent/fairplay/fair_queries.js';
 import { resolvePolicy } from '../src/agent/fairplay/policy.js';
 import { createPerception } from '../src/agent/perception/perception.js';
@@ -33,8 +34,8 @@ function underFairPlay(t, bot, world) {
     const policy = resolvePolicy({ fair_play: 'strict' });
     const perception = createPerception({ bot, rules: policy, getStateId: (x, y, z) => world.getStateId(x, y, z), ...NO_BUDGETS });
     registerFairPlay(bot, { perception, policy });
-    setWorldQueries(fairQueries);
-    t.after(() => { setWorldQueries(null); unregisterFairPlay(bot); });
+    answer(bot, WORLD_QUERIES, fairQueries);
+    t.after(() => { answer(bot, WORLD_QUERIES, null); unregisterFairPlay(bot); });
 }
 
 test('on the seabed, the surface is the top of the water', async () => {
