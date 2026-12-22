@@ -151,9 +151,9 @@ export const queryList = [
         },
         perform: function (agent, x, y, z) {
             const pos = new Vec3(x, y, z);
-            const block = worldQueries().believedAt(agent.bot, pos);
+            const block = worldQueries(agent.bot).believedAt(agent.bot, pos);
             if (!block) {
-                const why = worldQueries().whyNoBlock(agent.bot, pos);
+                const why = worldQueries(agent.bot).whyNoBlock(agent.bot, pos);
                 return pad(why === 'unseen'
                     ? `The block at (${x}, ${y}, ${z}) has not been seen.`
                     : `The block at (${x}, ${y}, ${z}) is too far away to read.`);

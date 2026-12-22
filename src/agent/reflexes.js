@@ -10,8 +10,8 @@ import { onActionCleanup } from './action_context.js';
 import { holdHand, itemInUse, noteItemUse, noteItemRelease } from './hand.js';
 
 // Every entity and local block lookup goes through the fair-play provider, like the modes and skills do.
-const knownEntities = bot => worldQueries().entities(bot);
-const localBlock = (bot, pos) => (worldQueries().believedAt ?? worldQueries().blockAt)(bot, pos);
+const knownEntities = bot => worldQueries(bot).entities(bot);
+const localBlock = (bot, pos) => (worldQueries(bot).believedAt ?? worldQueries(bot).blockAt)(bot, pos);
 
 const installed = new WeakSet();
 

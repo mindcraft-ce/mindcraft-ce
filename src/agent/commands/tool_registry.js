@@ -30,7 +30,7 @@ function availableTools(agent) {
     const tools = new Map();
     const {nativeVision, buildingTools} = visionSettings(agent?.prompter?.profile, settings);
     const selectedExtras = buildingTools ? buildingExtras : extras;
-    for (const command of getCommands()) {
+    for (const command of getCommands(agent)) {
         const name = command.name.slice(1);
         // Native observation replaces the legacy look tools only while its camera works.
         const nativeCamera = nativeVision && !agent?.vision_interpreter?.cameraError;
@@ -42,7 +42,7 @@ function availableTools(agent) {
             ? `${command.description} In cheat mode this may teleport; otherwise navigation may dig or place blocks. For a non-destructive walking test use walkToCoordinates.`
             : command.description;
         tools.set(name, {
-            name, description, is_action: isAction(command.name),
+            name, description, is_action: isAction(command.name, agent),
             parameters: { type: 'object', properties, required: Object.keys(properties).filter(key => !command.params[key].optional), additionalProperties: false },
             command,
             execute: (...args) => (command.perform.structured || command.perform)(...args),
