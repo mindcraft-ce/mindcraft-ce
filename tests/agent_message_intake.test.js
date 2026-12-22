@@ -7,6 +7,7 @@ import { Vec3 } from 'vec3';
 import rootSettings from '../settings.js';
 import { setSettings } from '../src/agent/settings.js';
 import { Agent } from '../src/agent/agent.js';
+import { AgentSystem } from '../src/agent/agents/system.js';
 import { executeCommand } from '../src/agent/commands/index.js';
 import { executeTool } from '../src/agent/commands/tool_registry.js';
 
@@ -82,6 +83,38 @@ test('a stop the model runs leaves chat still waiting on the cooldown to be answ
         assert.equal(prompts.length, 1);
         assert.deepEqual(said, [['Steve', 'okay']]);
     }
+});
+
+// The same agent on native tools, keeping what its agent system is given.
+function withAgentSystem(agent) {
+    agent.agentSystem = new AgentSystem(agent);
+    agent.agentSystem.stopEverything = source => { given.push([source, 'STOP']); return Promise.resolve(true); };
+    const given = [];
+    agent.agentSystem.assess = (source, message) => { given.push([source, message]); return Promise.resolve(false); };
+    agent.prompter.use_brain = true;
+    return given;
+}
+
+test('a Brain is given everything said in the cooldown, not only the last line', async t => {
+    const { agent, bot } = await chattyAgent(t);
+    const given = withAgentSystem(agent);
+    bot.emit('whisper', 'Alex', 'I need a door');
+    bot.emit('whisper', 'Steve', 'craft a chest');
+    bot.emit('whisper', 'Steve', 'and put it by the well');
+    await wait(80);
+    assert.deepEqual(given, [['Steve', 'Alex: I need a door\ncraft a chest\nand put it by the well']]);
+});
+
+test('a plain stop does not wait on the cooldown, and what is said after it is still answered', async t => {
+    const { agent, bot } = await chattyAgent(t);
+    const given = withAgentSystem(agent);
+    bot.emit('whisper', 'Steve', 'dig a tunnel');
+    bot.emit('whisper', 'Steve', 'TestBot, stop!');
+    await wait(5);
+    assert.deepEqual(given, [['Steve', 'STOP']]);
+    bot.emit('whisper', 'Steve', 'craft a chest instead');
+    await wait(80);
+    assert.deepEqual(given, [['Steve', 'STOP'], ['Steve', 'craft a chest instead']]);
 });
 
 test('chat in a batch reaches history even when a command comes while it is being answered', async t => {

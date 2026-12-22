@@ -31,6 +31,11 @@ export class AgentSystem {
         this.agent.actions?.cancelResume?.();
         await this.agent.actions?.stop();
     }
+    /** Whether a message says stop and nothing else, with or without the bot's name before it. */
+    isPlainStop(message) {
+        const addressed=message.trim().replace(new RegExp(`^${String(this.agent.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}[, ]+`,'i'),'');
+        return /^(?:stop|cancel|stop it|cancel that|stop now)[.!\s]*$/i.test(addressed);
+    }
     /** A player's stop: ends the work in hand and what waits behind it. */
     async stopEverything(source) {
         this.cancelTask();
@@ -45,8 +50,7 @@ export class AgentSystem {
     }
     handleMessage(source,message,shouldInterrupt=()=>false,maxResponses=settings.agent_max_steps??50,onResult=null) {
         if(maxResponses<=0) return Promise.resolve(false);
-        const addressed=message.trim().replace(new RegExp(`^${String(this.agent.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}[, ]+`,'i'),'');
-        if(/^(?:stop|cancel|stop it|cancel that|stop now)[.!\s]*$/i.test(addressed)) return this.stopEverything(source);
+        if(this.isPlainStop(message)) return this.stopEverything(source);
         const generation=this.generation;
         const interrupted=()=>generation!==this.generation||shouldInterrupt();
         const operation=this.pending.then(async()=>{
