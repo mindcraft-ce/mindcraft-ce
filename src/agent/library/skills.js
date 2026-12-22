@@ -2124,7 +2124,7 @@ export async function pickupNearbyItems(bot, allowDig=false) {
      * Pick up nearby dropped items with bounded navigation and cancellation.
      * @param {MinecraftBot} bot, reference to the Minecraft bot.
      * @param {boolean} allowDig, allow digging or placing blocks to reach an item that walking can't get close to. Defaults to false.
-     * @returns {Promise<boolean>} whether any item pickup was attempted.
+     * @returns {Promise<boolean>} true if the bot picked up at least one item, false otherwise.
      * @example
      * await skills.pickupNearbyItems(bot);
      **/
@@ -2144,14 +2144,12 @@ export async function pickupNearbyItems(bot, allowDig=false) {
     walking.liquidCost = WADING_COST;
     digging.liquidCost = WADING_COST;
     const inLiquid = cell => Boolean(bot.pathfinder.movements?.getBlock?.(cell, 0, 0, 0)?.liquid);
-    let pickedUp = 0;
-    const targeted = new Set();
-    const collectedByBot = new Set();
-    const counted = new Set();
-    const onCollect = (collector, collected) => {
-        if (collector?.username === bot.username && targeted.has(collected?.id)) {
-            collectedByBot.add(collected.id);
-        }
+    // The items this bot collected, by the server's word. An item that is gone is no proof of a pickup: it may
+    // have despawned, or another player may have taken it. Counted from the event alone, so a pickup still counts
+    // when the walk to it ends in an error, and so does an item picked up on the way to another.
+    const collected = new Set();
+    const onCollect = (collector, item) => {
+        if (collector?.username === bot.username && item?.name === 'item') collected.add(item.id);
     };
     bot.on?.('playerCollect', onCollect);
     const restore = () => { if (previous) bot.pathfinder.setMovements(previous); };
@@ -2170,7 +2168,6 @@ export async function pickupNearbyItems(bot, allowDig=false) {
             if (!nearest) break;
             const tries = attempts.get(nearest.id) || 0;
             attempts.set(nearest.id, tries + 1);
-            targeted.add(nearest.id);
             bot.pathfinder.setMovements(tries > 0 && allowDig ? digging : walking);
             try {
                 await cancellable(bot, () => bot.pathfinder.goto(new GoalPickUp(nearest, approaches.get(nearest.id), inLiquid)),
@@ -2180,12 +2177,6 @@ export async function pickupNearbyItems(bot, allowDig=false) {
                     approaches.set(nearest.id, bot.entity.position.floored());
                     await stepToward(bot, nearest);
                     await new Promise(resolve => setTimeout(resolve, 250));
-                }
-                // Entity disappearance alone is not proof of pickup: it may have despawned
-                // or another player may have collected it. Count only this bot's collect event.
-                if (collectedByBot.has(nearest.id) && !counted.has(nearest.id)) {
-                    counted.add(nearest.id);
-                    pickedUp++;
                 }
             } catch (error) {
                 if (bot.interrupt_code) break;
@@ -2199,8 +2190,8 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         bot.off?.('playerCollect', onCollect);
         if (!actionContext(bot)?.signal.aborted) restore();
     }
-    if (pickedUp > 0 && !bot.interrupt_code) {
-        log(bot, `Picked up ${pickedUp} item entities.`);
+    if (collected.size > 0) {
+        log(bot, `Picked up ${collected.size} item entities${bot.interrupt_code ? ' before being interrupted' : ''}.`);
         return true;
     }
     log(bot, bot.interrupt_code ? 'Item collection was interrupted.' : 'No items were picked up.');
@@ -2949,9 +2940,9 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         received += count;
     };
 
-    bot.on?.('entitySpawn', trackDrop);
-    bot.on?.('itemDrop', trackDrop);
-    bot.on?.('playerCollect', onCollect);
+    bot.on('entitySpawn', trackDrop);
+    bot.on('itemDrop', trackDrop);
+    bot.on('playerCollect', onCollect);
     try {
         if (!await discard(bot, itemType, requested)) {
             log(bot, `You do not have any ${itemType} to give ${username}.`);
@@ -2967,9 +2958,9 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         }
     }
     finally {
-        bot.off?.('entitySpawn', trackDrop);
-        bot.off?.('itemDrop', trackDrop);
-        bot.off?.('playerCollect', onCollect);
+        bot.off('entitySpawn', trackDrop);
+        bot.off('itemDrop', trackDrop);
+        bot.off('playerCollect', onCollect);
     }
 
     if (received >= requested) {

@@ -70,3 +70,41 @@ test('pickupNearbyItems does not mistake a despawned entity for a pickup', async
     assert.equal(await pickupNearbyItems(bot), false);
     assert.match(bot.output, /No items were picked up/);
 });
+
+// One item lies a block away; `walk` is what the walk to it does.
+function botWithItem(walk) {
+    const bot = fakeBot();
+    const item = { id: 9, name: 'item', position: new Vec3(1, 64, 0) };
+    bot.entities[item.id] = item;
+    bot.nearestEntity = predicate => bot.entities[item.id] && predicate(item) ? item : null;
+    bot.pathfinder.goto = () => walk(bot, item);
+    return bot;
+}
+
+test('an item collected before its walk ends in an error is still counted', async () => {
+    const bot = botWithItem(async (bot, item) => {
+        bot.emit('playerCollect', { username: bot.username }, item);
+        delete bot.entities[item.id];
+        throw new Error('The goal was changed before it could be completed!');
+    });
+    assert.equal(await pickupNearbyItems(bot), true);
+    assert.match(bot.output, /Picked up 1 item entities\./);
+});
+
+test('an item another player collects is not counted', async () => {
+    const bot = botWithItem(async (bot, item) => {
+        bot.emit('playerCollect', { username: 'Steve' }, item);
+        delete bot.entities[item.id];
+    });
+    assert.equal(await pickupNearbyItems(bot), false);
+    assert.match(bot.output, /No items were picked up/);
+});
+
+test('an item picked up on the way to another is counted, and experience is not', async () => {
+    const bot = botWithItem(async (bot, item) => {
+        for (const other of [{ id: 20, name: 'item' }, { id: 21, name: 'experience_orb' }, item]) bot.emit('playerCollect', { username: bot.username }, other);
+        delete bot.entities[item.id];
+    });
+    assert.equal(await pickupNearbyItems(bot), true);
+    assert.match(bot.output, /Picked up 2 item entities\./);
+});

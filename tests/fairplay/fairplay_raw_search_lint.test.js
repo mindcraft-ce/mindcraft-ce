@@ -37,11 +37,6 @@ const ALLOWED = [
     },
     {
         file: 'src/agent/library/skills.js',
-        line: 'if (!bot.entities[nearest.id]) pickedUp++;',
-        why: 'Confirms that a dropped item the bot just walked onto is gone. It learns nothing about where anything is.',
-    },
-    {
-        file: 'src/agent/library/skills.js',
         line: 'if (bot.entities[nearest.id]) {',
         why: 'The same check before the last half step to an item the bot found through world.*: is it still there.',
     },
