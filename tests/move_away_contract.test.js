@@ -105,3 +105,14 @@ test('moveAwayFromEntity verifies separation from every requested entity', async
     const bot = fakeBot({ destination: new Vec3(10, 64, 0) });
     assert.equal(await moveAwayFromEntity(bot, target, 5, [other]), false);
 });
+
+// The pathfinder leaves the bot in the middle of a cell the goal accepts. From off the middle of the first cell that
+// can be a little under the distance asked for, and it is still where the goal said to go.
+test('a bot that reached a cell its goal accepts has moved away, wherever in its cell it started', async () => {
+    const plain = fakeBot({ position: new Vec3(0.9, 64, 0.9), destination: new Vec3(5.5, 64, 1.5) });
+    assert.equal(await moveAway(plain, 5), true, plain.output);
+
+    const target = { name: 'target', position: new Vec3(0.9, 64, 0.5) };
+    const fromEntity = fakeBot({ position: new Vec3(0.5, 64, 0.5), destination: new Vec3(-4.5, 64, 0.5) });
+    assert.equal(await moveAwayFromEntity(fromEntity, target, 5), true, fromEntity.output);
+});

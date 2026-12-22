@@ -4785,7 +4785,7 @@ export async function moveAway(bot, distance, flee=false) {
      * await skills.moveAway(bot, 8);
      **/
     if (!Number.isFinite(distance) || distance <= 0 || !bot.entity?.position) {
-        log(bot, 'Recovery distance must be a positive number.');
+        log(bot, 'The distance to move away must be a positive number.');
         return false;
     }
     const pos = bot.entity.position;
@@ -4821,8 +4821,9 @@ export async function moveAway(bot, distance, flee=false) {
         return false;
     }
     let new_pos = bot.entity.position;
-    // Confirm the bot actually got at least `distance` away before claiming success.
-    if (new_pos.distanceTo(from) < distance) {
+    // Confirm the bot got there before claiming success, by the goal's own measure, in whole cells: from where
+    // in its cell the bot started to the middle of the last one can be a little less than `distance`.
+    if (!inverted_goal.isEnd(new_pos.floored())) {
         log(bot, `Moved away only ${new_pos.distanceTo(from).toFixed(1)} of ${distance} blocks.`);
         return false;
     }
@@ -4841,7 +4842,7 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
      * @returns {Promise<boolean>} true if the bot moved away, false otherwise.
      **/
     if (!Number.isFinite(distance) || distance <= 0 || !entity?.position || !bot.entity?.position) {
-        log(bot, 'Recovery distance and target must be valid.');
+        log(bot, 'Moving away needs an entity to move away from and a positive distance.');
         return false;
     }
     // Measured from where the entity is to the middle of a cell, not from the cell the entity's feet are in:
@@ -4855,16 +4856,11 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
     goal.hasChanged = () => false;
     bot.pathfinder.setMovements(new pf.Movements(bot));
     await bot.pathfinder.goto(goal);
-    // Confirm the bot actually got away before claiming success, using the same
-    // condition the goal ended on: far enough horizontally from every target, OR
-    // escaped vertically by more than `distance` (the goal treats a clear vertical
-    // escape as away even when the horizontal gap is still small). Measuring only
-    // the horizontal gap here would reject a bot that reached the goal by climbing.
-    const end = bot.entity.position;
-    const reached = Math.min(...from.map(position => Math.hypot(end.x + 0.5 - position.x, end.z + 0.5 - position.z)));
-    const escapedVertically = Math.abs(end.y - entity.position.y) > distance + 1;
-    if (reached <= distance && !escapedVertically) {
-        log(bot, `Moved away only ${reached.toFixed(1)} of ${distance} blocks from the target.`);
+    // Confirm the bot got away before claiming success, by asking the goal of the cell the bot is in, so that
+    // the two can't disagree (on a climb out of reach, say, which the goal takes as away).
+    const end = bot.entity.position.floored();
+    if (!goal.isEnd(end)) {
+        log(bot, `Moved away only ${apart(end).toFixed(1)} of ${distance} blocks from the target.`);
         return false;
     }
     return true;
