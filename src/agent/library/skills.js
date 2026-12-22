@@ -4895,7 +4895,9 @@ export async function avoidEnemies(bot, distance=16, max_seconds=-1) {
         while (enemy && !bot.interrupt_code) {
             if (max_seconds > 0 && Date.now() - start > max_seconds * 1000) {
                 bot.pathfinder.stop?.();
-                log(bot, `Could not get ${distance} away from the ${enemy.name} in ${max_seconds} seconds.`);
+                // Say how far off the nearest one is, so a near miss reads as one, not as a bot that never moved.
+                const away = bot.entity.position.distanceTo(enemy.position).toFixed(1);
+                log(bot, `Could not get ${distance} away from the ${enemy.name} in ${max_seconds} seconds; it is ${away} away.`);
                 return false;
             }
             const follow = new pf.goals.GoalFollow(enemy, distance + 1);
