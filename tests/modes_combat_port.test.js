@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import minecraftData from 'minecraft-data';
 import { initModes } from '../src/agent/modes.js';
-import { TRAVEL } from '../src/agent/combat.js';
+import { combat, TRAVEL } from '../src/agent/combat.js';
 import { fixtureWorld, stubBot } from './helpers/fixture_world.js';
 import { WORLD_QUERIES } from '../src/agent/library/world_queries.js';
 import { answer } from './helpers/slots.js';
@@ -180,3 +180,30 @@ test('door_closing shuts an open door in reach through the world query provider'
         answer(hiddenBot, WORLD_QUERIES, null);
     }
 });
+
+// A hurt bot that can't get away takes itself for cornered, and fights. One whose flight something else stopped is not:
+// it may well have had somewhere to go, and is to go on getting away.
+for (const stopped of [true, false]) {
+    test(`a hurt bot whose flight ${stopped ? 'was stopped is not' : 'got it nowhere is'} cornered`, async t => {
+        t.mock.method(console, 'log', () => {});
+        const zombie = { id: 1, name: 'zombie', type: 'hostile', position: new Vec3(4, 64, 0), height: 1.95 };
+        const sword = { name: 'iron_sword', type: 1, count: 1, slot: 36 };
+        const bot = baseBot({
+            health: 3, entities: { 1: zombie },
+            nearestEntity: match => (match(zombie) ? zombie : null),
+            inventory: { items: () => [sword], slots: {}, emptySlotCount: () => 35, findInventoryItem: () => null },
+            blockAt: position => position.y < 64 ? { name: 'stone', position, boundingBox: 'block' } : { name: 'air', position, boundingBox: 'empty' },
+        });
+        const { agent } = baseAgent(bot);
+        for (const mode of ['self_preservation', 'self_defense']) agent.bot.modes.setOn(mode, true);
+        const start = Date.now();
+        let late = 0;
+        t.mock.method(Date, 'now', () => start + late);
+        // The flight ends after one try: stopped by something else, or out of time.
+        bot.pathfinder.setGoal = () => { if (stopped) bot.interrupt_code = true; else late = 60000; };
+        await bot.modes.update();
+        await new Promise(resolve => setTimeout(resolve, 600));
+        assert.match(bot.modes.behavior_log, /Too hurt to fight, getting away from the zombie!/);
+        assert.equal(combat.cornered_until > start + late, !stopped);
+    });
+}

@@ -4956,6 +4956,13 @@ export async function avoidEnemies(bot, distance=16, max_seconds=-1) {
             bot.pathfinder.stop?.();
         }
     }
+    // Stopped on the way: an enemy still near is one the bot has not got away from.
+    const near = world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), distance);
+    if (near) {
+        const away = bot.entity.position.distanceTo(near.position).toFixed(1);
+        log(bot, `Stopped before getting ${distance} away from the ${near.name}; it is ${away} away.`);
+        return false;
+    }
     log(bot, `Moved ${distance} away from enemies.`);
     return true;
 }

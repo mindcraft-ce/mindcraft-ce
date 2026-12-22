@@ -106,3 +106,24 @@ test('avoidEnemies times out on the hostile that is nearest at the end', async (
     assert.equal(await skills.avoidEnemies(bot, 12, 0.4), false);
     assert.match(bot.output, /Could not get 12 away from the skeleton in 0.4 seconds; it is 6\.0 away/);
 });
+
+// A flight that is stopped ends where it is. With the enemy still near, that is not having got away.
+test('avoidEnemies stopped with the enemy still near says so', async () => {
+    const { bot } = botWithZombie();
+    assert.equal(await skills.avoidEnemies(bot, 12), false);
+    assert.match(bot.output, /Stopped before getting 12 away from the zombie; it is 8\.0 away/);
+    assert.doesNotMatch(bot.output, /Moved 12 away/);
+});
+
+test('moveAway asked to flee passes on that it was stopped', async () => {
+    const { bot } = botWithZombie();
+    assert.equal(await skills.moveAway(bot, 30, true), false);
+});
+
+test('avoidEnemies stopped once the enemy is out of range has got away', async () => {
+    const { bot } = botWithZombie();
+    const setGoal = bot.pathfinder.setGoal;
+    bot.pathfinder.setGoal = goal => { setGoal(goal); bot.entity.position = new Vec3(-10, 64, 0); };
+    assert.equal(await skills.avoidEnemies(bot, 12), true);
+    assert.match(bot.output, /Moved 12 away from enemies/);
+});
