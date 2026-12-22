@@ -1,8 +1,8 @@
 // The fair query provider for world.js: searches answer from what the bot has seen, not from chunk data.
 //
-// Installed with setWorldQueries(fairQueries). From then on every caller of world.js (the prompt's
-// "current state", !nearbyBlocks, !entities, !collectBlocks, chests, furnaces, beds, modes, and code
-// the model writes) gets fair answers without being edited.
+// Fair play answers a bot's world queries with these (library/world_queries.js `WORLD_QUERIES`). From then
+// on every caller of world.js (the prompt's "current state", !nearbyBlocks, !entities, !collectBlocks,
+// chests, furnaces, beds, modes, and code the model writes) gets fair answers without being edited.
 //
 // Bots opt in one at a time with registerFairPlay(bot, { perception, policy }). An unregistered bot keeps
 // raw behavior, so tests, CE's own live scenarios and multi-bot setups aren't surprised.

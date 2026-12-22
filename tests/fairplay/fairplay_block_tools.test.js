@@ -2,7 +2,8 @@
 // knows, so a block buried out of sight comes back as unseen, never as the block the server sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setWorldQueries } from '../../src/agent/library/world_queries.js';
+import { WORLD_QUERIES } from '../../src/agent/library/world_queries.js';
+import { answer } from '../helpers/slots.js';
 import { createPerception } from '../../src/agent/perception/perception.js';
 import { fairQueries, registerFairPlay, unregisterFairPlay } from '../../src/agent/fairplay/fair_queries.js';
 import { resolvePolicy } from '../../src/agent/fairplay/policy.js';
@@ -25,9 +26,9 @@ function setup(t, { fair = true } = {}) {
     const perception = createPerception({ bot, rules: ALL_ROUND, getStateId: w.getStateId, ...NO_BUDGETS });
     if (fair) {
         registerFairPlay(bot, { perception, policy: ALL_ROUND });
-        setWorldQueries(fairQueries);
+        answer(bot, WORLD_QUERIES, fairQueries);
     }
-    t.after(() => { setWorldQueries(null); unregisterFairPlay(bot); });
+    t.after(() => unregisterFairPlay(bot));
     const agent = { bot, actions: { runAction: async (_label, fn) => await fn() } };
     const tool = async (name, args) => JSON.parse(await executeTool(agent, name, args));
     return { agent, bot, tool };
@@ -81,8 +82,8 @@ test('placeBlockAt answers nothing about an unseen spot: no "Already matches" fo
     assert.equal(placing, 1);
 });
 
-// A door's two halves under a provider that has seen every cell but those in `unseen`; /setblock writes into it.
-function doorWorld(t) {
+// A door's two halves under world queries that have seen every cell but those in `unseen`; /setblock writes into it.
+function doorWorld() {
     setSettings({ building_tools: true });
     const world = new Map(), sent = [], unseen = new Set();
     const at = (name, properties = {}) => ({ name, getProperties: () => properties });
@@ -90,19 +91,18 @@ function doorWorld(t) {
     const parse = message => { const [, x, y, z, spec] = message.split(' '); const [name, states = ''] = spec.split('[');
         return [`${x},${y},${z}`, at(name, Object.fromEntries(states.replace(']', '').split(',').filter(Boolean).map(s => s.split('='))))]; };
     const live = pos => world.get(key(pos)) || at('air');
-    setWorldQueries({
+    const bot = { registry: mcData('1.21.11'), modes: { isOn: () => true }, output: '', blockAt: live,
+        chat: message => { sent.push(message); world.set(...parse(message)); } };
+    answer(bot, WORLD_QUERIES, {
         blockAt: (_bot, pos) => unseen.has(key(pos)) ? null : live(pos),
         believedAt: (_bot, pos) => unseen.has(key(pos)) ? null : live(pos),
         whyNoBlock: (_bot, pos) => unseen.has(key(pos)) ? 'unseen' : 'unloaded',
     });
-    t.after(() => setWorldQueries(null));
-    const bot = { registry: mcData('1.21.11'), modes: { isOn: () => true }, output: '', blockAt: live,
-        chat: message => { sent.push(message); world.set(...parse(message)); } };
     return { agent: { bot, actions: { runAction: async (_label, fn) => await fn() } }, world, sent, unseen, at };
 }
 
-test('placeBlockAt won\'t call a door in place when the bot hasn\'t seen its other half', async t => {
-    const { agent, world, sent, unseen, at } = doorWorld(t);
+test('placeBlockAt won\'t call a door in place when the bot hasn\'t seen its other half', async () => {
+    const { agent, world, sent, unseen, at } = doorWorld();
     const states = { facing: 'east', hinge: 'left', open: false, powered: false };
     world.set('1,64,2', at('oak_door', { ...states, half: 'lower' }));
     world.set('1,65,2', at('oak_door', { ...states, half: 'upper' }));
@@ -115,8 +115,8 @@ test('placeBlockAt won\'t call a door in place when the bot hasn\'t seen its oth
     assert.deepEqual(sent, []);
 });
 
-test('cheat placeBlockAt sets a door whose other half\'s spot the bot hasn\'t seen, as it does the target', async t => {
-    const { agent, sent, unseen } = doorWorld(t);
+test('cheat placeBlockAt sets a door whose other half\'s spot the bot hasn\'t seen, as it does the target', async () => {
+    const { agent, sent, unseen } = doorWorld();
     unseen.add('1,65,2');
     const door = await executeTool(agent, 'placeBlockAt', { type: 'oak_door', x: 1, y: 64, z: 2, properties: { facing: 'east' } });
     assert.deepEqual(sent, ['/setblock 1 64 2 oak_door[facing=east,half=lower]', '/setblock 1 65 2 oak_door[facing=east,half=upper]']);

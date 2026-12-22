@@ -14,6 +14,9 @@ import { executeTool } from '../src/agent/commands/tool_registry.js';
 import { initModes } from '../src/agent/modes.js';
 import { serverProxy } from '../src/agent/mindserver_proxy.js';
 import { MemoryBank } from '../src/agent/memory_bank.js';
+import { COMMANDS } from '../src/agent/commands/points.js';
+import { memoryList } from '../src/agent/memory/index.js';
+import { attach } from './helpers/attach.js';
 
 async function loadGameData() {
     setSettings({ ...rootSettings, host: '127.0.0.1', port: 1, auth: 'offline' });
@@ -100,9 +103,9 @@ test('!blockAt and !scanBlocks read blocks through the query provider', async t 
     assert.match(getCommand('!blockAt').perform(agent, 2, 64, -3), /Block at \(2, 64, -3\): oak_stairs\[facing=north,half=bottom\]/);
     assert.match(getCommand('!blockAt').perform(agent, 0, 0, 0), /too far away to read/);
 
-    const { setWorldQueries } = await import('../src/agent/library/world_queries.js');
-    setWorldQueries({ blockAt: () => null, whyNoBlock: () => 'unseen' });
-    t.after(() => setWorldQueries(null));
+    const { WORLD_QUERIES } = await import('../src/agent/library/world_queries.js');
+    const { answer } = await import('./helpers/slots.js');
+    answer(agent, WORLD_QUERIES, { blockAt: () => null, whyNoBlock: () => 'unseen' });
     assert.match(getCommand('!blockAt').perform(agent, 2, 64, -3), /has not been seen/);
     const scan = getCommand('!scanBlocks').perform(agent, 0, 64, 0, 1, 64, 0);
     assert.match(scan, /unseen \(not in view\): 2/);
@@ -295,17 +298,22 @@ test('!followPlayer accepts seconds and cleans up its goal and paused modes', as
         assert.ok(unpaused.includes(mode), mode);
 });
 
+// An agent with world memory's commands (!recall among them), which are the agent's own: the parser finds them only
+// when it is asked for this agent.
+const rememberer = { bot: {}, blocked_actions: [] };
+attach(rememberer, ctx => { for (const command of memoryList) ctx.register(COMMANDS, command); });
+
 // A bare-word argument for a command whose only parameter is a string is what people (and
 // models drifting from the docs) actually type: !recall home, !findItem log. The parser used
 // to drop the word and report "given 0 args", which reads as a missing command, not a syntax
 // hint. The documented quoted form still works, and numeric/boolean commands are unchanged.
 test('a single string parameter accepts a bare-word argument', () => {
-    assert.deepEqual(parseCommandMessage('!recall home').args, ['home']);
+    assert.deepEqual(parseCommandMessage('!recall home', rememberer).args, ['home']);
     assert.deepEqual(parseCommandMessage('!newAction go and collect oak logs').args, ['go and collect oak logs']);
 });
 
 test('the documented quoted form still works for single string parameters', () => {
-    assert.deepEqual(parseCommandMessage('!recall("home")').args, ['home']);
+    assert.deepEqual(parseCommandMessage('!recall("home")', rememberer).args, ['home']);
 });
 
 test('a bare word fills a leading string parameter of a multi-argument command', () => {
@@ -339,20 +347,21 @@ test('the argument-count message reads a range as "1 to 2 args"', () => {
     assert.match(r, /requires 1 to 2 args\./, 'the range does not repeat the unit');
 });
 
-// agent.js cuts a model's reply with truncCommandMessage before it parses it, so the test does the same.
-const fromModel = reply => parseCommandMessage(truncCommandMessage(reply));
+// agent.js cuts a model's reply with truncCommandMessage before it parses it, both for its own agent, so the test
+// does the same.
+const fromModel = reply => parseCommandMessage(truncCommandMessage(reply, rememberer), rememberer);
 
 test("a model's bare argument survives the cut agent.js makes", () => {
     assert.deepEqual(fromModel('Let me check. !recall home').args, ['home']);
 });
 
 test('a bare argument ends at the end of its line', () => {
-    assert.deepEqual(parseCommandMessage('!recall home\nThen I will head back.').args, ['home']);
-    assert.equal(truncCommandMessage('!recall home\nThen I will head back.'), '!recall home');
+    assert.deepEqual(parseCommandMessage('!recall home\nThen I will head back.', rememberer).args, ['home']);
+    assert.equal(truncCommandMessage('!recall home\nThen I will head back.', rememberer), '!recall home');
 });
 
 test('single quotes in brackets read like the bare form', () => {
-    assert.deepEqual(parseCommandMessage("!recall('home')").args, ['home']);
+    assert.deepEqual(parseCommandMessage("!recall('home')", rememberer).args, ['home']);
 });
 
 test('a command with no bare form is still cut right after its name', () => {

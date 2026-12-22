@@ -177,14 +177,20 @@ on top of it, in `src/agent/fairplay/`:
 | File | What it is |
 |---|---|
 | `policy.js` | Turns the settings into one frozen object of rules: perception's rules of sight, and fair play's own |
-| `fair_queries.js` | The provider plugged into `world.js`, where the through-walls switches are applied |
+| `fair_queries.js` | The answers to `world.js`'s queries, where the through-walls switches are applied |
 | `commands.js` | The "not found means not seen" sentence added to an empty-handed search |
-| `install.js` | Switches all of the above on for one agent |
+| `install.js` | The module: switches all of the above on for one agent |
+| `index.js` | Exports the module's manifest, for the agent's list (`src/agent/modules.js`) |
 
-**How it hooks into Mindcraft.** Every block and entity search in Mindcraft goes through
-`src/agent/library/world.js`. Those calls pass through one swappable provider (`world_queries.js`), and
-fair play installs its own. That is why commands, skills, modes and prompts all became fair without being
-edited one by one.
+**How it hooks into Mindcraft.** Fair play is a module of the agent ([framework.md](framework.md)), and
+attaches at four points:
+
+| Point | What fair play does there |
+|---|---|
+| `WORLD_QUERIES` (slot) | Every block and entity search in Mindcraft goes through `src/agent/library/world.js`, which asks the bot's world queries (`world_queries.js`). Fair play answers them for its bot. That is why commands, skills, modes and prompts all became fair without being edited one by one |
+| `SIGHT_RULES` (slot) | Answers with its policy, so that world memory records under the same rules |
+| `PERCEPTION` (slot) | Answers with what the bot perceives in the world it is in, unless world memory is on, which then answers (its perception also knows what the bot remembers) |
+| `RESULT` (pipeline, band `hint`) | Adds the "not found means not seen" sentence to a search in vain, where the model reads the result |
 
 **Writing or porting a skill.** Find blocks and entities with `world.*`, never with `bot.findBlocks`,
 `bot.findBlock`, `bot.nearestEntity`, `bot.entities` or `bot.players[name].entity`. A test

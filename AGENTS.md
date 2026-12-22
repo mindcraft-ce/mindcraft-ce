@@ -6,6 +6,7 @@ Mindcraft CE is a Node.js / Mineflayer Minecraft bot powered by language models.
 
 - `main.js`, `settings.js`: entry point and global settings.
 - `src/agent/`: agent runtime, commands/skills, modes, memory, perception, fair play, brain/task/RP agents, vision and decisions.
+- `src/agent/modules.js`, `src/agent/framework/`: the list of the agent's modules (world memory, fair play) and the kernel they attach through; see `docs/framework.md`.
 - `src/models/`: provider adapters (`andy`, `openai`, `google`, `anthropic`, `ollama`, `ollama_cloud`, etc.).
 - `profiles/`: bot profiles and default prompts/templates.
 - `docs/`: user and developer documentation; `docs/site-meta.json` holds docs-site metadata.
@@ -32,3 +33,4 @@ Mindcraft CE is a Node.js / Mineflayer Minecraft bot powered by language models.
 - Do not connect bots to public servers with `allow_insecure_coding` enabled.
 - Preserve existing profiles, patches and unrelated working-tree changes. `allow_insecure_coding` defaults to false; predefined tools work without it.
 - Keep new settings documented in `settings.js` and the relevant `docs/` page.
+- A feature that can be turned on or left off attaches through the kernel (a module in `src/agent/modules.js`), not by edits to `agent.js` or by wrapping the bot's or the agent's methods; `docs/framework.md` has the points there are.

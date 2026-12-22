@@ -28,7 +28,6 @@ import { createNoticing, herdsIn, nearKey } from './noticing.js';
 
 const TAU = 2 * Math.PI;
 const WATCHING_MS = 60_000; // a cell seen this recently was being watched: a change to it is no surprise
-const containerWatch = new WeakMap(); // bot -> the one wrapper around its openBlock
 
 /**
  * @param {object} options
@@ -473,27 +472,9 @@ export function createRecorder({ bot, memory, perception = null, now = Date.now,
         things.setContents(opened.pos, items, { slots, freeSlots: slots === null ? null : slots - window.containerItems().length });
     }
 
-    // Every way of opening a container block goes through bot.openBlock, so one wrapper sees them all.
-    // The bot is wrapped once, however many recorders come and go (one per dimension the bot visits);
-    // the wrapper passes each opening on to whichever recorder is listening now.
-    function watchContainers() {
-        let watch = containerWatch.get(bot);
-        if (!watch) {
-            if (typeof bot.openBlock !== 'function') return;
-            watch = { onOpen: null };
-            containerWatch.set(bot, watch);
-            const openBlock = bot.openBlock;
-            bot.openBlock = async function (block, ...rest) {
-                const window = await openBlock.call(this, block, ...rest);
-                try { watch.onOpen?.(block, window); }
-                catch (error) { console.warn('[world memory] Could not note what is in the container:', error.message); }
-                return window;
-            };
-        }
-        watch.onOpen = onOpen;
-    }
+    /** A container the bot opened, with the window it got: what is in it is recorded now, and again when it closes. */
     const onOpen = (block, window) => {
-        if (!block?.position || typeof window?.containerItems !== 'function') return;
+        if (!listening || !block?.position || typeof window?.containerItems !== 'function') return;
         opened = { window, pos: block.position };
         snapshot();
     };
@@ -584,6 +565,12 @@ export function createRecorder({ bot, memory, perception = null, now = Date.now,
 
     return {
         view, tick, canWalkStraight, recordAt, attach,
+        /**
+         * Tells the recorder of a container the bot opened: `(block, window)`. Whoever hosts the recorder calls it
+         * for every open (an observer of the bot's openBlock, src/agent/body/points.js); a recorder that is not
+         * listening takes no note.
+         */
+        opened: onOpen,
         /** Is a look-around in progress? */
         get busy() { return pass !== null; },
         /**
@@ -593,11 +580,10 @@ export function createRecorder({ bot, memory, perception = null, now = Date.now,
          */
         get viewTakenIn() { return pass === null && Boolean(bot.entity?.position) && perception !== null && lastLookStands(); },
 
-        /** Starts listening for the bot moving, opening containers, digging and placing. start() does this too. */
+        /** Starts listening for the bot moving, digging and placing, and taking note of the containers it opens. start() does this too. */
         listen() {
             if (listening) return;
             listening = true;
-            watchContainers();
             for (const [event, listener] of listeners) bot.on?.(event, listener);
         },
 
@@ -615,8 +601,6 @@ export function createRecorder({ bot, memory, perception = null, now = Date.now,
             timer = null;
             for (const [event, listener] of listeners) bot.off?.(event, listener);
             listening = false;
-            const watch = containerWatch.get(bot);
-            if (watch?.onOpen === onOpen) watch.onOpen = null;
         },
     };
 }
