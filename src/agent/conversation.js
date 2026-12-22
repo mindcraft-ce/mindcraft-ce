@@ -110,6 +110,8 @@ class ConversationManager {
             if (this.awaiting_response && agent.isIdle()) {
                 wait_time += delta;
                 if (wait_time > this.wait_time_limit) {
+                    // What is said in answer goes to the partner, also when it hasn't said a word yet.
+                    agent.last_sender = convo_partner;
                     runDetached(
                         agent.handleMessage('system', `${convo_partner} hasn't responded in ${this.wait_time_limit/1000} seconds, respond with a message to them or your own action.`),
                         `Failed to prompt for stalled conversation with ${convo_partner}`

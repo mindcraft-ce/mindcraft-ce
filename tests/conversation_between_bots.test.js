@@ -223,3 +223,11 @@ test('a bot that restarts in a conversation takes it up again, though the other 
     await assertOver(talk);
 });
 
+test('a bot asked to speak up after a long wait speaks to the one it waits for', async t => {
+    const talk = await startTalk(t, { Andy: { replies: ['Bob, are you there?'] }, Bob: { replies: [] } });
+    await talk.Bob.keepBusy('action:collectBlocks');
+    await talk.Andy.run('!startConversation', 'Bob', 'Hello');
+    await talk.pass(33000, 500);
+    assert.deepEqual(talk.messages.map(m => m.message), ['Hello', 'Bob, are you there?']);
+});
+
