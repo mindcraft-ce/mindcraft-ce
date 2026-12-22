@@ -238,12 +238,16 @@ try {
 
     await step('walking laid a trail it can route back along', () => {
         const trail = memory().trail;
-        assert.ok(trail.size >= 4, `only ${trail.size} crumbs`);
         const from = trail.nearest(bot.entity.position, { maxDistance: 6 });
         const to = trail.nearest({ x: 2, y: 70, z: 0 }, { maxDistance: 6 });
         const route = trail.route(from.id, to.id);
         assert.ok(route, 'no route back to the chest');
-        return { crumbs: trail.size, routeSeconds: Number(route.seconds.toFixed(1)), stops: route.ids.length };
+        // How many crumbs that is depends on where the bot's jumps land. What holds for any walk is that no two
+        // in a row are so far apart (twice the join radius) that a walk across the gap would miss them both.
+        assert.ok(route.points.length >= 3, `only ${route.points.length} crumbs on the way back`);
+        const longest = Math.max(...route.points.slice(1).map((p, i) => Math.hypot(p.x - route.points[i].x, p.y - route.points[i].y, p.z - route.points[i].z)));
+        assert.ok(longest <= 5.1, `${longest.toFixed(1)} blocks between two crumbs`);
+        return { crumbs: trail.size, longestGap: Number(longest.toFixed(1)), routeSeconds: Number(route.seconds.toFixed(1)), stops: route.ids.length };
     });
 
     await step('a spot named where the bot stands is a place it can recall by name', () => {

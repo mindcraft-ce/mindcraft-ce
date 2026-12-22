@@ -140,8 +140,11 @@ test('code that does not parse throws a SyntaxError', () => {
 
 test('coder stops waiting for the model when interrupted and waits out its abandoned answer', async () => {
     const name = `.tmp_coder_abandon_${process.pid}`;
+    // The model answers its first request when the test says so, not after a set time: nothing here is measured
+    // by the clock, which a busy machine would fail.
+    let answer_first;
+    const first_answer = new Promise(resolve => { answer_first = resolve; });
     try {
-        const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
         let asked = 0;
         let in_flight = false;
         let first_asked;
@@ -162,7 +165,7 @@ test('coder stops waiting for the model when interrupted and waits out its aband
                     const n = asked;
                     first_asked();
                     try {
-                        await sleep(700);
+                        if (n === 1) await first_answer;
                         return '```\nawait null; log(bot, "written ' + n + ' " + typeof goals + " " + typeof require("vec3").Vec3);\n```';
                     } finally {
                         in_flight = false;
@@ -176,17 +179,22 @@ test('coder stops waiting for the model when interrupted and waits out its aband
 
         const first = coder.generateCode(history);
         await asked_once;
-        const interrupted_at = Date.now();
         bot.interrupt_code = true;
-        assert.equal(await first, null);
-        assert.ok(Date.now() - interrupted_at < 400, 'generateCode kept waiting for the coding model after interrupt');
+        // The model has not answered yet, so this returns only if generateCode stopped waiting for it.
+        const gave_up = await Promise.race([first, new Promise(resolve => setTimeout(resolve, 30_000, 'still waiting').unref())]);
+        assert.equal(gave_up, null, 'generateCode kept waiting for the coding model after interrupt');
 
         // The model is still busy with the abandoned request. The next ask waits for it instead of getting no response.
         bot.interrupt_code = false;
-        const summary = await coder.generateCode(history);
+        const second = coder.generateCode(history);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.equal(asked, 1, 'the model is not asked again while it is still busy');
+        answer_first();
+        const summary = await second;
         assert.equal(asked, 2);
         assert.match(summary, /written 2 object function/);
     } finally {
+        answer_first(); // a failed test leaves nothing waiting for it
         rmSync(path.join(process.cwd(), 'bots', name), { recursive: true, force: true });
     }
 });

@@ -47,6 +47,14 @@ function walker(trail, now, start) {
             trail.visit(p);
             return trail.current;
         },
+        /** Jumps along level ground: in the air on the way, on the ground where it lands. */
+        hopTo(x, y, z) {
+            moveTo({ x, y: y + 0.5, z }, { supported: false });
+            now.advance(50);
+            p = { x, y, z };
+            trail.visit(p);
+            return trail.current;
+        },
         /** Appears somewhere else without walking there. */
         teleport(x, y, z) { p = { x, y, z }; now.advance(50); trail.visit(p); return trail.current; },
         wait(ms) { now.advance(ms); trail.visit(p); },
@@ -122,6 +130,29 @@ test('a path crossing midway between two old crumbs still joins', () => {
     bot.to(6, 64, 10);
     assert.ok(trail.route(start, 5), 'a route from the new walk onto the old one');
     assert.ok(trail.route(1, bot.at), 'and from the old walk onto the new one');
+});
+
+test('a sprint with jumps leaves no gap a crossing walk could miss', () => {
+    const now = clock();
+    const trail = createTrail({ scope: SCOPE, now });
+    // As a live bot moved: a step and a jump that lands 6.25 blocks from the first crumb, then jump after jump.
+    const bot = walker(trail, now, { x: 0, y: 64, z: 0 });
+    const started = now();
+    bot.to(2.25, 64, 0);
+    for (const x of [6.25, 10.5, 14.75]) bot.hopTo(x, 64, 0);
+    const took = (now() - started) / 1000;
+    const end = bot.at;
+
+    const crumbs = Array.from({ length: trail.size }, (_, i) => trail.get(i + 1));
+    assert.deepEqual(crumbs.map(crumb => Math.round(crumb.x * 10) / 10), [0, 2.3, 6.3, 10.5, 14.8]);
+    // The way takes as long as the walk did, shared out between the links.
+    assert.ok(Math.abs(trail.route(1, end).seconds - took) < 0.3, `${trail.route(1, end).seconds} s for a walk of ${took} s`);
+
+    // Midway along that first stretch, a walk across it still joins.
+    bot.teleport(3.25, 64, -12);
+    const across = bot.at;
+    bot.to(3.25, 64, 12);
+    assert.ok(trail.route(across, 1), 'the walk across is joined to the jumps');
 });
 
 test('two corridors two blocks apart with a wall between them do not merge', () => {
