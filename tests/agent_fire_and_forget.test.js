@@ -95,7 +95,8 @@ test('cleanKill has saved the history by the time the exit starts, and a failed 
         agent.bot = { chat() {} };
         agent.history = { add() {}, save: async () => { events.push('save'); if (fails) throw new Error('disk is full'); } };
         agent.exit = async code => { events.push(`exit ${code}`); };
-        await agent.cleanKill('Stopped.', 0);
-        assert.deepEqual(events, ['save', 'exit 0']);
+        // Not exit code 0: a cleanKill that ended this process itself would then pass for a test that passed.
+        await agent.cleanKill('Stopped.', 1);
+        assert.deepEqual(events, ['save', 'exit 1']);
     }
 });
