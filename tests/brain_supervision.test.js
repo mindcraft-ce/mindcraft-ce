@@ -146,6 +146,14 @@ test('a Brain that stops the task and answers the player in one reply is not ask
     await system.handleMessage('Player','That is enough stone, thanks.');
     assert.equal(system.currentDirective,null);assert.equal(counts().brainCalls,1);assert.deepEqual(said.map(s=>s[1]),['Stopped mining.']);
 });
+test('a Task that calls stop while working its job goes on with the job',async t=>{
+    const {system,agent,counts}=setup(t,[turn(call('directTask',{objective:'Cancel the mining. Craft a chest.'}))],
+        [turn(call('stop')),turn(call('taskDone',{summary:'Crafted a chest'}))]);
+    Object.assign(agent,{clearBotLogs:()=>{}});agent.actions.cancelResume=()=>{};
+    agent.self_prompter={handleUserPromptedCmd:()=>{},isActive:()=>false};
+    await system.handleMessage('Player','Forget the stone. Craft a chest.');await system.activeTask;
+    assert.equal(system.lastDirective.outcome,'done');assert.deepEqual(counts(),{brainCalls:1,taskCalls:2,stops:1});
+});
 test('near-identical instructions become context while a task is running',async t=>{
     const {system,agent}=setup(t);let finish;
     system.task.performTask=()=>new Promise(resolve=>{finish=resolve;});

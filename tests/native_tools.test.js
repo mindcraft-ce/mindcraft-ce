@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { setSettings } from '../src/agent/settings.js';
 import { getCommands, getCommand, isCommandHidden } from '../src/agent/commands/index.js';
 import { getToolDefinitions, executeTool } from '../src/agent/commands/tool_registry.js';
@@ -219,6 +220,54 @@ test('native agent serializes overlapping conversations and stop invalidates que
     resolve(['old response', []]);
     await Promise.all([first, second]);
     assert.equal(count, 1);
+});
+
+// An agent without a Brain whose model answers with `turns`, one [text, calls] for each request.
+function singleAgent(turns) {
+    setSettings({agent_max_steps: 6, agent_max_tool_calls: 10, tool_narration: 'none'});
+    const said = [], stops = [], asked = [];
+    const agent = {name: 'TestBot', blocked_actions: [], bot: Object.assign(new EventEmitter(), {inventory: {items: () => []}}), clearBotLogs() {},
+        self_prompter: {isActive: () => false, handleUserPromptedCmd() {}},
+        actions: {stop: () => {stops.push(1); return Promise.resolve();}, cancelResume() {}, currentActionLabel: ''},
+        history: {getHistory: () => [...input], add: () => Promise.resolve(), save: () => Promise.resolve()},
+        prompter: {use_brain: false, profile: {tool_narration: 'none'}, promptTools: history => {
+            asked.push(structuredClone(history));
+            const turn = turns.shift();
+            return turn ? Promise.resolve(turn) : Promise.reject(new Error('Unexpected request'));
+        }},
+        routeResponse: (source, text) => {said.push([source, text]); return Promise.resolve();}};
+    const system = agent.agentSystem = new AgentSystem(agent);
+    return {agent, system, said, stops, asked};
+}
+const stopCall = {id: 'stop-1', name: 'stop', arguments: {}};
+
+test('a model that calls stop goes on with what the player asked, and answers', async () => {
+    const {system, said, stops, asked} = singleAgent([['', [stopCall]], ['Stopped the mining. Now for the chest.', []]]);
+    await system.handleMessage('Player', 'cancel the mining, then craft a chest', () => false, 6);
+    assert.equal(stops.length, 1);
+    assert.match(asked[1].at(-1).content, /Agent stopped/, 'the model is told that the bot has stopped');
+    assert.deepEqual(said, [['Player', 'Stopped the mining. Now for the chest.']]);
+});
+
+test('a model that calls stop leaves the next player\'s message to be answered', async () => {
+    const {system, said} = singleAgent([['', [stopCall]], ['Stopped.', []], ['Hi Alex.', []]]);
+    await Promise.all([system.handleMessage('Steve', 'cancel the mining please', () => false, 6),
+        system.handleMessage('Alex', 'hello', () => false, 6)]);
+    assert.deepEqual(said, [['Steve', 'Stopped.'], ['Alex', 'Hi Alex.']]);
+});
+
+test('a stop from outside the model ends the work in hand and what waits behind it', async () => {
+    const {agent, system, said, asked} = singleAgent([]);
+    let answer;
+    agent.prompter.promptTools = history => {asked.push(history); return new Promise(resolve => {answer = resolve;});};
+    const first = system.handleMessage('Steve', 'craft a chest', () => false, 6);
+    const second = system.handleMessage('Alex', 'hello', () => false, 6);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(await executeTool(agent, 'stop'), 'Agent stopped.');
+    answer(['Here is your chest.', []]);
+    await Promise.all([first, second]);
+    assert.equal(asked.length, 1);
+    assert.deepEqual(said, []);
 });
 
 test('generated augments require explicit code permission and registries are bot-scoped', async () => {
