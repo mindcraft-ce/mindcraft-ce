@@ -32,6 +32,15 @@ export function skinCommand(profile) {
     return profile?.skin ? `/skin set URL ${profile.skin.model} ${profile.skin.path}` : null;
 }
 
+// Fire-and-forget an async operation whose failure should be logged, not crash the
+// process: an un-awaited rejection would otherwise take the agent down on Node's
+// default unhandled-rejection behaviour. The operation starts at once, not a microtask
+// later: history.save() writes its file before it returns, and cleanKill relies on that.
+function fireAndForget(operation, label) {
+    const report = error => console.error(`${label}:`, error?.message ?? error);
+    try { Promise.resolve(operation()).catch(report); } catch (error) { report(error); }
+}
+
 export class Agent {
     legacyStopGeneration = 0;
     // Where Cartography's map feed takes its chunks from (the `source` option in topography/feed.js).
@@ -305,7 +314,7 @@ export class Agent {
             const user_command_name = containsCommand(message);
             if (user_command_name) {
                 if (!commandExists(user_command_name, this)) {
-                    this.routeResponse(source, `Command '${user_command_name}' does not exist.`);
+                    fireAndForget(() => this.routeResponse(source, `Command '${user_command_name}' does not exist.`), 'Error routing response');
                     return false;
                 }
                 await this.runUserCommand(source, user_command_name, () => executeCommand(this, message), message);
@@ -335,7 +344,7 @@ export class Agent {
             this.history.add('system', behavior_log);
         }
         this.history.add(source, message);
-        this.history.save();
+        fireAndForget(() => this.history.save(), 'Failed to save history');
     }
 
     /**
@@ -406,7 +415,7 @@ export class Agent {
                 this.self_prompter.handleUserPromptedCmd(self_prompt, isAction(command_name, this));
 
                 if (settings.show_command_syntax === "full") {
-                    this.routeResponse(source, res);
+                    fireAndForget(() => this.routeResponse(source, res), 'Error routing response');
                 }
                 else if (settings.show_command_syntax === "shortened") {
                     // show only "used !commandname"
@@ -414,13 +423,13 @@ export class Agent {
                     let chat_message = `*used ${command_name.substring(1)}*`;
                     if (pre_message.length > 0)
                         chat_message = `${pre_message}  ${chat_message}`;
-                    this.routeResponse(source, chat_message);
+                    fireAndForget(() => this.routeResponse(source, chat_message), 'Error routing response');
                 }
                 else {
                     // no command at all
                     let pre_message = res.substring(0, res.indexOf(command_name)).trim();
                     if (pre_message.trim().length > 0)
-                        this.routeResponse(source, pre_message);
+                        fireAndForget(() => this.routeResponse(source, pre_message), 'Error routing response');
                 }
 
                 // Stop this command chain as well as any legacy turn awaiting a reply.
@@ -437,12 +446,12 @@ export class Agent {
             }
             else { // conversation response
                 await this.history.add(this.name, res);
-                this.routeResponse(source, res);
-                this.history.save();
+                fireAndForget(() => this.routeResponse(source, res), 'Error routing response');
+                fireAndForget(() => this.history.save(), 'Failed to save history');
                 break;
             }
             
-            this.history.save();
+            fireAndForget(() => this.history.save(), 'Failed to save history');
         }
 
         if (typeof onResult === 'function') onResult({stalled:false,usedTool:used_command,progressed:used_command});
@@ -461,7 +470,7 @@ export class Agent {
         this.cancelWaitingAnswer();
         if (['!stop', '!restart', '!clearChat'].includes(commandName)) this.agentSystem?.cancelTask();
         if (commandName === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
-        this.routeResponse(source, `*${source} used ${commandName.substring(1)}*`);
+        fireAndForget(() => this.routeResponse(source, `*${source} used ${commandName.substring(1)}*`), 'Error routing response');
         // The model does not see a command someone else runs on it unless it is in the recent behaviors log.
         if (this.bot?.modes && typeof this.bot.modes.behavior_log === 'string') {
             this.bot.modes.behavior_log += `${source} ran the command ${commandName.substring(1)} on you.\n`;
@@ -476,7 +485,7 @@ export class Agent {
         }
         const result = await run();
         if (result)
-            this.routeResponse(source, result);
+            fireAndForget(() => this.routeResponse(source, result), 'Error routing response');
         return result;
     }
 
@@ -500,7 +509,17 @@ export class Agent {
         }
     }
 
+    // Says something in open chat. Most callers do not wait for it, so a failure (the translation, or a chat the
+    // connection can't take) is logged here and never rejects: a message that was not said stops nothing else.
     async openChat(message) {
+        try {
+            await this._sendOpenChat(message);
+        } catch (error) {
+            console.error('Failed to send chat:', error?.message ?? error);
+        }
+    }
+
+    async _sendOpenChat(message) {
         let to_translate = message;
         let remaining = '';
         let command_name = containsCommand(message);
@@ -780,7 +799,8 @@ export class Agent {
         } catch (error) {
             console.error(`[cleanKill] ${this.name}: failed to send exit message`, error?.message || error);
         }
-        this.history.save();
+        // Runs the save now, so the file is written before the exit starts; a failed one does not stop the exit.
+        fireAndForget(() => this.history.save(), 'Failed to save history');
         return this.exit(code);
     }
 }
