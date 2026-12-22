@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { kernelOf, runAlone } from '../../src/agent/framework/index.js';
 import { getCommand, getCommands, isAction, parseCommandMessage, truncCommandMessage } from '../../src/agent/commands/index.js';
+import convoManager from '../../src/agent/conversation.js';
 import { selfPrompting } from '../../src/agent/self_prompting/index.js';
 import { NO_SELF_PROMPTING, selfPrompterOf } from '../../src/agent/self_prompting/points.js';
 import { SelfPrompter } from '../../src/agent/self_prompter.js';
@@ -82,6 +83,25 @@ test('!goal sets the goal through the module, and !endGoal stops it', async t =>
     prompter.loop_active = false;
     assert.equal(await getCommand('!endGoal', agent).perform(agent), 'Self-prompting stopped.');
     assert.equal(prompter.isStopped(), true);
+});
+
+test('!goal with nothing in it is refused and says so, and does not bring an ended goal back', async t => {
+    t.mock.method(console, 'log', () => {});
+    const agent = agentInWorld();
+    const prompter = runAlone(selfPrompting, agent);
+    t.after(() => kernelOf(agent)?.dispose());
+    const goal = getCommand('!goal', agent);
+    assert.match(await goal.perform(agent, ''), /goal/i, 'with no goal before it');
+    prompter.prompt = 'gather wood'; // a goal that has ended leaves its prompt behind
+    for (const empty of ['', '   ']) {
+        assert.match(await goal.perform(agent, empty), /goal/i);
+        assert.equal(prompter.isStopped(), true);
+    }
+    // In a conversation the goal would only be put down to wait.
+    t.mock.method(convoManager, 'inConversation', () => true);
+    assert.match(await goal.perform(agent, ''), /goal/i);
+    assert.equal(prompter.isStopped(), true);
+    assert.equal(prompter.prompt, 'gather wood');
 });
 
 test('once the bot is in the world, the module\'s clock hands the self-prompter the time gone by', t => {

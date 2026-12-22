@@ -13,11 +13,15 @@ export const goalCommands = [
             if (agent.prompter?.use_brain) {
                 return 'Self-prompting goals are not used in Brain mode; use Brain goals and tasks instead.';
             }
+            // Started with no prompt, the self-prompter takes up its last goal, even one that was ended.
+            if (!prompt?.trim()) {
+                return 'No goal was given, so nothing was changed. Say what the goal is.';
+            }
             if (convoManager.inConversation()) {
                 selfPrompterOf(agent).setPromptPaused(prompt);
             }
             else {
-                selfPrompterOf(agent).start(prompt);
+                return selfPrompterOf(agent).start(prompt);
             }
         }
     },
