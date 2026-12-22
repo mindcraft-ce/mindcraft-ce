@@ -4981,7 +4981,7 @@ export async function useDoor(bot, door_pos=null) {
     if (!door_pos) {
         // One search for every kind of door at once, which also finds the nearest door, not the nearest of
         // the first kind listed. A search per kind scanned the area once for each of them.
-        door_pos = world.getNearestBlocks(bot, mc.HAND_OPENED_DOORS, 16, 1)[0]?.position;
+        door_pos = world.getNearestBlocks(bot, mc.getHandOpenedDoors(), 16, 1)[0]?.position;
     } else {
         door_pos = Vec3(door_pos.x, door_pos.y, door_pos.z);
     }

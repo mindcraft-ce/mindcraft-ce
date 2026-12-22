@@ -393,7 +393,7 @@ export class Agent {
             let command_name = containsCommand(res);
 
             if (command_name) { // contains query or command
-                res = truncCommandMessage(res); // everything after the command is ignored
+                res = truncCommandMessage(res, this); // everything after the command is ignored
                 await this.history.add(this.name, res);
                 
                 if (!commandExists(command_name, this)) {
