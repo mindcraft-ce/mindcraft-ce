@@ -150,7 +150,15 @@ export class AgentSystem {
             await this.say(source,a.message,true);return 'Message delivered.';
         }
         if(call.name==='wait') return 'Waiting for relevant events.';
-        if(call.name==='stopTask') {this.task.cancelTask();await this.halt();this.currentDirective=null;return 'Task stopped.';}
+        if(call.name==='stopTask') {
+            this.task.cancelTask();
+            // Notes still queued were for this task. The next one starts without them.
+            this.queue.clear();
+            await this.halt();
+            if(this.currentDirective) this.lastDirective={...this.currentDirective,outcome:'stopped'};
+            this.currentDirective=null;
+            return 'Task stopped.';
+        }
         if(call.name==='injectNote') {
             if(typeof a.note!=='string') throw new Error('injectNote requires a note');
             if(!this.activeTask&&this.lastDirective?.outcome!=='stopped'&&this.lastDirective)

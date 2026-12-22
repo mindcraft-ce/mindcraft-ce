@@ -87,6 +87,18 @@ test('a follow that was stopped is not taken up again when the bot is idle',asyn
         if(way!=='a new job') assert.deepEqual(said.map(s=>s[1]),['Stopped.']);
     }
 });
+test('after the Brain stops a task, a note does not bring back an older one, and the next starts without the old notes',async t=>{
+    const {system}=setup(t);const started=[];let finish;
+    system.task.performTask=objective=>{started.push(objective);return new Promise(resolve=>{finish=resolve;});};
+    await system.startDirective({objective:'Gather wood'},'Player');finish({work_done:true});await system.activeTask;
+    await system.startDirective({objective:'Mine iron'},'Player');
+    await system.apply(call('injectNote',{note:'Use the stone pickaxe'}),'Player');
+    await system.apply(call('stopTask'),'Player');finish({work_done:false});await system.activeTask;
+    assert.deepEqual([system.lastDirective.objective,system.lastDirective.outcome],['Mine iron','stopped']);
+    assert.deepEqual(system.queue.drain(),[]);
+    await system.apply(call('injectNote',{note:'The player is at the spawn'}),'Player');
+    assert.deepEqual(started,['Gather wood','Mine iron']);
+});
 test('decision triage ignores confident unrelated chat and uncertainty falls back to Brain',async t=>{
     const {system,agent,counts}=setup(t,[turn(call('wait'))]);
     agent.decisions={enabled:true,config:{min_probability:0.85},triage:()=>Promise.resolve({addressed:0.01})};
