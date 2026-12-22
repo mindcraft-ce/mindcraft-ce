@@ -488,10 +488,10 @@ export const actionsList = [
             'player_name': { type: 'string', description: 'The name of the player to end the conversation with.' }
         },
         perform: async function (agent, player_name) {
-            if (!convoManager.inConversation(player_name))
+            // A bot on text commands sent this command along with its last words, which ended it already.
+            if (!convoManager.leaveConversation(player_name) && !convoManager.hasEnded(player_name))
                 return `Not in conversation with ${player_name}.`;
-            convoManager.endConversation(player_name);
-            return `Converstaion with ${player_name} ended.`;
+            return `Conversation with ${player_name} ended.`;
         }
     },
     {

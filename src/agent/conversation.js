@@ -61,6 +61,16 @@ export class Conversation {
     }
 }
 
+// A conversation is ended by a message that carries this command, whichever way the bots call their tools: a bot on
+// text commands writes it after its last words, and one on native tools has it sent for it.
+const END_COMMAND = /!endConversation(?:\(\s*["']?([^"')]*)["']?\s*\))?/;
+
+/** Whether a message to `name` ends the conversation with it. One that names another bot is about another conversation. */
+function endsConversationWith(name, message) {
+    const command = message.match(END_COMMAND);
+    return !!command && (!command[1] || command[1] === name);
+}
+
 const WAIT_TIME_START = 30000;
 class ConversationManager {
     constructor() {
@@ -181,15 +191,55 @@ class ConversationManager {
             return;
         convo.active = true;
 
-        const end = message.includes('!endConversation');
+        const end = endsConversationWith(send_to, message);
         const json = {
             'message': message,
             start,
             end,
         };
 
-        this.awaiting_response = true;
+        this.awaiting_response = !end;
         sendBotChatToServer(send_to, json);
+        // The other bot takes the conversation for over once it reads this, so it is over here too.
+        if (end) this.endConversation(send_to);
+    }
+
+    /** Tells a bot that the conversation with it is over, after some last words if there are any. */
+    _sendEnding(send_to, words='') {
+        sendBotChatToServer(send_to, {
+            message: `${words} !endConversation("${send_to}")`.trim(),
+            start: false,
+            end: true,
+        });
+    }
+
+    /**
+     * Ends the conversation with a bot and tells it so.
+     * @returns {boolean} false when there was none to end.
+     */
+    leaveConversation(name) {
+        if (!this.inConversation(name)) return false;
+        this._sendEnding(name);
+        this.endConversation(name);
+        return true;
+    }
+
+    /** True when a conversation with this bot has ended, from either side, and none has started since. */
+    hasEnded(name) {
+        return !!this.convos[name]?.ignore_until_start;
+    }
+
+    /**
+     * The other bot ended the conversation. It is over here at once, busy or not, and the last words go into
+     * history without a model being asked: an answer to a goodbye would only bring another.
+     */
+    _receiveEnding(sender, received) {
+        const convo = this._getConvo(sender);
+        convo.queue({ ...received, message: received.message.replace(END_COMMAND, '').trim() });
+        const words = compileInMessages(convo).message.trim();
+        const note = words ? `Conversation with ${sender} ended with message: "${_tagMessage(words)}"` : `${sender} ended the conversation.`;
+        runDetached(_recordNote(note), `Failed to record the end of the conversation with ${sender}`);
+        this.endConversation(sender);
     }
 
     async receiveFromBot(sender, received) {
@@ -197,6 +247,11 @@ class ConversationManager {
 
         if (convo.ignore_until_start && !received.start)
             return;
+
+        if (received.end) {
+            this._receiveEnding(sender, received);
+            return;
+        }
 
         // check if any convo is active besides the sender
         if (this.inConversation() && !this.inConversation(sender)) {
@@ -272,7 +327,8 @@ class ConversationManager {
 
     endAllConversations() {
         for (const sender in this.convos) {
-            this.endConversation(sender);
+            if (!this.leaveConversation(sender))
+                this.endConversation(sender);
         }
         if (agent.self_prompter.isPaused()) {
             runDetached(_resumeSelfPrompter(), 'Failed to resume self-prompting after ending conversations');
@@ -280,11 +336,8 @@ class ConversationManager {
     }
 
     forceEndCurrentConversation() {
-        if (this.activeConversation) {
-            let sender = this.activeConversation.name;
-            this.sendToBot(sender, '!endConversation("' + sender + '")', false, false);
-            this.endConversation(sender);
-        }
+        if (this.activeConversation)
+            this.leaveConversation(this.activeConversation.name);
     }
 }
 
@@ -369,13 +422,8 @@ function _handleFullInMessage(sender, received) {
     const convo = convoManager._getConvo(sender);
     convo.active = true;
 
-    let message = _tagMessage(received.message);
-    if (received.end) {
-        convoManager.endConversation(sender);
-        message = `Conversation with ${sender} ended with message: "${message}"`;
-        sender = 'system'; // bot will respond to system instead of the other bot
-    }
-    else if (received.start)
+    const message = _tagMessage(received.message);
+    if (received.start)
         agent.shut_up = false;
     convo.inMessageTimer = null;
     runDetached(agent.handleMessage(sender, message), `Failed to handle queued conversation message from ${sender}`);
@@ -383,6 +431,13 @@ function _handleFullInMessage(sender, received) {
 
 function _tagMessage(message) {
     return "(FROM OTHER BOT)"+message;
+}
+
+/** Puts an event into the bot's history, and into its Brain's when it has one, without asking a model about it. */
+async function _recordNote(note) {
+    if (agent.agentSystem) return await agent.agentSystem.recordWorldEvent(note);
+    await agent.history.add('system', note);
+    await agent.history.save();
 }
 
 async function _resumeSelfPrompter() {
