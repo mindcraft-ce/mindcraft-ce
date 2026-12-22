@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, rmSync } from 'fs';
 import path from 'path';
 import { addInterruptChecks, Coder } from '../src/agent/coder.js';
+import { CHECKED_BOT } from '../src/agent/loop_guard.js';
 
 const template = readFileSync(new URL('../bots/execTemplate.js', import.meta.url), 'utf8');
 
@@ -12,7 +13,7 @@ async function run(code, bot = {}) {
     bot.interrupt_code = bot.interrupt_code ?? false;
     const log = (bot, message) => { bot.output += message + '\n'; };
     const src = addInterruptChecks(template.replace('/* CODE HERE */', code));
-    const main = new Function('log', `return ${src}`)(log);
+    const main = new Function('log', CHECKED_BOT, `return ${src}`)(log, bot);
     await main(bot);
     return bot;
 }
