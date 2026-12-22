@@ -393,3 +393,23 @@ test('a number stays part of the text when the text is all there is', () => {
     assert.deepEqual(parseCommandMessage('!goToRememberedPlace base 2').args, ['base 2']);
     assert.deepEqual(parseCommandMessage('!attack 3').args, ['3', 1], 'the first argument is never taken for a later one');
 });
+
+test('a command named inside a sentence does not take the rest of it as its argument', () => {
+    for (const message of ['what does !goal do?', 'I could set a !goal or keep mining.', 'You can use !rememberHere to save this spot.']) {
+        assert.match(parseCommandMessage(message), /was given 0 args, but requires 1 arg\./, message);
+        assert.equal(truncCommandMessage(message), message.match(/^.*?!\w+/)[0], 'and a reply is cut right after the name');
+    }
+    assert.deepEqual(parseCommandMessage('I will set a !goal("mine iron") now').args, ['mine iron'], 'the documented form works anywhere');
+});
+
+test('a bare call is read where a sentence or a line starts', () => {
+    for (const before of ['', '  ', 'Let me check. ', 'Sure! ', 'Where was it? ', 'One moment: ', 'On my way.\n', '好的。'])
+        assert.deepEqual(fromModel(`${before}!recall home`).args, ['home'], JSON.stringify(before));
+});
+
+test('the punctuation that ends a bare call is not part of its argument', () => {
+    assert.deepEqual(parseCommandMessage('!rememberHere home.').args, ['home']);
+    assert.deepEqual(parseCommandMessage("!rememberHere('home').").args, ['home']);
+    assert.deepEqual(parseCommandMessage('!attack zombie 3!').args, ['zombie', 3]);
+    assert.deepEqual(parseCommandMessage('!goal mine iron. Then smelt it.').args, ['mine iron. Then smelt it']);
+});

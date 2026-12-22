@@ -105,6 +105,8 @@ export function addCommand(kernel, command, { action = false } = {}) {
 
 const commandRegex = /!(\w+)(?:\(((?:-?\d+(?:\.\d+)?|true|false|"[^"]*")(?:\s*,\s*(?:-?\d+(?:\.\d+)?|true|false|"[^"]*"))*)\))?/
 const argRegex = /-?\d+(?:\.\d+)?|true|false|"[^"]*"/g;
+// What stands before a bare call: nothing on its line, or the end of a sentence.
+const beforeBareRegex = /(?:^|[\n:\p{Sentence_Terminal}])\s*$/u;
 // The numbers and booleans a bare call ends in, after its text.
 const trailingValuesRegex = /(?:[\s,]+(?:-?\d+(?:\.\d+)?|true|false))+$/;
 
@@ -170,17 +172,22 @@ function checkInInterval(number, lowerBound, upperBound, endpointType) {
  * The bare form of a call, `!recall home`, for a command whose first parameter is a string and whose others are
  * optional: the rest of the line is that string, but for the values a command with more parameters ends in, which
  * go to those (`!attack zombie 3`). `!recall('home')`, with the quotes the documented form doesn't take, reads the
- * same. truncCommandMessage and parseCommandMessage both read it here, so a model's reply and a
- * player's message end the command in the same place.
+ * same. Only a command that starts a line or a sentence is read this way: one named inside a sentence ("what does
+ * !goal do?") is being talked about, and the rest of that sentence is not its argument.
+ * truncCommandMessage and parseCommandMessage both read it here, so a model's reply and a player's message end the
+ * command in the same place.
  * @returns {{args: string[], length: number} | null} the arguments, and how many characters after the command's
- *     name they took; null when the call has brackets the regex read, or the command takes no bare argument
+ *     name they took; null when the call has brackets the regex read, is inside a sentence, or the
+ *     command takes no bare argument
  */
 function bareArgument(message, commandMatch, command) {
     if (commandMatch[2] || !command) return null;
     const params = commandParams(command);
     if (params[0]?.type !== 'string' || !params.slice(1).every(param => param.optional)) return null;
+    if (!beforeBareRegex.test(message.slice(0, commandMatch.index))) return null;
     const rest = message.slice(commandMatch.index + commandMatch[0].length).match(/^(?:[ \t]+|(?=\())([^\n]*)/);
-    let value = rest?.[1].trim();
+    // the punctuation that ends the line is the sentence's, not the argument's
+    let value = rest?.[1].trim().replace(/\p{Sentence_Terminal}+$/u, '');
     if (value?.startsWith('(') && value.endsWith(')')) value = value.slice(1, -1).trim();
     if (!value) return null;
     const trailing = params.length > 1 ? value.match(trailingValuesRegex) : null;
