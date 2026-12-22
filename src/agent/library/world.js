@@ -521,6 +521,35 @@ export function getNearbyBlockTypes(bot, distance=16) {
     return found;
 }
 
+// How long the bot looks for a way to a mob or an item before it takes there to be none: WAY_MS, and until it has
+// looked at WAY_STEPS places, but never past WAY_MOST_MS. By the clock alone a busy computer, which gets a part of
+// each second, had hardly begun when its time was up, and a zombie nine blocks off, a few steps round the
+// end of a wall, was taken to be out of reach.
+const WAY_MS = 100, WAY_STEPS = 500, WAY_MOST_MS = 1000;
+
+/**
+ * The end of a route search from where the bot stands: the pathfinder's last result ('success', 'noPath', or whatever
+ * it had come to when its time was up).
+ *
+ * getPathTo(movements, goal, timeout) runs only the first slice of the search: the pathfinder stops after
+ * bot.pathfinder.tickTimeout (40 ms) and says "partial", expecting to be called again. A way that took longer than
+ * that to find came back as no clear path, though the search was given 100 ms, and a reflex that needs one (fleeing a
+ * monster) was passed over for the next. So the search goes on slice by slice until it succeeds, fails or runs out
+ * of its time, letting the game run in between.
+ */
+async function searchWay(bot, movements, goal) {
+    movements.updateLavaAvoidance?.(); // as getPathTo does before it searches
+    const began = performance.now();
+    let path = null;
+    for (const { result } of bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: WAY_MOST_MS })) {
+        path = result;
+        if (result.status !== 'partial') break;
+        if (performance.now() - began >= WAY_MS && (result.visitedNodes ?? Infinity) >= WAY_STEPS) break;
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    return path;
+}
+
 export async function isClearPath(bot, target) {
     // Check if there is a path to the target that requires no digging or placing blocks.
     // @param {Bot} bot - The bot to get the path for.
@@ -532,18 +561,7 @@ export async function isClearPath(bot, target) {
     movements.allow1by1towers = false;
     movements.canOpenDoors = false;
     let goal = new pf.goals.GoalNear(target.position.x, target.position.y, target.position.z, 1);
-    // getPathTo(movements, goal, timeout) runs only the first slice of the search: the pathfinder stops after
-    // bot.pathfinder.tickTimeout (40 ms) and says "partial", expecting to be called again. A way that took
-    // longer than that to find came back as no clear path, though the search was given 100 ms, and a reflex
-    // that needs one (fleeing a monster) was passed over for the next. So the search goes on slice by slice
-    // until it succeeds, fails or runs out of its time, letting the game run in between.
-    movements.updateLavaAvoidance?.(); // as getPathTo does before it searches
-    let path = null;
-    for (const { result } of bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: 100 })) {
-        path = result;
-        if (result.status !== 'partial') break;
-        await new Promise(resolve => setImmediate(resolve));
-    }
+    const path = await searchWay(bot, movements, goal);
     return path?.status === 'success';
 }
 
@@ -564,18 +582,9 @@ export async function isEasyPath(bot, target, max_drop = 1) {
     movements.allowParkour = false;
     movements.maxDropDown = max_drop;
     const goal = new pf.goals.GoalNear(target.position.x, target.position.y, target.position.z, 1);
-    let path = null;
-    movements.updateLavaAvoidance?.();
-    if (typeof bot.pathfinder.getPathFromTo === 'function') {
-        // The pathfinder thinks in slices; a search that needs more than one tick must be carried on until it ends.
-        for (const { result } of bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: 100 })) {
-            path = result;
-            if (result.status !== 'partial') break;
-            await new Promise(resolve => setImmediate(resolve));
-        }
-    } else {
-        path = await bot.pathfinder.getPathTo(movements, goal, 100);
-    }
+    const path = typeof bot.pathfinder.getPathFromTo === 'function'
+        ? await searchWay(bot, movements, goal)
+        : await bot.pathfinder.getPathTo(movements, goal, 100);
     if (path?.status !== 'success') return false;
     const nodes = path.path ?? [];
     const straight = bot.entity.position.distanceTo(target.position);
