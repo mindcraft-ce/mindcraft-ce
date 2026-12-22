@@ -9,9 +9,9 @@ const coordinate = name => new Property(name, `Block ${name.toUpperCase()} coord
 // Blocks are read through world.js's provider, so under fair play (docs/fair-play.md) a spot the bot hasn't
 // seen comes back as unseen, not as the block the server sent. With fair play off it is the live block.
 export function blockSnapshot(bot, pos) {
-    const block = worldQueries().believedAt(bot, pos);
+    const block = worldQueries(bot).believedAt(bot, pos);
     const position = {x: pos.x, y: pos.y, z: pos.z};
-    if (!block) return worldQueries().whyNoBlock(bot, pos) === 'unseen' ? {position, loaded: false, seen: false} : {position, loaded: false};
+    if (!block) return worldQueries(bot).whyNoBlock(bot, pos) === 'unseen' ? {position, loaded: false, seen: false} : {position, loaded: false};
     return {position, loaded: true, name: block.name,
         properties: typeof block.getProperties === 'function' ? block.getProperties() : {}};
 }

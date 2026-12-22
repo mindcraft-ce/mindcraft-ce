@@ -477,19 +477,19 @@ test('the cells the body passes through are known by touch, with no look-around 
     assert.equal(memory.cells.read(1, 0, 0), 'stone', 'the floor walked over on the way to it');
 });
 
-test('opening a container records what is in it, and closing it records what the bot left', async () => {
-    // A stand-in for mineflayer's openBlock and the window it gives back.
+test('opening a container records what is in it, and closing it records what the bot left', () => {
+    // The window mineflayer's openBlock gives back, as whoever hosts the recorder hands it on.
     const stacks = [{ name: 'iron_ingot', count: 40 }, { name: 'bread', count: 5 }];
     const window = { inventoryStart: 54, containerItems: () => stacks };
     const { bot, memory, recorder, now } = setup(w => {
         // A double chest facing west: seen from the front, its left half is the one to the south.
         w.set('chest', 2, 1, 0, { facing: 'west', type: 'right' });
         w.set('chest', 2, 1, 1, { facing: 'west', type: 'left' });
-    }, { prepare: b => { b.openBlock = async () => window; } });
+    });
     recorder.tick();
     assert.equal(memory.things.count('chest'), 1, 'the two halves are one chest');
     assert.equal(memory.things.get(2, 1, 0).contents, undefined, 'it has not looked inside yet');
-    await bot.openBlock({ position: new Vec3(2, 1, 1) });
+    recorder.opened({ position: new Vec3(2, 1, 1) }, window);
     assert.deepEqual(memory.things.get(2, 1, 0).contents.items, { iron_ingot: 40, bread: 5 });
     assert.equal(memory.things.get(2, 1, 0).contents.freeSlots, 52);
 
@@ -503,7 +503,7 @@ test('opening a container records what is in it, and closing it records what the
     // A recorder that has stopped (the bot left for another dimension) hears nothing more.
     recorder.stop();
     stacks.push({ name: 'diamond', count: 1 });
-    await bot.openBlock({ position: new Vec3(2, 1, 1) });
+    recorder.opened({ position: new Vec3(2, 1, 1) }, window);
     assert.equal(memory.things.findItem('diamond', { x: 0, y: 1, z: 0 }).length, 0);
 });
 

@@ -3,6 +3,26 @@ import { strictFormat } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
 import { UNEXPECTED_ERROR, VISION_UNSUPPORTED } from './failure_replies.js';
 
+/**
+ * Pull the embedding vector out of a Gemini embedContent result, rejecting
+ * anything that is not a finite numeric vector (a partial or malformed response
+ * would otherwise poison downstream similarity maths).
+ *
+ * @param {object} result embedContent response.
+ * @returns {number[]} The embedding vector.
+ */
+export function extractEmbeddingVector(result) {
+    const vector = result?.embeddings?.[0]?.values;
+    if (!Array.isArray(vector) || !vector.every(value => typeof value === 'number' && Number.isFinite(value))) {
+        throw new Error('Gemini returned no embedding: missing a numeric embedding vector.');
+    }
+    return vector;
+}
+
+
+function requestSignal(options) {
+    return options?.signal ?? (typeof options?.addEventListener === 'function' ? options : undefined);
+}
 
 export class Gemini {
     static prefix = 'google';
@@ -35,7 +55,8 @@ export class Gemini {
         });
     }
 
-    async sendRequest(turns, systemMessage) {
+    async sendRequest(turns, systemMessage, _imageBuffer = null, requestOptions = {}) {
+        const signal = requestSignal(requestOptions);
         console.log('Awaiting Google API response...');
 
         turns = strictFormat(turns);
@@ -53,7 +74,8 @@ export class Gemini {
             config: {
                 safetySettings: this.safetySettings,
                 ...(systemMessage ? { systemInstruction: systemMessage } : {}),
-                ...(this.params || {})
+                ...(this.params || {}),
+                ...(signal ? { abortSignal: signal } : {})
             }
         });
         const response = await result.text;
@@ -63,7 +85,8 @@ export class Gemini {
         return response;
     }
 
-    async sendVisionRequest(turns, systemMessage, imageBuffer) {
+    async sendVisionRequest(turns, systemMessage, imageBuffer, requestOptions = {}) {
+        const signal = requestSignal(requestOptions);
         const imagePart = {
             inlineData: {
                 data: imageBuffer.toString('base64'),
@@ -93,7 +116,8 @@ export class Gemini {
                 config: {
                     safetySettings: this.safetySettings,
                     ...(systemMessage ? { systemInstruction: systemMessage } : {}),
-                    ...(this.params || {})
+                    ...(this.params || {}),
+                    ...(signal ? { abortSignal: signal } : {})
                 }
             });
             res = await result.text;
@@ -116,11 +140,7 @@ export class Gemini {
             contents: text,
         });
 
-        const embedding = result?.embeddings?.[0]?.values;
-        if (!Array.isArray(embedding)) {
-            throw new Error('Gemini returned no embedding.');
-        }
-        return embedding;
+        return extractEmbeddingVector(result);
     }
 }
 

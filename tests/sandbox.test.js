@@ -34,6 +34,7 @@ function makeBot() {
     return bot;
 }
 
+const initialError = Error;
 lockdown();
 
 /** Runs the body of an async function as generated code. It gets `bot`, and returns what the body returns. */
@@ -91,6 +92,24 @@ test('the prototypes of host classes can not be changed', async () => {
     assert.equal(typeof goals.GoalNear.prototype.isEnd, 'function');
 });
 
+test('shared host constructors reject static changes and hide static setters', async () => {
+    const bot = makeBot();
+    const capture = EventEmitter.captureRejections;
+    const max = EventEmitter.defaultMaxListeners;
+    for (const body of [
+        `bot.constructor.captureRejections = !bot.constructor.captureRejections;`,
+        `bot.inventory.constructor.defaultMaxListeners = 0;`,
+        `Vec3.zero = new Vec3(0, 0, 0);`,
+        `Object.defineProperty(bot.entity.position.constructor, 'zero', { value: 0 });`,
+        `delete bot.constructor.defaultMaxListeners;`,
+    ]) await assert.rejects(run(bot, body), /read-only/);
+    const { result } = await run(bot, `return Object.getOwnPropertyDescriptor(bot.constructor, 'captureRejections').set;`);
+    assert.equal(result, undefined);
+    assert.equal(EventEmitter.captureRejections, capture);
+    assert.equal(EventEmitter.defaultMaxListeners, max);
+    assert.equal(Object.hasOwn(Vec3, 'zero'), false);
+});
+
 test('listeners, callbacks and objects given to the host do not get the real bot', async () => {
     const bot = makeBot();
     await run(bot, `${PLANT}
@@ -117,6 +136,144 @@ test('host constructors and the process stay out of reach', async () => {
         ]) { try { out.push(String(probe())); } catch (err) { out.push('threw'); } }
         return out;`);
     assert.deepEqual([...result], ['threw', 'threw', 'undefined', 'threw', 'threw', 'threw', 'threw', 'threw', 'threw']);
+});
+
+test('host-only values are refused and the host Error constructor maps to the shared one', async () => {
+    const bot = makeBot();
+    for (const value of [process, globalThis, Function, globalThis.eval]) {
+        bot.getValue = () => value;
+        await assert.rejects(run(bot, `return bot.getValue();`), /not available/);
+    }
+    for (const ctor of [initialError, Error]) {
+        bot.getValue = () => ctor;
+        const { result } = await run(bot, `return bot.getValue() === Error;`);
+        assert.equal(result, true);
+    }
+});
+
+test('built-in constructors reached through the bot still go through the membrane traps', async () => {
+    const bot = makeBot();
+    bot.players = {};
+    bot.items = [];
+    bot.map = new Map([['k', 7]]);
+    bot.bytes = new Uint8Array([1, 2, 3]);
+    const { result } = await run(bot, `
+        const out = {};
+        const O = bot.players.constructor;
+        const A = bot.items.constructor;
+        out.same = [O === Object, A === Array];
+        out.map = [bot.map.constructor === Map, bot.map.get('k')];
+        out.bytes = [bot.bytes.constructor === Uint8Array, bot.bytes.length, [...bot.bytes].join()];
+        out.descriptor = O.getOwnPropertyDescriptor(bot, '_client') === undefined;
+        out.has = O.prototype.hasOwnProperty.call(bot, '_client');
+        out.names = O.getOwnPropertyNames(bot).includes('_client');
+        out.entries = O.entries(bot).some(([key]) => key === '_client');
+        try { O.getOwnPropertyDescriptor(bot, '_client').value.session.accessToken; out.session = 'leaked'; }
+        catch (err) { out.session = 'threw'; }
+        try { Reflect.get(bot, '_client'); out.reflect = 'leaked'; }
+        catch (err) { out.reflect = err.message; }
+        try { O.defineProperty(bot, '_client', { value: 1 }); out.define = 'wrote'; }
+        catch (err) { out.define = err.message; }
+        try { O.assign(bot, { _client: { session: 'fake' } }); out.assign = 'wrote'; }
+        catch (err) { out.assign = err.message; }
+        return JSON.stringify(out);`);
+    assert.deepEqual(JSON.parse(result), {
+        same: [true, true],
+        map: [true, 7],
+        bytes: [true, 3, '1,2,3'],
+        descriptor: true,
+        has: false,
+        names: false,
+        entries: false,
+        session: 'threw',
+        reflect: 'bot._client is not available in generated code.',
+        define: 'bot._client is not available in generated code.',
+        assign: 'bot._client is not available in generated code.',
+    });
+});
+
+test('writes that would run a built-in setter or name proto are refused', async () => {
+    const bot = makeBot();
+    const holder = new (class Holder {
+        set value(v) { this.seen = v; }
+    })();
+    bot.holder = holder;
+    const protoSetter = Object.getOwnPropertyDescriptor(Object.prototype, '__proto__').set;
+    Object.defineProperty(holder, 'protoAlias', { set: protoSetter, configurable: true });
+    const holderProto = Object.getPrototypeOf(holder);
+    const proto = Object.getPrototypeOf(bot);
+    const inventoryProto = Object.getPrototypeOf(bot.inventory);
+    await assert.rejects(run(bot, `bot.__proto__ = { emit() {} };`), /__proto__/);
+    await assert.rejects(run(bot, `Object.defineProperty(bot, '__proto__', { value: {} });`), /__proto__/);
+    await assert.rejects(run(bot, `bot.pathfinder.__proto__ = { emit() {} };`), /__proto__/);
+    await assert.rejects(run(bot, `bot.holder.protoAlias = {};`), /protoAlias/);
+    await assert.rejects(run(bot, `bot.inventory.constructor.prototype = {};`), /prototype/);
+    // An ordinary host setter is part of the host API and still works.
+    await run(bot, `bot.holder.value = 1;`);
+    assert.equal(holder.seen, 1);
+    assert.equal(Object.getPrototypeOf(bot), proto);
+    assert.equal(Object.getPrototypeOf(bot.inventory), inventoryProto);
+    assert.equal(Object.getPrototypeOf(holder), holderProto);
+});
+
+test('listener and event methods are blocked on the bot by every route', async () => {
+    const bot = makeBot();
+    let fired = 0;
+    bot.on('kicked', () => fired++);
+    const attempts = [
+        `bot.emit('kicked', 'fake');`,
+        `Object.getPrototypeOf(bot).emit.call(bot, 'kicked', 'fake');`,
+        `const e = Object.getPrototypeOf(bot).emit; e.apply(bot, ['kicked', 'fake']);`,
+        `Reflect.apply(Object.getPrototypeOf(bot).emit, bot, ['kicked', 'fake']);`,
+        `const e = Object.getPrototypeOf(bot).emit; e.bind(bot)('kicked', 'fake');`,
+        `bot.listeners('kicked');`,
+        `bot.rawListeners('kicked');`,
+        `Object.getPrototypeOf(bot).listeners.call(bot, 'kicked');`,
+        `Object.getPrototypeOf(bot).rawListeners.call(bot, 'kicked');`,
+        `bot.removeAllListeners();`,
+        `Object.getPrototypeOf(bot).removeAllListeners.call(bot);`,
+        `bot.inventory.removeAllListeners.call(bot);`,
+        `bot.newListener('x');`,
+        `bot.on('newListener', () => {});`,
+        `Object.getPrototypeOf(bot).on.call(bot, 'newListener', () => {});`,
+        `bot.constructor.getEventListeners(bot, 'kicked');`,
+        `bot.inventory.constructor.getEventListeners(bot, 'kicked');`,
+        `bot.constructor.once(bot, 'newListener');`,
+        `bot.constructor.on(bot, 'newListener');`,
+        `bot.constructor.setMaxListeners(100, bot);`,
+    ];
+    for (const body of attempts)
+        await assert.rejects(run(bot, body), /not available/);
+    assert.equal(fired, 0);
+    assert.equal(bot.listenerCount('kicked'), 1);
+    bot.emit('kicked', 'real');
+    assert.equal(fired, 1);
+});
+
+test('blocked host functions cannot be handed back as callbacks', async () => {
+    const bot = makeBot();
+    for (const body of [
+        `bot.on('messagestr', bot.inventory.emit);`,
+        `bot.once('tick', Object.getPrototypeOf(bot).removeAllListeners);`,
+        `bot.callback = bot.inventory.emit;`,
+        `bot.on('tick', bot.constructor.getEventListeners);`,
+    ]) await assert.rejects(run(bot, body), /not available/);
+    assert.equal(bot.listenerCount('messagestr'), 0);
+    assert.equal(bot.listenerCount('tick'), 0);
+    assert.equal(bot.callback, undefined);
+    const sandbox = makeSandbox(bot);
+    assert.equal(sandbox.unwrap(sandbox.bot.inventory.emit), 'a thrown function');
+});
+
+test('bot listener meta-events are unavailable through all registration methods', async () => {
+    const bot = makeBot();
+    for (const method of ['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']) {
+        for (const event of ['newListener', 'removeListener']) {
+            await assert.rejects(run(bot, `bot.inventory.${method}.call(bot, '${event}', () => {});`), /not available/);
+            assert.equal(bot.listenerCount(event), 0);
+        }
+    }
+    await assert.rejects(run(bot, `bot.on(new String('removeListener'), () => {});`), /event names/);
 });
 
 test('ordinary generated code still works through the membrane', async () => {

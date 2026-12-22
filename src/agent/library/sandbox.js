@@ -9,12 +9,14 @@
 //       the connection socket, and the account's session/access token
 //   loadPlugin, loadPlugins            - loading host code as a "plugin"
 //   end, quit, connect                 - connection control
-//   emit, _events, _eventsCount        - faking lifecycle events like 'kicked' or 'idle'
-//       confuses the agent; listening with on/once still works
+//   emit, _events, _eventsCount, listeners, rawListeners, removeAllListeners, newListener
+//                                      - faking lifecycle events like 'kicked' or 'idle' or reaching listeners
+//                                        through the prototype confuses the agent. Registration for newListener and
+//                                        removeListener is blocked; removing an ordinary listener still works.
 //
-// tests/unit/sandbox.test.js tries the known ways out, and tests/agent/sandbox.tests.js walks everything reachable
-// from the bot on a real server. Run both after adding a plugin or a package.
+// tests/sandbox.test.js tries the known ways out. Run it after adding a plugin or a package.
 
+import { EventEmitter } from 'events';
 import { createRequire } from 'module';
 import { Vec3 } from 'vec3';
 import { makeMembrane } from './membrane.js';
@@ -28,6 +30,7 @@ export const BLOCKED = [
     'loadPlugin', 'loadPlugins',
     'end', 'quit', 'connect',
     'emit', '_events', '_eventsCount',
+    'listeners', 'rawListeners', 'removeAllListeners', 'newListener',
 ];
 
 /**
@@ -58,8 +61,17 @@ export const PACKAGE_NAMES = Object.keys(PACKAGES);
  * @returns {{ bot: object, endowments: object, unwrap: Function }} the `bot` to call generated code with, the
  *   globals for its compartment, and unwrap(value) to get the host's own object back from something it threw.
  */
+// EventEmitter's static helpers can reach the bot's listeners or add a listener when given the bot as an
+// argument; generated code already has on/once/removeListener on the bot itself where needed.
+const BLOCKED_CALLS = Reflect.ownKeys(EventEmitter).flatMap(key => {
+    const descriptor = Reflect.getOwnPropertyDescriptor(EventEmitter, key);
+    return descriptor && typeof descriptor.value === 'function'
+        ? [[descriptor.value, `EventEmitter.${String(key)}`]]
+        : [];
+});
+
 export function makeSandbox(bot) {
-    const membrane = makeMembrane({ guarded: bot, blocked: BLOCKED });
+    const membrane = makeMembrane({ guarded: bot, blocked: BLOCKED, blockedCalls: BLOCKED_CALLS });
     const loaded = new Map();
     const load = (name) => {
         if (!Object.hasOwn(PACKAGES, name))
@@ -80,7 +92,10 @@ export function makeSandbox(bot) {
     endowments.goals = membrane.wrap(load('mineflayer-pathfinder').goals);
     if (bot.version) endowments.mcData = membrane.wrap(load('minecraft-data')());
 
-    return { bot: membrane.wrap(bot), endowments, unwrap: membrane.unwrap };
+    // Error reporting only needs the original host error. A thrown function must never be
+    // handed back as a callable or cause a second exception while describing the first.
+    const unwrap = thrown => typeof thrown === 'function' ? 'a thrown function' : membrane.unwrap(thrown);
+    return { bot: membrane.wrap(bot), endowments, unwrap };
 }
 
 /** Just the wrapped bot, for tests. */

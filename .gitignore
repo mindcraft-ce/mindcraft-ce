@@ -28,3 +28,6 @@ __pycache__/
 src/agent/commands/tools/augments/
 sessions/
 bots/firehose*.jsonl
+
+# Modules of the user's own, named in the extra_modules setting (docs/framework.md).
+/extra_modules/

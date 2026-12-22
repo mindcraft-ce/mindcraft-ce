@@ -82,6 +82,15 @@ export class ActionManager {
         this.progress.report(message);
         this.agent.bot.emit('action_progress', {action: this.currentActionLabel, message});
     }
+
+    attachSkillProgress(bot = this.agent.bot) {
+        if (!bot?.on) return () => {};
+        const listener = ({message} = {}) => {
+            if (typeof message === 'string' && message) this.reportProgress(message);
+        };
+        bot.on('skill_progress', listener);
+        return () => bot.off?.('skill_progress', listener);
+    }
     resumeAction() {
         if (!this.resume_func || this.executing || this.agent.self_prompter?.isActive()) return Promise.resolve({success: false});
         return this.runAction(this.resume_name, this.resume_func, {timeout: this.resume_timeout, resume: true});

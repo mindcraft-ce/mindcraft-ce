@@ -1,5 +1,6 @@
-// Keeps perception a module that stands by itself: it may import its own files and the edition seam, and
-// nothing else of this repository. What the bot remembers, and the rules to see under, are handed to it.
+// Keeps perception a module that stands by itself: it may import its own files, the edition seam and the kernel
+// its slots are defined with (points.js), and nothing else of this repository. What the bot remembers, and the
+// rules to see under, are handed to it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
@@ -7,9 +8,9 @@ import path from 'node:path';
 import { localImportsOf } from '../helpers/local_imports.js';
 
 const DIR = 'src/agent/perception';
-const MAY_IMPORT = ['src/agent/perception/', 'src/agent/edition/'];
+const MAY_IMPORT = ['src/agent/perception/', 'src/agent/edition/', 'src/agent/framework/'];
 
-test('perception imports only its own files and the edition seam', () => {
+test('perception imports only its own files, the edition seam and the kernel', () => {
     const strays = [];
     for (const name of readdirSync(DIR)) {
         if (!name.endsWith('.js')) continue;

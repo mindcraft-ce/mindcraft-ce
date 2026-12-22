@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: CC0-1.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import rootSettings from '../settings.js';
 import { Agent } from '../src/agent/agent.js';
+import { setSettings } from '../src/agent/settings.js';
 
 // Fire-and-forget operations (routing a response, saving history) must not take the
 // process down when they reject: an un-awaited rejection is an unhandled rejection on
@@ -45,9 +47,7 @@ test('a response route that fails does not crash the agent', async () => {
 });
 
 // The fire-and-forget wrapper must absorb a *synchronous* throw from the operation,
-// not just an async rejection. Promise.resolve().then(operation) defers the call into
-// the chain so a throw during operation() is caught by .catch, whereas
-// Promise.resolve(operation()) would let a synchronous throw escape.
+// not just an async rejection.
 test('a history save that throws synchronously does not crash the agent', async () => {
     const agent = new Agent();
     const events = [];
@@ -63,4 +63,39 @@ test('a history save that throws synchronously does not crash the agent', async 
     await agent.storeMessage('system', 'a note');
     assert.ok(events.includes('add'), 'the turn was still recorded');
     await new Promise(resolve => setImmediate(resolve));
+});
+
+// The real routeResponse and openChat, with a chat that throws. routeResponse does not wait for openChat, so
+// wrapping its callers alone would leave this rejection unhandled.
+test('a chat that throws does not crash the agent', async () => {
+    setSettings({ ...rootSettings, language: 'en', only_chat_with: [], chat_ingame: true });
+    const agent = new Agent();
+    agent.name = 'Andy';
+    let tried = 0;
+    agent.bot = { chat: () => { tried++; throw new Error('chat failed'); } };
+    const unhandled = [];
+    const onUnhandled = error => unhandled.push(error);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+        await agent.routeResponse('steve', 'hello');
+        await agent.openChat('hello again');
+        await new Promise(resolve => setTimeout(resolve, 20));
+    } finally {
+        process.off('unhandledRejection', onUnhandled);
+    }
+    assert.equal(tried, 2, 'both messages reached the chat');
+    assert.deepEqual(unhandled, []);
+});
+
+test('cleanKill has saved the history by the time the exit starts, and a failed save does not stop it', async () => {
+    for (const fails of [false, true]) {
+        const agent = new Agent();
+        const events = [];
+        agent.name = 'Andy';
+        agent.bot = { chat() {} };
+        agent.history = { add() {}, save: async () => { events.push('save'); if (fails) throw new Error('disk is full'); } };
+        agent.exit = async code => { events.push(`exit ${code}`); };
+        await agent.cleanKill('Stopped.', 0);
+        assert.deepEqual(events, ['save', 'exit 0']);
+    }
 });

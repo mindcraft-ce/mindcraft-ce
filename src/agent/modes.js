@@ -14,7 +14,7 @@ const NARRATION_INTERVAL_MS = 2000;
 const NARRATION_REPEAT_MS = 30000;
 const narrationByAgent = new WeakMap();
 // Decision-relevant local block probes go through world.js's provider, so fair play's sight rules apply.
-const localBlock = (bot, pos) => worldQueries().believedAt(bot, pos);
+const localBlock = (bot, pos) => worldQueries(bot).believedAt(bot, pos);
 
 export function say(agent, message) {
     agent.bot.modes.behavior_log += message + '\n';
@@ -372,7 +372,7 @@ const modes_list = [
             const flat = (position, door) => Math.hypot(position.x - door.x - 0.5, position.z - door.z - 0.5);
             const level = (position, door) => Math.abs(position.y - door.y) < 2;
             const inCell = (position, door) => position.y < door.y + 0.9 && position.y + 1.8 > door.y + 0.1;
-            const occupied = (door) => worldQueries().entities(bot).some(entity => entity !== bot.entity && entity.position
+            const occupied = (door) => worldQueries(bot).entities(bot).some(entity => entity !== bot.entity && entity.position
                 && ['player', 'mob', 'hostile', 'animal', 'passive'].includes(entity.type) && flat(entity.position, door) < 0.9 && level(entity.position, door));
             // what the bot opened is put back as it was, once the bot is through it
             for (const [key, door] of bot.doors_used) {
@@ -497,10 +497,16 @@ export async function execute(mode, agent, func, timeout=-1) {
     const waiting_on = agent.actions.waitingOn;
     const cutIn = !!waiting_on && rankOf(mode.name) < rankOf(waiting_on);
     mode.active = true;
-    let code_return = await agent.actions.runAction(`mode:${mode.name}`, async () => {
-        await func();
-    }, { timeout, cutIn });
-    mode.active = false;
+    let code_return;
+    try {
+        code_return = await agent.actions.runAction(`mode:${mode.name}`, async () => {
+            await func();
+        }, { timeout, cutIn });
+    } finally {
+        // A mode that throws must not stay marked active, or the controller never
+        // runs it again and the bot sits idle while the mode believes it is busy.
+        mode.active = false;
+    }
     console.log(`Mode ${mode.name} finished executing, code_return: ${code_return.message}`);
 
     let should_reprompt = 

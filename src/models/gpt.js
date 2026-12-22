@@ -2,6 +2,7 @@ import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
 import { BRAIN_DISCONNECTED, VISION_UNSUPPORTED } from './failure_replies.js';
+import { extractQwenFinalAnswer } from './gpt_utils.js';
 
 // OpenAI's o-series reasoning models (o1, o3, o4-mini, ...) and GPT-5 reject a stop sequence. The family
 // is matched as a whole part of the name, at its start or after a provider prefix ("openai/gpt-5",
@@ -73,7 +74,10 @@ export class GPT {
                 if (completion.choices[0].finish_reason == 'length')
                     console.warn('Model response stopped with finish_reason=length; returning partial response.');
                 console.log('Received.');
-                res = completion.choices[0].message.content;
+                const message = completion.choices[0].message;
+                // Qwen may include reasoning in <think> tags or a separate reasoning field.
+                // Only final assistant content reaches Mindcraft's command parser.
+                res = /qwen/i.test(model) ? extractQwenFinalAnswer(message) : message.content;
             }
             // otherwise, use responses
             else {
