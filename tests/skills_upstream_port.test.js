@@ -268,7 +268,8 @@ test('moveAwayFromEntity measures from the middle of a cell and supports several
     let goal = null;
     const bot = {
         output: '', registry: minecraftData('1.21.11'), entity: { position: new Vec3(0.5, 64, 0.5) },
-        pathfinder: { setMovements() {}, goto: g => { goal = g; return Promise.resolve(); } },
+        // The walk ends where the goal is met for both entities.
+        pathfinder: { setMovements() {}, goto: g => { goal = g; bot.entity.position = new Vec3(6.5, 64, 0.5); return Promise.resolve(); } },
     };
     const one = { position: new Vec3(1.5, 64, 0.5) };
     const two = { position: new Vec3(0.5, 64, 10.5) };

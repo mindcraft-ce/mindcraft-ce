@@ -4784,6 +4784,10 @@ export async function moveAway(bot, distance, flee=false) {
      * @example
      * await skills.moveAway(bot, 8);
      **/
+    if (!Number.isFinite(distance) || distance <= 0 || !bot.entity?.position) {
+        log(bot, 'The distance to move away must be a positive number.');
+        return false;
+    }
     const pos = bot.entity.position;
     // Fleeing is done by avoidEnemies, with an eye on where the enemies all are, and given up after twelve seconds
     // when there is nowhere to run.
@@ -4817,6 +4821,12 @@ export async function moveAway(bot, distance, flee=false) {
         return false;
     }
     let new_pos = bot.entity.position;
+    // Confirm the bot got there before claiming success, by the goal's own measure, in whole cells: from where
+    // in its cell the bot started to the middle of the last one can be a little less than `distance`.
+    if (!inverted_goal.isEnd(new_pos.floored())) {
+        log(bot, `Moved away only ${new_pos.distanceTo(from).toFixed(1)} of ${distance} blocks.`);
+        return false;
+    }
     log(bot, `Moved away from ${from.floored()} to ${new_pos.floored()}.`);
     return true;
 }
@@ -4831,6 +4841,10 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
      * @param {Entity[]} others, more entities to end up that far from as well. None by default.
      * @returns {Promise<boolean>} true if the bot moved away, false otherwise.
      **/
+    if (!Number.isFinite(distance) || distance <= 0 || !entity?.position || !bot.entity?.position) {
+        log(bot, 'Moving away needs an entity to move away from and a positive distance.');
+        return false;
+    }
     // Measured from where the entity is to the middle of a cell, not from the cell the entity's feet are in:
     // on a dirt path, farmland or a slab the feet are in the block's own cell and the search starts one above
     // it, so an inverted GoalFollow counted the bot as already away, and it never moved.
@@ -4842,6 +4856,13 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
     goal.hasChanged = () => false;
     bot.pathfinder.setMovements(new pf.Movements(bot));
     await bot.pathfinder.goto(goal);
+    // Confirm the bot got away before claiming success, by asking the goal of the cell the bot is in, so that
+    // the two can't disagree (on a climb out of reach, say, which the goal takes as away).
+    const end = bot.entity.position.floored();
+    if (!goal.isEnd(end)) {
+        log(bot, `Moved away only ${apart(end).toFixed(1)} of ${distance} blocks from the target.`);
+        return false;
+    }
     return true;
 }
 
