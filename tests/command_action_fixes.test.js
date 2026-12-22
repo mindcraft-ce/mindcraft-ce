@@ -9,7 +9,7 @@ import registryFactory from 'prismarine-registry';
 import rootSettings from '../settings.js';
 import { setSettings } from '../src/agent/settings.js';
 import { initBot } from '../src/utils/mcdata.js';
-import { getCommand, executeCommand, parseCommandMessage } from '../src/agent/commands/index.js';
+import { getCommand, executeCommand, parseCommandMessage, truncCommandMessage } from '../src/agent/commands/index.js';
 import { executeTool } from '../src/agent/commands/tool_registry.js';
 import { initModes } from '../src/agent/modes.js';
 import { serverProxy } from '../src/agent/mindserver_proxy.js';
@@ -293,4 +293,73 @@ test('!followPlayer accepts seconds and cleans up its goal and paused modes', as
     assert.equal(goals.at(-1), null);
     for (const mode of ['unstuck', 'elbow_room'])
         assert.ok(unpaused.includes(mode), mode);
+});
+
+// A bare-word argument for a command whose only parameter is a string is what people (and
+// models drifting from the docs) actually type: !recall home, !findItem log. The parser used
+// to drop the word and report "given 0 args", which reads as a missing command, not a syntax
+// hint. The documented quoted form still works, and numeric/boolean commands are unchanged.
+test('a single string parameter accepts a bare-word argument', () => {
+    assert.deepEqual(parseCommandMessage('!recall home').args, ['home']);
+    assert.deepEqual(parseCommandMessage('!newAction go and collect oak logs').args, ['go and collect oak logs']);
+});
+
+test('the documented quoted form still works for single string parameters', () => {
+    assert.deepEqual(parseCommandMessage('!recall("home")').args, ['home']);
+});
+
+test('a bare word fills a leading string parameter of a multi-argument command', () => {
+    // !attack takes (string, int): the bare word goes to the string parameter and the
+    // optional int falls back to its default, rather than reporting a missing argument.
+    assert.deepEqual(parseCommandMessage('!attack zombie').args, ['zombie', 1]);
+});
+
+test('a command whose first parameter is not a string still requires the documented form', () => {
+    // !stay takes (int, bool): a bare word is ambiguous with a number, so it is not swallowed.
+    const r = parseCommandMessage('!stay thirty');
+    assert.equal(typeof r, 'string', 'reports the arg count rather than guessing');
+});
+
+test('a bare word is not swallowed when a required parameter follows the string', () => {
+    // !goToPlayer takes (string, float): "Steve 10" is two arguments, not one name. Swallowing the
+    // whole rest as a single string would misread it, so the documented form is required here.
+    const r = parseCommandMessage('!goToPlayer Steve 10');
+    assert.equal(typeof r, 'string', 'reports the arg count rather than guessing');
+});
+
+test('a bare word fills a string parameter whose later parameters are all optional', () => {
+    // !followPlayer takes (string, float?, int?): "Bob" fills the name and the rest default.
+    assert.deepEqual(parseCommandMessage('!followPlayer Bob').args, ['Bob', 4, -1]);
+});
+
+test('the argument-count message reads a range as "1 to 2 args"', () => {
+    // !stay requires between 1 and 2 args; the message reads "requires 1 to 2 args".
+    const r = parseCommandMessage('!stay');
+    assert.equal(typeof r, 'string');
+    assert.match(r, /requires 1 to 2 args\./, 'the range does not repeat the unit');
+});
+
+// agent.js cuts a model's reply with truncCommandMessage before it parses it, so the test does the same.
+const fromModel = reply => parseCommandMessage(truncCommandMessage(reply));
+
+test("a model's bare argument survives the cut agent.js makes", () => {
+    assert.deepEqual(fromModel('Let me check. !recall home').args, ['home']);
+});
+
+test('a bare argument ends at the end of its line', () => {
+    assert.deepEqual(parseCommandMessage('!recall home\nThen I will head back.').args, ['home']);
+    assert.equal(truncCommandMessage('!recall home\nThen I will head back.'), '!recall home');
+});
+
+test('single quotes in brackets read like the bare form', () => {
+    assert.deepEqual(parseCommandMessage("!recall('home')").args, ['home']);
+});
+
+test('a command with no bare form is still cut right after its name', () => {
+    assert.equal(truncCommandMessage('!stats please'), '!stats');
+    assert.equal(truncCommandMessage('!goToPlayer Steve 10'), '!goToPlayer');
+});
+
+test('the count message reads as a range', () => {
+    assert.match(parseCommandMessage('!stay'), /requires 1 to 2 args\./);
 });

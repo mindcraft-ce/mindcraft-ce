@@ -132,6 +132,24 @@ function checkInInterval(number, lowerBound, upperBound, endpointType) {
 
 
 
+/**
+ * The bare form of a call, `!recall home`, for a command whose first parameter is a string and whose others are
+ * optional: the rest of the line is that string. `!recall('home')`, with the quotes the documented form doesn't
+ * take, reads the same. truncCommandMessage and parseCommandMessage both read it here, so a model's reply and a
+ * player's message end the command in the same place.
+ * @returns {{value: string, length: number} | null} the argument, and how many characters after the command's
+ *     name it took; null when the call has brackets the regex read, or the command takes no bare argument
+ */
+function bareArgument(message, commandMatch, command) {
+    if (commandMatch[2] || !command) return null;
+    const params = commandParams(command);
+    if (params[0]?.type !== 'string' || !params.slice(1).every(param => param.optional)) return null;
+    const rest = message.slice(commandMatch.index + commandMatch[0].length).match(/^(?:[ \t]+|(?=\())([^\n]*)/);
+    let value = rest?.[1].trim();
+    if (value?.startsWith('(') && value.endsWith(')')) value = value.slice(1, -1).trim();
+    return value ? { value, length: rest[0].length } : null;
+}
+
 // todo: handle arrays?
 /**
  * Returns an object containing the command, the command name, and the comand parameters.
@@ -145,20 +163,23 @@ export function parseCommandMessage(message) {
 
     const commandName = "!"+commandMatch[1];
 
-    let args;
-    if (commandMatch[2]) args = commandMatch[2].match(argRegex);
-    else args = [];
-
     const command = getCommand(commandName);
     if(!command) return `${commandName} is not a command.`
 
     const params = commandParams(command);
     const paramNames = commandParamNames(command);
     const required = params.filter(param => !param.optional).length;
-    
+
+    let args;
+    if (commandMatch[2]) args = commandMatch[2].match(argRegex);
+    else args = [];
+    const bare = bareArgument(message, commandMatch, command);
+    if (args.length === 0 && bare) args = [bare.value];
+
     if (args.length < required || args.length > params.length) {
-        const wanted = required === params.length ? `${params.length}` : `${required} to ${params.length}`;
-        return `Command ${command.name} was given ${args.length} args, but requires ${wanted} args.`;
+        const plural = n => `${n} ${n === 1 ? 'arg' : 'args'}`;
+        const wanted = required === params.length ? plural(params.length) : `${required} to ${plural(params.length)}`;
+        return `Command ${command.name} was given ${plural(args.length)}, but requires ${wanted}.`;
     }
 
     for (let i = 0; i < params.length; i++) {
@@ -228,10 +249,9 @@ export function parseCommandMessage(message) {
 
 export function truncCommandMessage(message) {
     const commandMatch = message.match(commandRegex);
-    if (commandMatch) {
-        return message.substring(0, commandMatch.index + commandMatch[0].length);
-    }
-    return message;
+    if (!commandMatch) return message;
+    const bare = bareArgument(message, commandMatch, getCommand('!' + commandMatch[1]));
+    return message.substring(0, commandMatch.index + commandMatch[0].length + (bare?.length ?? 0));
 }
 
 export function isAction(name) {
