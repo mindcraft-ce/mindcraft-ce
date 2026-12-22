@@ -2124,7 +2124,7 @@ export async function pickupNearbyItems(bot, allowDig=false) {
      * Pick up nearby dropped items with bounded navigation and cancellation.
      * @param {MinecraftBot} bot, reference to the Minecraft bot.
      * @param {boolean} allowDig, allow digging or placing blocks to reach an item that walking can't get close to. Defaults to false.
-     * @returns {Promise<boolean>} whether any item pickup was attempted.
+     * @returns {Promise<boolean>} true if the bot picked up at least one item, false otherwise.
      * @example
      * await skills.pickupNearbyItems(bot);
      **/
@@ -2144,7 +2144,14 @@ export async function pickupNearbyItems(bot, allowDig=false) {
     walking.liquidCost = WADING_COST;
     digging.liquidCost = WADING_COST;
     const inLiquid = cell => Boolean(bot.pathfinder.movements?.getBlock?.(cell, 0, 0, 0)?.liquid);
-    let pickedUp = 0;
+    // The items this bot collected, by the server's word. An item that is gone is no proof of a pickup: it may
+    // have despawned, or another player may have taken it. Counted from the event alone, so a pickup still counts
+    // when the walk to it ends in an error, and so does an item picked up on the way to another.
+    const collected = new Set();
+    const onCollect = (collector, item) => {
+        if (collector?.username === bot.username && item?.name === 'item') collected.add(item.id);
+    };
+    bot.on?.('playerCollect', onCollect);
     const restore = () => { if (previous) bot.pathfinder.setMovements(previous); };
     const unregister = onActionCleanup(bot, restore);
     try {
@@ -2171,7 +2178,6 @@ export async function pickupNearbyItems(bot, allowDig=false) {
                     await stepToward(bot, nearest);
                     await new Promise(resolve => setTimeout(resolve, 250));
                 }
-                if (!bot.entities[nearest.id]) pickedUp++;
             } catch (error) {
                 if (bot.interrupt_code) break;
             }
@@ -2181,10 +2187,15 @@ export async function pickupNearbyItems(bot, allowDig=false) {
         if (!bot.interrupt_code) rememberUnreached(bot, [...attempts].filter(([id, tries]) => tries >= TRIES && bot.entities[id]).map(([id]) => id));
     } finally {
         unregister();
+        bot.off?.('playerCollect', onCollect);
         if (!actionContext(bot)?.signal.aborted) restore();
     }
-    log(bot, `Picked up ${pickedUp} item entities.`);
-    return true;
+    if (collected.size > 0) {
+        log(bot, `Picked up ${collected.size} item entities${bot.interrupt_code ? ' before being interrupted' : ''}.`);
+        return true;
+    }
+    log(bot, bot.interrupt_code ? 'Item collection was interrupted.' : 'No items were picked up.');
+    return false;
 }
 
 

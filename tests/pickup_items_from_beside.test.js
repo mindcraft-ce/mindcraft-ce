@@ -5,6 +5,7 @@
 // the caller allows it and walking alone can't get close.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import minecraftData from 'minecraft-data';
 import pf from 'mineflayer-pathfinder';
@@ -30,7 +31,8 @@ function fakeBot({ itemAt, needsDiggingToReach, walkableToItem, botAt = { x: 0.5
     const item = { id: 7, name: 'item', position: new Vec3(itemAt.x, itemAt.y, itemAt.z) };
     const walks = [];
     const isWater = pos => waterAt.some(([x, y, z]) => x === pos.x && y === pos.y && z === pos.z);
-    const bot = {
+    const bot = Object.assign(new EventEmitter(), {
+        username: 'pickup-tester',
         registry,
         version: '1.21.11',
         game: { minY: -64 },
@@ -60,7 +62,7 @@ function fakeBot({ itemAt, needsDiggingToReach, walkableToItem, botAt = { x: 0.5
             const wallX = Math.floor(item.position.x) - 0.3;
             const p = this.entity.position;
             this.entity.position = new Vec3(Math.max(p.x, Math.min(item.position.x, wallX)), p.y, item.position.z);
-            if (withinPickup(this.entity.position, item.position)) delete this.entities[item.id];
+            if (withinPickup(this.entity.position, item.position)) { delete this.entities[item.id]; bot.emit('playerCollect', { username: bot.username }, item); }
         },
         nearestEntity(predicate) {
             return Object.values(this.entities).filter(predicate)
@@ -88,10 +90,10 @@ function fakeBot({ itemAt, needsDiggingToReach, walkableToItem, botAt = { x: 0.5
                     bot.entity.position = item.position.floored().offset(0.5, 0, 0.5);
                 }
                 // The server hands the item over as soon as the bot is close enough.
-                if (withinPickup(bot.entity.position, item.position)) delete bot.entities[item.id];
+                if (withinPickup(bot.entity.position, item.position)) { delete bot.entities[item.id]; bot.emit('playerCollect', { username: bot.username }, item); }
             },
         },
-    };
+    });
     return { bot, walks, item };
 }
 
@@ -123,7 +125,7 @@ test('without permission to dig, the bot never digs or places for an item', asyn
     assert.ok(walks.length >= 1);
     assert.ok(walks.every(walk => !walk.canDig && !walk.placing), JSON.stringify(walks));
     assert.ok(bot.entities[item.id], 'the item is left where it is');
-    assert.match(bot.output, /Picked up 0 item/);
+    assert.match(bot.output, /No items were picked up/);
 });
 
 test('an item one block down in a pit beside the bot is fetched, not given up on from above', async () => {
@@ -219,7 +221,7 @@ test('a blocked approach retries from a different side of the drop', async () =>
         if (goal.isEnd(first)) return;
         if (goal.isEnd(other)) {
             bot.entity.position = other.offset(0.5, 0, 0.5);
-            if (withinPickup(bot.entity.position, item.position)) delete bot.entities[item.id];
+            if (withinPickup(bot.entity.position, item.position)) { delete bot.entities[item.id]; bot.emit('playerCollect', { username: bot.username }, item); }
         }
     };
     await pickupNearbyItems(bot, false);
