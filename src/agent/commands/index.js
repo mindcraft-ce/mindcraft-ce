@@ -105,6 +105,8 @@ export function addCommand(kernel, command, { action = false } = {}) {
 
 const commandRegex = /!(\w+)(?:\(((?:-?\d+(?:\.\d+)?|true|false|"[^"]*")(?:\s*,\s*(?:-?\d+(?:\.\d+)?|true|false|"[^"]*"))*)\))?/
 const argRegex = /-?\d+(?:\.\d+)?|true|false|"[^"]*"/g;
+// The numbers and booleans a bare call ends in, after its text.
+const trailingValuesRegex = /(?:[\s,]+(?:-?\d+(?:\.\d+)?|true|false))+$/;
 
 export function containsCommand(message) {
     const commandMatch = message.match(commandRegex);
@@ -166,11 +168,12 @@ function checkInInterval(number, lowerBound, upperBound, endpointType) {
 
 /**
  * The bare form of a call, `!recall home`, for a command whose first parameter is a string and whose others are
- * optional: the rest of the line is that string. `!recall('home')`, with the quotes the documented form doesn't
- * take, reads the same. truncCommandMessage and parseCommandMessage both read it here, so a model's reply and a
+ * optional: the rest of the line is that string, but for the values a command with more parameters ends in, which
+ * go to those (`!attack zombie 3`). `!recall('home')`, with the quotes the documented form doesn't take, reads the
+ * same. truncCommandMessage and parseCommandMessage both read it here, so a model's reply and a
  * player's message end the command in the same place.
- * @returns {{value: string, length: number} | null} the argument, and how many characters after the command's
- *     name it took; null when the call has brackets the regex read, or the command takes no bare argument
+ * @returns {{args: string[], length: number} | null} the arguments, and how many characters after the command's
+ *     name they took; null when the call has brackets the regex read, or the command takes no bare argument
  */
 function bareArgument(message, commandMatch, command) {
     if (commandMatch[2] || !command) return null;
@@ -179,7 +182,10 @@ function bareArgument(message, commandMatch, command) {
     const rest = message.slice(commandMatch.index + commandMatch[0].length).match(/^(?:[ \t]+|(?=\())([^\n]*)/);
     let value = rest?.[1].trim();
     if (value?.startsWith('(') && value.endsWith(')')) value = value.slice(1, -1).trim();
-    return value ? { value, length: rest[0].length } : null;
+    if (!value) return null;
+    const trailing = params.length > 1 ? value.match(trailingValuesRegex) : null;
+    const args = trailing ? [value.slice(0, trailing.index), ...trailing[0].match(argRegex)] : [value];
+    return { args, length: rest[0].length };
 }
 
 // todo: handle arrays?
@@ -206,7 +212,7 @@ export function parseCommandMessage(message, agent = null) {
     if (commandMatch[2]) args = commandMatch[2].match(argRegex);
     else args = [];
     const bare = bareArgument(message, commandMatch, command);
-    if (args.length === 0 && bare) args = [bare.value];
+    if (args.length === 0 && bare) args = bare.args;
 
     if (args.length < required || args.length > params.length) {
         const plural = n => `${n} ${n === 1 ? 'arg' : 'args'}`;

@@ -372,3 +372,24 @@ test('a command with no bare form is still cut right after its name', () => {
 test('the count message reads as a range', () => {
     assert.match(parseCommandMessage('!stay'), /requires 1 to 2 args\./);
 });
+
+test('a bare call gives its trailing values to the optional parameters', () => {
+    const args = message => parseCommandMessage(message).args;
+    assert.deepEqual(args('!attack zombie 3'), ['zombie', 3]);
+    assert.deepEqual(args('!followPlayer Bob 2'), ['Bob', 2, -1]);
+    assert.deepEqual(args('!followPlayer Bob 2.5 60'), ['Bob', 2.5, 60]);
+    assert.deepEqual(args('!getCraftingPlan iron_pickaxe 2'), ['iron_pickaxe', 2]);
+    assert.deepEqual(args("!followPlayer('Bob', 4)"), ['Bob', 4, -1]);
+    assert.deepEqual(args('!attack "cave spider" 2'), ['cave spider', 2]);
+    assert.deepEqual(fromModel('On it. !attack zombie 3').args, ['zombie', 3]);
+});
+
+test('a bare call with more values than the command takes is told so', () => {
+    assert.match(parseCommandMessage('!attack zombie 3 4'), /was given 3 args, but requires 1 to 2 args\./);
+});
+
+test('a number stays part of the text when the text is all there is', () => {
+    assert.deepEqual(parseCommandMessage('!goal collect logs until you have 20').args, ['collect logs until you have 20']);
+    assert.deepEqual(parseCommandMessage('!goToRememberedPlace base 2').args, ['base 2']);
+    assert.deepEqual(parseCommandMessage('!attack 3').args, ['3', 1], 'the first argument is never taken for a later one');
+});
