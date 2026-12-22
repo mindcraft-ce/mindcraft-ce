@@ -11,6 +11,7 @@ import { COMMANDS } from '../../src/agent/commands/points.js';
 import convoManager from '../../src/agent/conversation.js';
 import { kernelOf, runAlone } from '../../src/agent/framework/index.js';
 import { selfPrompting } from '../../src/agent/self_prompting/index.js';
+import { PAUSED } from '../../src/agent/self_prompter.js';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -117,4 +118,33 @@ test('a goal that waits for a conversation is taken up again once the conversati
     t.mock.timers.tick(6000);
     await settle();
     assert.equal(prompter.isActive(), true);
+});
+
+const pausedGoal = { self_prompt: 'gather wood', self_prompting_state: PAUSED };
+
+test('a goal saved while it waited for a conversation goes on after a restart that picks none up', async t => {
+    const { agent, prompter } = agentWithGoals(t);
+    const asked = [];
+    agent.handleMessage = (source, message) => { asked.push(message); return message.includes('gather wood') ? new Promise(() => {}) : Promise.resolve(false); };
+    t.mock.method(convoManager, 'inConversation', () => false);
+    t.mock.method(convoManager, 'otherAgentInGame', () => false);
+    await agent._setupEventHandlers({ ...pausedGoal, last_sender: 'Bob' }, 'You have restarted.');
+    assert.equal(prompter.isActive(), true);
+    assert.match(asked[0], /gather wood/, 'and it does not wait for the start-up message to be answered, as a running goal does not');
+    assert.equal(asked[1], 'You have restarted.');
+});
+
+test('a goal saved while it waited for a conversation still waits when the restart picks that conversation up', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+    const { agent, prompter } = agentWithGoals(t);
+    agent.handleMessage = () => new Promise(() => {});
+    goalWaitingOnBob(t, agent, prompter);
+    convoManager.convos = {};
+    await agent._setupEventHandlers({ ...pausedGoal, last_sender: 'Bob' }, 'You have restarted.');
+    assert.equal(convoManager.inConversation('Bob'), true);
+    assert.equal(prompter.isPaused(), true);
+    convoManager.endConversation('Bob');
+    t.mock.timers.tick(6000);
+    await settle();
+    assert.equal(prompter.isActive(), true, 'and goes on when it ends');
 });

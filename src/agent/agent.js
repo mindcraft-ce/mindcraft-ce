@@ -266,11 +266,15 @@ export class Agent {
             };
             convoManager.receiveFromBot(last_sender, msg_package);
         }
-        else if (init_message) {
-            await this.handleMessage('system', init_message, 2);
-        }
-        else if (!note) {
-            this.openChat("Hello world! I am "+this.name);
+        else {
+            // A goal saved while it waited for a conversation: with none to end, nothing else starts it again.
+            if (selfPrompterOf(this).isPaused() && !convoManager.inConversation()) selfPrompterOf(this).start();
+            if (init_message) {
+                await this.handleMessage('system', init_message, 2);
+            }
+            else if (!note) {
+                this.openChat("Hello world! I am "+this.name);
+            }
         }
     }
 
