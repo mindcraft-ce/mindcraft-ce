@@ -407,16 +407,31 @@ export function getAllBlockIds(ignore) {
 }
 
 // Name fragments are useful input, but catalogue validation requires an exact item or block name.
-// Prefer names that begin with the fragment, then sort all matches before applying the result limit.
+// Prefer names that begin with the fragment, and among those the ones most recipes use: "iron" is far more often
+// iron_ingot than iron_axe. Sort all matches before applying the result limit.
 function rankNameMatches(names, needle, limit) {
     const maximum = Number.isSafeInteger(limit) ? Math.min(200, Math.max(0, limit)) : 25;
     if (maximum === 0) return [];
+    const uses = recipeUses();
+    const usesOf = name => (name.startsWith(needle) && uses.get(name)) || 0;
     return [...new Set(names)]
         .sort((a, b) => {
             const prefixOrder = Number(!a.startsWith(needle)) - Number(!b.startsWith(needle));
-            return prefixOrder || (a < b ? -1 : a > b ? 1 : 0);
+            return prefixOrder || usesOf(b) - usesOf(a) || (a < b ? -1 : a > b ? 1 : 0);
         })
         .slice(0, maximum);
+}
+
+// How many crafting recipes each item is an ingredient of, by the item's name.
+function recipeUses() {
+    const uses = new Map();
+    for (const recipe of Object.values(mcdata.recipes).flat()) {
+        for (const id of new Set(recipe.ingredients ?? recipe.inShape?.flat() ?? [])) {
+            const name = getItemName(id);
+            if (name) uses.set(name, (uses.get(name) ?? 0) + 1);
+        }
+    }
+    return uses;
 }
 
 export function matchItemNames(query, limit = 25) {

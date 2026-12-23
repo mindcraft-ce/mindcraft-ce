@@ -34,6 +34,16 @@ test('item and block name matches are ranked before the result limit is applied'
     assert.deepEqual(matchBlockNames('stairs', 5), allStairs.slice(0, 5));
 });
 
+test('of the names that begin with the text, the ones most recipes use come first', async () => {
+    await loadGameData();
+    for (const metal of ['iron', 'gold', 'copper'])
+        assert.equal(matchItemNames(metal, 5)[0], `${metal}_ingot`);
+    assert.match(matchingNameHint('iron', 'items'), /: iron_ingot, /);
+    // The others stay in alphabetical order: "log" is not to bring up the stripped logs first.
+    const logs = matchItemNames('log', 200);
+    assert.deepEqual(logs, [...logs].sort());
+});
+
 test('name matching handles empty, invalid, and zero-limit input safely', async () => {
     await loadGameData();
     assert.deepEqual(matchItemNames('', 10), []);
