@@ -155,10 +155,12 @@ export class Agent {
                 return { recovered: false, error };
             });
         });
+        // Settles once the bot has spawned and is out of the water: what holds everything up waits for it (the camera).
+        this.spawnSettled = new Promise(resolve => { this.bot.once('spawn', () => resolve(spawnRecovery)); });
         this.bot.once('spawn', async () => {
             try {
                 clearTimeout(spawnTimeout);
-                await spawnRecovery;
+                await this.spawnSettled;
                 // From here on the session's history is worth saving if the connection drops.
                 this.spawned = true;
                 addBrowserViewer(this.bot, count_id);

@@ -92,6 +92,36 @@ test('with vision the look commands are the agent\'s from the start, and the cam
     assert.equal(made.length, 1, 'one camera for the agent\'s whole life, not one a respawn');
 });
 
+test('the camera waits until the agent has got the bot out of water it spawned in', async t => {
+    const agent = agentAtLogin();
+    let out;
+    agent.spawnSettled = new Promise(resolve => { out = resolve; });
+    const { made, interpreter } = standIn();
+    runAlone(vision, agent, { config: ON, interpreter });
+    t.after(() => kernelOf(agent)?.dispose());
+    spawn(agent);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(made.length, 0, 'loading what it draws with would hold the bot under');
+    assert.equal(visionOf(agent), null);
+    out();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(visionOf(agent), made[0]);
+});
+
+test('taken off the agent while the camera waits, none is made', async () => {
+    const agent = agentAtLogin();
+    let out;
+    agent.spawnSettled = new Promise(resolve => { out = resolve; });
+    const { made, interpreter } = standIn();
+    runAlone(vision, agent, { config: ON, interpreter });
+    spawn(agent);
+    kernelOf(agent).remove('vision');
+    out();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(made.length, 0);
+    kernelOf(agent).dispose();
+});
+
 test('the look commands run as actions, through the agent\'s interpreter', async t => {
     const agent = agentAtLogin();
     const labels = [];

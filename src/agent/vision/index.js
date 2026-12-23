@@ -29,7 +29,13 @@ function setup(ctx) {
     const { interpreter = agent => new VisionInterpreter(agent) } = ctx.options;
     for (const command of lookCommands) ctx.register(COMMANDS, command, { action: true });
     // The camera needs the bot's world and game version, which it has once it stands in the world.
-    ctx.at('firstSpawn', life => {
+    ctx.at('firstSpawn', async life => {
+        let gone = false;
+        life.own(() => { gone = true; });
+        // Loading what it draws with holds everything else up for a while, and the bot may have spawned under
+        // water: that comes first. An agent that has nothing to wait for (a test's) gets its camera at once.
+        if (ctx.agent.spawnSettled) await ctx.agent.spawnSettled;
+        if (gone) return;
         const made = interpreter(ctx.agent);
         life.provide(VISION, made);
         // Taken off the agent, the camera's workers and graphics context are freed with it.
