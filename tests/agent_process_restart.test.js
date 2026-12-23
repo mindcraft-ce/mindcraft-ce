@@ -63,15 +63,15 @@ test('the real process exit path waits for each increasing restart delay', async
     assert.equal(children.length, 1, 'the restart is scheduled, not immediate');
     assert.equal(watchdogCalls.length, 1, 'the injected watchdog is used for the process');
     assert.deepEqual(logoutCalls, [[agent.name, 'process-token']]);
-    await t.mock.timers.tickAsync(999);
+    t.mock.timers.tick(999);
     assert.equal(children.length, 1);
-    await t.mock.timers.tickAsync(1);
+    t.mock.timers.tick(1);
     assert.equal(children.length, 2);
 
     exit(children[1]);
-    await t.mock.timers.tickAsync(1999);
+    t.mock.timers.tick(1999);
     assert.equal(children.length, 2);
-    await t.mock.timers.tickAsync(1);
+    t.mock.timers.tick(1);
     assert.equal(children.length, 3);
 
     exit(children[2], 0);
@@ -86,14 +86,14 @@ test('automatic restarts stop after five attempts', async t => {
     for (let attempt = 1; attempt <= MAX_AGENT_RESTART_ATTEMPTS; attempt++) {
         exit(children[attempt - 1]);
         assert.equal(agent.restartAttempts, attempt);
-        await t.mock.timers.tickAsync(getAgentRestartDelay(attempt));
+        t.mock.timers.tick(getAgentRestartDelay(attempt));
         assert.equal(children.length, attempt + 1);
     }
 
     exit(children.at(-1));
     assert.equal(agent.restartAttempts, MAX_AGENT_RESTART_ATTEMPTS);
     assert.equal(agent.restartTimer, null, 'the sixth crash is not restarted');
-    await t.mock.timers.tickAsync(60_000);
+    t.mock.timers.tick(60_000);
     assert.equal(children.length, MAX_AGENT_RESTART_ATTEMPTS + 1);
 });
 
@@ -102,9 +102,9 @@ test('a process stable for a minute resets the retry budget', async t => {
     const { agent, children } = makeAgent();
     agent.start();
     exit(children[0]);
-    await t.mock.timers.tickAsync(1000);
+    t.mock.timers.tick(1000);
     assert.equal(children.length, 2);
-    await t.mock.timers.tickAsync(60_000);
+    t.mock.timers.tick(60_000);
 
     exit(children[1]);
     assert.equal(agent.restartAttempts, 1, 'the stable process gets a fresh first retry');
@@ -121,7 +121,7 @@ test('stop cancels a pending automatic restart', async t => {
 
     agent.stop();
     assert.equal(agent.restartTimer, null);
-    await t.mock.timers.tickAsync(10_000);
+    t.mock.timers.tick(10_000);
     assert.equal(children.length, 1);
 });
 
@@ -134,7 +134,7 @@ test('stopAndWait cancels a pending automatic restart after the process has exit
 
     await agent.stopAndWait();
     assert.equal(agent.restartTimer, null);
-    await t.mock.timers.tickAsync(10_000);
+    t.mock.timers.tick(10_000);
     assert.equal(children.length, 1);
 });
 
@@ -149,7 +149,7 @@ test('forceRestart cancels a pending retry and starts a fresh retry budget', asy
     assert.equal(agent.restartTimer, null);
     assert.equal(agent.restartAttempts, 0);
     assert.equal(children.length, 2, 'an explicit restart starts immediately');
-    await t.mock.timers.tickAsync(10_000);
+    t.mock.timers.tick(10_000);
     assert.equal(children.length, 2);
 });
 
@@ -159,7 +159,7 @@ test('a manual restart after giving up gets a new retry budget', async t => {
     agent.start();
     for (let attempt = 1; attempt <= MAX_AGENT_RESTART_ATTEMPTS; attempt++) {
         exit(children[attempt - 1]);
-        await t.mock.timers.tickAsync(getAgentRestartDelay(attempt));
+        t.mock.timers.tick(getAgentRestartDelay(attempt));
     }
     exit(children.at(-1));
     assert.equal(agent.restartTimer, null);
