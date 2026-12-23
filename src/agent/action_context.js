@@ -16,8 +16,28 @@ export function onActionCleanup(bot, fn) {
     callbacks?.add(fn);
     return () => callbacks?.delete(fn);
 }
+/**
+ * Keeps the pathfinder's movements as they are now, for a skill about to walk with movements of its own. Whatever
+ * walks next without setting any walks with those that are set, so the limits of one walk must end with it.
+ * @returns {() => void} puts them back; to be called once the walk is over, whichever way it ended. An action that
+ * is stopped puts them back as it is released, before the next one starts, and a call after that does nothing.
+ */
+export function keepMovements(bot) {
+    const kept = bot.pathfinder.movements;
+    let done = false;
+    const putBack = () => {
+        if (done) return;
+        done = true;
+        unregister();
+        // outside the action: once it is stopped, what it asks of the bot is dropped (guardBotActions)
+        if (kept) withoutAction(() => bot.pathfinder.setMovements(kept));
+    };
+    const unregister = onActionCleanup(bot, putBack);
+    return putBack;
+}
 export function releaseAction(owner) {
-    for (const cleanup of owner.cleanups || []) {
+    // the last one first, so that what was changed twice ends as it was before the first change
+    for (const cleanup of [...(owner.cleanups || [])].reverse()) {
         try { withoutAction(cleanup); } catch (error) { console.warn('Action cleanup:', error.message); }
     }
     owner.cleanups?.clear();
