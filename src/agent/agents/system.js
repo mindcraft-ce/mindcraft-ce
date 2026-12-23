@@ -230,7 +230,9 @@ export class AgentSystem {
             }).finally(async()=>{
                 if(this.activeTask===active) this.activeTask=null;
                 await this.agent.history?.save();
-            });
+            })
+            // Only a task that replaces this one waits for its end, so what fails there (the save, the reply) is logged.
+            .catch(error=>console.error('Failed to finish up after the task:',error?.message??error));
         this.activeTask=active;
         return 'Task assigned.';
     }

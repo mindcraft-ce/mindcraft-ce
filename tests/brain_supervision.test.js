@@ -296,3 +296,24 @@ test('unreadable saved memory is preserved and does not crash the bot',t=>{
     const backup=readdirSync(dir).find(f=>f.startsWith('memory.json.corrupt-'));
     assert.ok(backup);assert.equal(readFileSync(path.join(dir,backup),'utf8'),'{broken');
 });
+// Nothing waits for a task's end but the next task, so an error there would reach no one and end the process.
+test('a save that fails after a task is logged, and the next task still starts',async t=>{
+    const logged=t.mock.method(console,'error',()=>{});
+    const {system,agent}=setup(t,[],[turn(call('taskDone',{summary:'Status checked'})),turn(call('taskDone',{summary:'Checked again'}))]);
+    // the save at the task's end, not the ones the task makes on the way, which fail the task itself
+    agent.history.save=()=>system.activeTask?Promise.resolve():Promise.reject(new Error('disk is full'));
+    await system.startDirective({objective:'Check status'},'Player');
+    await assert.doesNotReject(system.activeTask);
+    assert.equal(system.lastDirective.outcome,'done');assert.equal(system.activeTask,null);
+    assert.match(logged.mock.calls.map(({arguments:args})=>args.join(' ')).join('\n'),/disk is full/);
+    assert.equal(await system.startDirective({objective:'Look around'},'Player'),'Task assigned.');
+    await system.activeTask;
+});
+test('a failed task whose reply cannot be sent does not end the process',async t=>{
+    t.mock.method(console,'error',()=>{});t.mock.method(console,'warn',()=>{});
+    const {system,agent,saved}=setup(t);
+    agent.routeResponse=()=>Promise.reject(new Error('chat failed'));
+    await system.startDirective({objective:'Check status'},'Player');
+    await assert.doesNotReject(system.activeTask);
+    assert.equal(system.lastDirective.outcome,'blocked');assert.equal(saved.length,1,'history is saved all the same');
+});

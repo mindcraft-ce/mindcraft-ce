@@ -116,3 +116,27 @@ test('a bot that reached a cell its goal accepts has moved away, wherever in its
     const fromEntity = fakeBot({ position: new Vec3(0.5, 64, 0.5), destination: new Vec3(-4.5, 64, 0.5) });
     assert.equal(await moveAwayFromEntity(fromEntity, target, 5), true, fromEntity.output);
 });
+
+// On a block lower than a full one the feet are in that block's own cell, and the pathfinder's path ends in the cell
+// above it. A bot that walked the whole way there was told it had not.
+for (const [ground, y] of [['a dirt path', 63.9375], ['a slab', 63.5]]) {
+    test(`moveAway counts the distance on ${ground}`, async () => {
+        const position = new Vec3(0.5, y, 0.5);
+        const there = fakeBot({ position, destination: new Vec3(5.5, y, 0.5) });
+        assert.equal(await moveAway(there, 5), true, there.output);
+
+        const short = fakeBot({ position, destination: new Vec3(4.5, y, 0.5) });
+        assert.equal(await moveAway(short, 5), false);
+        assert.equal(await moveAway(fakeBot({ position }), 5), false, 'a bot that never moved is not away');
+    });
+}
+
+test('on a full block the cell over the feet does not count as moved', async () => {
+    assert.equal(await moveAway(fakeBot({ position: new Vec3(0.5, 64, 0.5) }), 0.5), false);
+});
+
+test('moveAwayFromEntity counts a climb that ends on a dirt path', async () => {
+    const target = { name: 'target', position: new Vec3(0.5, 64, 0.5) };
+    const bot = fakeBot({ position: new Vec3(1.5, 64, 0.5), destination: new Vec3(1.5, 70.9375, 0.5) });
+    assert.equal(await moveAwayFromEntity(bot, target, 5), true, bot.output);
+});

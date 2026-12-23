@@ -6,12 +6,12 @@ import { types } from 'util';
 import { makeCompartment, lockdown } from './library/lockdown.js';
 import { makeSandbox } from './library/sandbox.js';
 import {ESLint, Linter} from "eslint";
-import { guardLoops } from './loop_guard.js';
+import { CHECKED_BOT, guardLoops } from './loop_guard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const INTERRUPT_CHECK = '; if(bot.interrupt_code) {log(bot, "Code interrupted.");return;}';
-const INTERRUPT_CHECK_THROWS = '; if(bot.interrupt_code) {log(bot, "Code interrupted.");throw new Error("Code interrupted.");}';
+const INTERRUPT_CHECK = `; if(${CHECKED_BOT}.interrupt_code) {log(${CHECKED_BOT}, "Code interrupted.");return;}`;
+const INTERRUPT_CHECK_THROWS = `; if(${CHECKED_BOT}.interrupt_code) {log(${CHECKED_BOT}, "Code interrupted.");throw new Error("Code interrupted.");}`;
 const LOOP_TYPES = ['ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement'];
 const JUMP_TYPES = ['ReturnStatement', 'BreakStatement', 'ContinueStatement', 'ThrowStatement'];
 const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
@@ -143,7 +143,8 @@ export function hostError(compiled, thrown) {
  *   numbers, booleans, null, undefined); anything the code needs built from them it builds itself.
  * - unwrap(e), when the runner has one, turns what the code threw back into the value it threw (see
  *   describeCodeError and hostError).
- * The code gets the sandbox's endowments: skills, world, log, Vec3, require, goals and mcData.
+ * The code gets the sandbox's endowments: skills, world, log, Vec3, require, goals and mcData. The checks get the
+ * sandbox's bot under a name of their own (CHECKED_BOT), so a `bot` the code declares doesn't stand in for it.
  * The sandbox is made once per bot, so objects the code leaves on the bot are its own again next time. It is
  * kept only once it has been made: a setup that fails throws its own error and is tried again on the next call.
  */
@@ -160,7 +161,7 @@ export function makeSandboxRunner(agent) {
                 sandbox_bot = bot;
             }
             const { bot, endowments, unwrap } = sandbox;
-            const mainFn = makeCompartment(endowments).evaluate(addInterruptChecks(src));
+            const mainFn = makeCompartment({ ...endowments, [CHECKED_BOT]: bot }).evaluate(addInterruptChecks(src));
             const main = (...inputs) => {
                 if (inputs.some(input => input !== null && (typeof input === 'object' || typeof input === 'function')))
                     throw new TypeError('Generated code takes only plain values as inputs.');

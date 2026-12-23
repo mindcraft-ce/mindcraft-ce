@@ -15,7 +15,8 @@ test.after(() => { process.chdir(root); rmSync(temporary, { recursive: true, for
 // requestTools logs the conversation only when log_all_prompts is on, and building the
 // logged form (a structuredClone + compactBuildingInspections of the whole history) is
 // expensive — so it is only built when logging is on, never on the default-off path.
-// These spy on the file write to confirm a log is produced exactly when logging is on.
+// These spy on the file write to confirm a log is produced exactly when logging is on, and count the copies made
+// of the conversation to confirm the logged form is not built otherwise.
 // setSettings replaces the whole settings object, so each test sets everything it needs.
 function baseSettings(logAllPrompts) {
     setSettings({
@@ -50,4 +51,19 @@ test('a building-tools request writes a log when log_all_prompts is on', async (
     const { prompter, writes } = spyPrompter();
     await prompter.requestTools([{ role: 'user', content: 'hi' }], 'system', [], null, prompter.chat_model, 'task');
     assert.ok(writes() > 0, 'a log is written when logging is on');
+});
+
+// How many copies of the conversation one request makes. It makes one for itself whether or not prompts are logged;
+// the logged form is another, and only a log that is written needs it.
+async function copiesMade(t, logAllPrompts) {
+    baseSettings(logAllPrompts);
+    const { prompter } = spyPrompter();
+    const clone = t.mock.method(globalThis, 'structuredClone');
+    await prompter.requestTools([{ role: 'user', content: 'hi' }], 'system', [], null, prompter.chat_model, 'task');
+    clone.mock.restore();
+    return clone.mock.callCount();
+}
+
+test('the logged form is copied only when the log is written', async t => {
+    assert.equal(await copiesMade(t, false), await copiesMade(t, true) - 1);
 });

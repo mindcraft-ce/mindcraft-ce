@@ -58,3 +58,14 @@ test('a mode that interrupted an action still re-prompts the model when nothing 
     assert.equal(messages.length, 1);
     assert.match(messages[0], /'action:collectBlocks' was interrupted by self_preservation/);
 });
+
+test('a re-prompt that fails is logged, not left to end the process', async t => {
+    const { agent } = setup(t);
+    const logged = t.mock.method(console, 'error', () => {});
+    agent.handleMessage = () => Promise.reject(new Error('disk is full'));
+    agent.actions.runAction('action:collectBlocks', () => new Promise(() => {}), { timeout: 0 });
+    await tick();
+    await execute({ name: 'self_preservation' }, agent, async () => {});
+    await tick(); // an unhandled rejection fails the test here
+    assert.match(logged.mock.calls.map(call => call.arguments.join(' ')).join('\n'), /disk is full/);
+});

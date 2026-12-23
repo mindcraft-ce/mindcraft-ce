@@ -228,8 +228,9 @@ export const combat = {
             return { owner: 'self_preservation', message: why, run: async () => {
                 const escaped = await skills.avoidEnemies(agent.bot, enemy === far_shooter ? 44 : 24, outmatched && agent.isIdle() ? 30 : 15);
                 // with nowhere to run, fighting is all that is left. not for a bot with nothing to fight with:
-                // it goes on keeping out of sight and out of reach
-                if (!escaped && !outmatched && !unreachable_archer) combat.cornered_until = Date.now() + 30000;
+                // it goes on keeping out of sight and out of reach. a flight that was stopped says nothing about
+                // where there is to run
+                if (!escaped && !bot.interrupt_code && !outmatched && !unreachable_archer) combat.cornered_until = Date.now() + 30000;
             } };
         }
         // The fight: the enemy chosen here first (defendSelf takes it as its target), then what else is within

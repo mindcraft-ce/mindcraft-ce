@@ -4812,6 +4812,14 @@ export async function escapeLava(bot, max_ms = 5000) {
 }
 
 
+// Whether the bot stands where the goal asks, by the pathfinder's own measure. On a block lower than a full one (a dirt
+// path, farmland, a slab) the feet are in that block's own cell, and the path ends in the cell above it.
+function standsAtGoal(bot, goal) {
+    const feet = bot.entity.position;
+    const cell = feet.floored();
+    return goal.isEnd(cell) || (feet.y - cell.y > 0.001 && goal.isEnd(cell.offset(0, 1, 0)));
+}
+
 export async function moveAway(bot, distance, flee=false) {
     assertActionOwner(bot);
     /**
@@ -4863,7 +4871,7 @@ export async function moveAway(bot, distance, flee=false) {
     let new_pos = bot.entity.position;
     // Confirm the bot got there before claiming success, by the goal's own measure, in whole cells: from where
     // in its cell the bot started to the middle of the last one can be a little less than `distance`.
-    if (!inverted_goal.isEnd(new_pos.floored())) {
+    if (!standsAtGoal(bot, inverted_goal)) {
         log(bot, `Moved away only ${new_pos.distanceTo(from).toFixed(1)} of ${distance} blocks.`);
         return false;
     }
@@ -4898,9 +4906,8 @@ export async function moveAwayFromEntity(bot, entity, distance=16, others=[]) {
     await bot.pathfinder.goto(goal);
     // Confirm the bot got away before claiming success, by asking the goal of the cell the bot is in, so that
     // the two can't disagree (on a climb out of reach, say, which the goal takes as away).
-    const end = bot.entity.position.floored();
-    if (!goal.isEnd(end)) {
-        log(bot, `Moved away only ${apart(end).toFixed(1)} of ${distance} blocks from the target.`);
+    if (!standsAtGoal(bot, goal)) {
+        log(bot, `Moved away only ${apart(bot.entity.position.floored()).toFixed(1)} of ${distance} blocks from the target.`);
         return false;
     }
     return true;
@@ -4977,6 +4984,13 @@ export async function avoidEnemies(bot, distance=16, max_seconds=-1) {
             clearFlee();
             bot.pathfinder.stop?.();
         }
+    }
+    // Stopped on the way: an enemy still near is one the bot has not got away from.
+    const near = world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), distance);
+    if (near) {
+        const away = bot.entity.position.distanceTo(near.position).toFixed(1);
+        log(bot, `Stopped before getting ${distance} away from the ${near.name}; it is ${away} away.`);
+        return false;
     }
     log(bot, `Moved ${distance} away from enemies.`);
     return true;

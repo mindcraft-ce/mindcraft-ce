@@ -16,6 +16,7 @@ import { serverProxy } from '../src/agent/mindserver_proxy.js';
 import { MemoryBank } from '../src/agent/memory_bank.js';
 import { COMMANDS } from '../src/agent/commands/points.js';
 import { memoryList } from '../src/agent/memory/index.js';
+import { goalCommands } from '../src/agent/self_prompting/commands.js';
 import { attach } from './helpers/attach.js';
 
 async function loadGameData() {
@@ -301,7 +302,7 @@ test('!followPlayer accepts seconds and cleans up its goal and paused modes', as
 // An agent with world memory's commands (!recall among them), which are the agent's own: the parser finds them only
 // when it is asked for this agent.
 const rememberer = { bot: {}, blocked_actions: [] };
-attach(rememberer, ctx => { for (const command of memoryList) ctx.register(COMMANDS, command); });
+attach(rememberer, ctx => { for (const command of [...memoryList, ...goalCommands]) ctx.register(COMMANDS, command); });
 
 // A bare-word argument for a command whose only parameter is a string is what people (and
 // models drifting from the docs) actually type: !recall home, !findItem log. The parser used
@@ -371,4 +372,45 @@ test('a command with no bare form is still cut right after its name', () => {
 
 test('the count message reads as a range', () => {
     assert.match(parseCommandMessage('!stay'), /requires 1 to 2 args\./);
+});
+
+test('a bare call gives its trailing values to the optional parameters', () => {
+    const args = message => parseCommandMessage(message).args;
+    assert.deepEqual(args('!attack zombie 3'), ['zombie', 3]);
+    assert.deepEqual(args('!followPlayer Bob 2'), ['Bob', 2, -1]);
+    assert.deepEqual(args('!followPlayer Bob 2.5 60'), ['Bob', 2.5, 60]);
+    assert.deepEqual(args('!getCraftingPlan iron_pickaxe 2'), ['iron_pickaxe', 2]);
+    assert.deepEqual(args("!followPlayer('Bob', 4)"), ['Bob', 4, -1]);
+    assert.deepEqual(args('!attack "cave spider" 2'), ['cave spider', 2]);
+    assert.deepEqual(fromModel('On it. !attack zombie 3').args, ['zombie', 3]);
+});
+
+test('a bare call with more values than the command takes is told so', () => {
+    assert.match(parseCommandMessage('!attack zombie 3 4'), /was given 3 args, but requires 1 to 2 args\./);
+});
+
+test('a number stays part of the text when the text is all there is', () => {
+    assert.deepEqual(parseCommandMessage('!goal collect logs until you have 20', rememberer).args, ['collect logs until you have 20']);
+    assert.deepEqual(parseCommandMessage('!goToRememberedPlace base 2').args, ['base 2']);
+    assert.deepEqual(parseCommandMessage('!attack 3').args, ['3', 1], 'the first argument is never taken for a later one');
+});
+
+test('a command named inside a sentence does not take the rest of it as its argument', () => {
+    for (const message of ['what does !goal do?', 'I could set a !goal or keep mining.', 'You can use !rememberHere to save this spot.']) {
+        assert.match(parseCommandMessage(message, rememberer), /was given 0 args, but requires 1 arg\./, message);
+        assert.equal(truncCommandMessage(message), message.match(/^.*?!\w+/)[0], 'and a reply is cut right after the name');
+    }
+    assert.deepEqual(parseCommandMessage('I will set a !goal("mine iron") now', rememberer).args, ['mine iron'], 'the documented form works anywhere');
+});
+
+test('a bare call is read where a sentence or a line starts', () => {
+    for (const before of ['', '  ', 'Let me check. ', 'Sure! ', 'Where was it? ', 'One moment: ', 'On my way.\n', '好的。'])
+        assert.deepEqual(fromModel(`${before}!recall home`).args, ['home'], JSON.stringify(before));
+});
+
+test('the punctuation that ends a bare call is not part of its argument', () => {
+    assert.deepEqual(parseCommandMessage('!rememberHere home.').args, ['home']);
+    assert.deepEqual(parseCommandMessage("!rememberHere('home').").args, ['home']);
+    assert.deepEqual(parseCommandMessage('!attack zombie 3!').args, ['zombie', 3]);
+    assert.deepEqual(parseCommandMessage('!goal mine iron. Then smelt it.', rememberer).args, ['mine iron. Then smelt it']);
 });
