@@ -921,7 +921,7 @@ async function shootUntilDead(bot, entity, melee_range = 0, look_for_shot = true
 
 // ---- fighting archers ------------------------------------------------------------------------------------------
 
-const ARCHERS = ['skeleton', 'stray', 'bogged'];
+const ARCHERS = ['skeleton', 'stray', 'bogged', 'parched'];
 
 function headPoint(entity) {
     return entity.position.offset(0, (entity.height ?? 1.8) * 0.9, 0);
@@ -1407,7 +1407,7 @@ async function duelRounds(bot, wanted = null, stay = false) {
 
 // ---- melee fighting --------------------------------------------------------------------------------------------
 
-const RANGED_MOBS = ['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'];
+const RANGED_MOBS = ['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'];
 
 /** Milliseconds between swings that hit at full strength with what is held. */
 function swingCooldown(bot) {
