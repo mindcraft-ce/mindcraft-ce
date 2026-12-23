@@ -49,8 +49,8 @@ export class Agent {
     feedSource = null;
     // Player messages come in through receiveMessage, one at a time and in order (intake is the chain that
     // keeps that order). Chat said within settings.listen_cooldown of the first message is answered once,
-    // for the last message (waiting_answer); a stop or a typed command bumps player_message_generation and
-    // cancels that answer.
+    // for all of it (waiting_answer); a command run by a player or the MindServer page bumps
+    // player_message_generation and cancels that answer.
     intake = Promise.resolve();
     waiting_answer = null;
     player_message_timer = null;
@@ -575,9 +575,11 @@ export class Agent {
      * The one way in for what players say: in-game chat, whispers, and chat sent from the MindServer page.
      * Each message passes here once, in the order it was said. Chat goes into history at once, and the
      * listen_cooldown only decides when the model answers: settings.listen_cooldown milliseconds after the
-     * first message, once, for everything said in that time. A typed !command runs at once. A command or a
-     * stop from any route cancels an answer still waiting (cancelWaitingAnswer), so an older message is
-     * never answered after a newer command such as !stop; what was said stays in history.
+     * first message, once, for everything said in that time. A typed !command runs at once, and so does a plain
+     * "stop" on native tools, which needs no model. A command from a player or the MindServer page cancels an
+     * answer still waiting (cancelWaitingAnswer), so an older message is never answered after a newer command such
+     * as !stop; what was said stays in history. A stop the model runs cancels nothing: the message waiting came
+     * after the one the model is at work on.
      * @returns {Promise<any>} settles once the message is handled; for a command, once it has run.
      */
     async receiveMessage(source, message) {
@@ -592,10 +594,18 @@ export class Agent {
         }
         console.log('received message from', source, ':', message);
         this.storeMessage(source, message);
+        if (this.agentSystem?.isPlainStop(message)) {
+            this.cancelWaitingAnswer();
+            return await this.answerMessage(source, message);
+        }
         const cooldown = settings.listen_cooldown ?? 1000;
         if (!(cooldown > 0)) return await this.answerMessage(source, message);
 
-        this.waiting_answer = { source, message };
+        // History has every line, but a Brain reads only the message it is given, so it is given them all. The
+        // answer goes to who spoke last; what someone else said has their name before it.
+        const said = this.waiting_answer?.said ?? [];
+        said.push({ source, message });
+        this.waiting_answer = { source, said };
         if (this.player_message_timer) return;
         const generation = this.player_message_generation;
         this.player_message_timer = setTimeout(() => {
@@ -603,7 +613,8 @@ export class Agent {
             const waiting = this.waiting_answer;
             this.waiting_answer = null;
             if (!waiting || generation !== this.player_message_generation) return;
-            this.answerMessage(waiting.source, waiting.message)
+            this.answerMessage(waiting.source, waiting.said.map(line =>
+                line.source === waiting.source ? line.message : `${line.source}: ${line.message}`).join('\n'))
                 .catch(error => console.error('Error handling message:', error));
         }, cooldown);
     }

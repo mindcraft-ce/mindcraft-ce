@@ -62,8 +62,8 @@ export const actionsList = [
         name: '!stop',
         description: 'Force stop all actions and commands that are currently executing.',
         perform: async function (agent) {
-            // Chat still waiting to be answered was said before the stop.
-            agent.cancelWaitingAnswer?.();
+            // Chat still waiting to be answered is left alone: a model that stops the bot has not read it yet. For a
+            // player's own stop, runUserCommand has dropped it already.
             await agent.actions.stop();
             agent.clearBotLogs();
             agent.actions.cancelResume();

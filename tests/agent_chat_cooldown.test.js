@@ -53,7 +53,7 @@ test('listen_cooldown gathers messages in a row into one prompt and puts each in
     assert.deepEqual(calls, [], 'the answer waits for the cooldown');
     assert.deepEqual(history, [['Steve', 'first'], ['Steve', 'second']]);
     await new Promise(resolve => setTimeout(resolve, 60));
-    assert.deepEqual(calls, [['Steve', 'second']]);
+    assert.deepEqual(calls, [['Steve', 'first\nsecond']]);
 
     // A typed !command bypasses the cooldown.
     bot.emit('whisper', 'Steve', '!stop');
@@ -92,7 +92,7 @@ test('a slow history write does not hold the answer back, and a later stop cance
     bot.emit('whisper', 'Steve', '!stop');
     gate.resolve();
     await new Promise(resolve => setTimeout(resolve, 60));
-    assert.deepEqual(calls, [['answer', 'Steve', 'second'], ['command', 'Steve', '!stop']],
+    assert.deepEqual(calls, [['answer', 'Steve', 'first\nsecond'], ['command', 'Steve', '!stop']],
         'the batch is answered on time; the chat after it waits and is cancelled by the stop');
     assert.ok(history.some(([source, message]) => source === 'Steve' && message === 'third'));
 });
