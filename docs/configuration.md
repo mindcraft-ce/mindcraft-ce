@@ -58,3 +58,5 @@ Most of these can be overridden per profile in a bot profile.
 | `andy_data_sharing` | `false` | Share official Andy requests and replies for training; keyless requests are kept regardless |
 | `restrict_to_inventory` | `false` | In cheat or creative mode, place only blocks the bot carries, as in survival, instead of making them out of nothing |
 | `extra_modules` | `[]` | Modules of your own to set up after the built-in ones, by name, from the uncommitted `extra_modules/` folder. Not per profile. See [The framework](framework.md) |
+
+Talking to a bot with `!commands`? See [Commands](commands.md) for how to call them.

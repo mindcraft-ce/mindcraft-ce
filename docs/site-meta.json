@@ -23,6 +23,13 @@
       "order": 20
     },
     {
+      "source": "commands.md",
+      "target": "commands.md",
+      "title": "Commands",
+      "description": "How to call !commands in chat: arguments, quoting, and where to find the list.",
+      "order": 25
+    },
+    {
       "source": "models.md",
       "target": "models.md",
       "title": "Models and providers",

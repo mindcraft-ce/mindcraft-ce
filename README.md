@@ -32,7 +32,7 @@ Comparison with upstream Mindcraft on `develop` (upstream develops independently
 | Area | Mindcraft (upstream `develop`) | Mindcraft CE (`develop`) |
 |------|-------------------------------|--------------------------|
 | Default model | Your own provider and API key | [Andy API](https://docs.mindcraft-ce.com/andy/) by default; works without a key, and a free key raises the limits |
-| Agent interface | Model replies with JSON `command` blocks; players use `!commands` | Native tool calling on by default; set `use_function_calling: false` for the legacy `!command` text agent |
+| Agent interface | Model replies with JSON `command` blocks; players use `!commands` | Native tool calling on by default; set `use_function_calling: false` for the legacy `!command` text agent. Players can still type [`!commands`](docs/commands.md) in chat |
 | Orchestration | Single agent with self-prompting | Optional Brain/Task/RP agents, decision classifier, per-task model selection, narration controls and versioned goal/agent state memory ([agent system](docs/agent-system.md)) |
 | Model providers | Standard provider set, including `claude-code`, Azure and LM Studio | Adds `andy` and `ollama_cloud` |
 | Fair play & perception | Bot queries all loaded chunks and tracked mobs | Opt-in `fair_play`: searches only find what a survival player could see ([fair play](docs/fair-play.md), [perception](docs/perception.md)) |
