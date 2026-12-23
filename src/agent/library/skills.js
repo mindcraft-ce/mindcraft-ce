@@ -1825,10 +1825,17 @@ export async function attackEntity(bot, entity, kill=true) {
     await equipHighestAttack(bot);
 
     if (!kill) {
-        if (bot.entity.position.distanceTo(pos) > 5) {
+        const inReach = () => bot.entity.position.distanceTo(entity.position) <= 5;
+        if (!inReach()) {
             console.log('moving to mob...');
-            // If the bot cannot reach the entity, attacking from here does nothing.
-            if (!await goToPosition(bot, pos.x, pos.y, pos.z)) return false;
+            await goToPosition(bot, pos.x, pos.y, pos.z);
+            if (bot.interrupt_code) return false;
+            // Judged by the reach, not by how the walk ended: the mob moves too, nearer or away. A swing from out of
+            // reach does nothing.
+            if (!inReach()) {
+                log(bot, `Could not get close enough to the ${entity.name} to hit it.`);
+                return false;
+            }
         }
         console.log('attacking mob...');
         await bot.attack(entity);
