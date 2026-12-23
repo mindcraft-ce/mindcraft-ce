@@ -8,6 +8,7 @@ import { executeCommand, getCommand, getCommandDocs, getCommands, isAction } fro
 import { vision } from '../../src/agent/vision/index.js';
 import { visionOf } from '../../src/agent/vision/points.js';
 import { VisionInterpreter } from '../../src/agent/vision/vision_interpreter.js';
+import { visionSettings } from '../../src/agent/vision/vision_settings.js';
 
 const LOOKS = ['!lookAtPlayer', '!lookAtPosition'];
 const ON = { allow_vision: true, fair_play: 'off' };
@@ -52,6 +53,14 @@ test('vision is on with allow_vision, unless fair play limits what the bot sees'
     assert.equal(on({ allow_vision: true, fair_play: 'custom', fair_play_custom: { sight: 'all' } }), true, 'sight all holds nothing back');
     assert.equal(on({ allow_vision: true, fair_play: 'custom', fair_play_custom: { fov_degrees: 360 } }), false);
     assert.equal(on({ allow_vision: true, fair_play: 'nonsense' }), false);
+});
+
+test('the module and native vision\'s tools read allow_vision the same way', () => {
+    for (const allow_vision of [true, 'true', 1, false, 0, '', null, undefined]) {
+        const config = { allow_vision, native_vision: true, fair_play: 'off' };
+        assert.equal(vision.enabled(config, {}), visionSettings({}, config).nativeVision, String(allow_vision));
+        assert.equal(vision.enabled(config, {}), Boolean(allow_vision));
+    }
 });
 
 test('an agent without vision has no camera and no look commands', async () => {

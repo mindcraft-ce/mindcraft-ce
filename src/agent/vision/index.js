@@ -7,16 +7,15 @@
 // through the VISION slot (points.js).
 import { defineModule } from '../framework/index.js';
 import { COMMANDS } from '../commands/points.js';
-import { cameraIsFair } from '../fairplay/vision_rule.js';
 import { VisionInterpreter } from './vision_interpreter.js';
 import { lookCommands } from './commands.js';
 import { VISION } from './points.js';
+import { hasCamera } from './vision_settings.js';
 
 export const vision = defineModule({
     name: 'vision',
     about: 'The camera: pictures from the bot\'s eye, described by the vision model or seen by the model itself',
-    // Off while fair play limits sight: the camera draws dark places lit (fairplay/vision_rule.js).
-    enabled: (config, profile) => config.allow_vision === true && cameraIsFair(profile, config),
+    enabled: (config, profile) => hasCamera(profile, config),
     // What the rest of the agent reads of vision without the module: the settings native vision's tools and the
     // prompt are shaped by, and the browser view of what the bot sees (`render_bot_view`), which is no camera, with
     // the check of its optional packages that it loads by.
