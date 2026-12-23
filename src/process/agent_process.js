@@ -7,6 +7,19 @@ import { dirs } from '../mindcraft/sessions.js';
 
 const init_agent_path = fileURLToPath(new URL('./init_agent.js', import.meta.url));
 // How long a process asked to stop has to exit before it is killed. A hung one may never handle the SIGINT.
+// Automatic process restarts are bounded and delayed so a broken agent cannot spin in a tight crash loop.
+export const MAX_AGENT_RESTART_ATTEMPTS = 5;
+const STABLE_AGENT_RUNTIME_MS = 60_000;
+const MAX_AGENT_RESTART_DELAY_MS = 10_000;
+
+export function getAgentRestartDelay(attempt) {
+    if (!Number.isInteger(attempt) || attempt < 1) {
+        throw new RangeError('Restart attempt must be a positive integer.');
+    }
+    return Math.min(1000 * (2 ** (attempt - 1)), MAX_AGENT_RESTART_DELAY_MS);
+}
+
+// How long a process asked to stop has to exit before it is killed. A hung one may never handle the SIGINT.
 const STOP_GRACE_MS = 5000;
 
 /** The argv passed to init_agent.js. An empty/null first message adds no -m (no default wording). */
@@ -47,6 +60,13 @@ export class AgentProcess {
         this.port = port;
         this.process_token = process_token;
         this.stop_grace_ms = STOP_GRACE_MS;
+        this.restartAttempts = 0;
+        this.restartTimer = null;
+        // Keep process I/O and lifecycle dependencies replaceable for deterministic process-level tests.
+        this.spawnProcess = spawn;
+        this.pipeOutput = pipeOutput;
+        this.startWatchdog = startAgentWatchdog;
+        this.logoutAgent = logoutAgent;
         this.restartRequested = false;
         // undefined means no restart message was set: a restart uses the default wording. null/'' means an
         // intentional empty first message, which must start without -m instead of falling back to the default.
@@ -72,12 +92,15 @@ export class AgentProcess {
         };
     }
 
-    start(load_memory=false, init_message=null, count_id=0, note=null) {
+    start(load_memory=false, init_message=null, count_id=0, note=null, automatic_restart=false) {
         this.has_started = true;
         this.count_id = count_id;
         this.running = true;
         this.stopping = false;
         this.restartRequested = false;
+        // Only an automatic retry carries the previous crash count forward. A user start starts a new budget.
+        if (!automatic_restart) this.restartAttempts = 0;
+        this.clearRestartTimer();
 
         const args = buildAgentArgs({
             name: this.name, port: this.port, load_memory, init_message, count_id, note,
@@ -85,40 +108,63 @@ export class AgentProcess {
 
         const agentEnv = { ...process.env, MINDCRAFT_AGENT_TOKEN: this.process_token };
         delete agentEnv.MINDCRAFT_CONTROL_TOKEN;
-        const agentProcess = spawn(process.execPath, args, {
+        const agentProcess = this.spawnProcess(process.execPath, args, {
             stdio: ['inherit', 'pipe', 'pipe'],
             env: agentEnv,
         });
 
-        pipeOutput(agentProcess, path.join(dirs.bots, this.name, 'output.log'));
+        this.pipeOutput(agentProcess, path.join(dirs.bots, this.name, 'output.log'));
 
-        let last_restart = Date.now();
-        agentProcess.on('exit', (code, signal) => {
+        const startedAt = Date.now();
+        let handledExit = false;
+        const handleExit = (code, signal) => {
+            // Some failed spawns emit both 'error' and 'close'. Do not account for the same failure twice.
+            if (handledExit) return;
+            handledExit = true;
             console.log(`Agent process exited with code ${code} and signal ${signal}`);
             this.running = false;
-            logoutAgent(this.name, this.process_token);
+            // The token is essential: a late exit from an old process must not log out a replacement agent.
+            this.logoutAgent(this.name, this.process_token);
 
             if (this.restartRequested) {
                 this.restartRequested = false;
+                this.restartAttempts = 0;
                 console.log(`Stopped agent ${this.name}. Now restarting.`);
-                this._restart();
+                this._restart(false);
                 return;
             }
 
-            if (this.restartsAfter(code, signal)) {
-                // agent must run for at least 10 seconds before restarting
-                if (Date.now() - last_restart < 10000) {
-                    console.error(`Agent process exited too quickly and will not be restarted.`);
-                    return;
-                }
-                console.log('Restarting agent...');
-                this._restart();
-                last_restart = Date.now();
+            if (!this.restartsAfter(code, signal)) return;
+
+            // A process that ran steadily for a minute starts a fresh retry budget.
+            if (Date.now() - startedAt >= STABLE_AGENT_RUNTIME_MS) {
+                this.restartAttempts = 0;
             }
-        });
+            if (this.restartAttempts >= MAX_AGENT_RESTART_ATTEMPTS) {
+                console.error(`Agent process has failed ${MAX_AGENT_RESTART_ATTEMPTS} automatic restarts; giving up.`);
+                return;
+            }
+
+            const attempt = this.restartAttempts + 1;
+            const delay = getAgentRestartDelay(attempt);
+            this.restartAttempts = attempt;
+            console.log(`Restarting agent (attempt ${attempt} of ${MAX_AGENT_RESTART_ATTEMPTS}) in ${delay} ms...`);
+            this.restartTimer = setTimeout(() => {
+                this.restartTimer = null;
+                // A manual stop/restart may have superseded this timer while the agent was down.
+                if (this.stopping || this.restartRequested || this.running) return;
+                this._restart(true);
+            }, delay);
+            this.restartTimer.unref?.();
+        };
+
+        agentProcess.on('exit', handleExit);
 
         agentProcess.on('error', (err) => {
             console.error('Agent process error:', err);
+            // A failed spawn has no PID and does not emit 'exit' on every supported Node version.
+            // Feed it through the same bounded restart path; an error from a running process is just logged.
+            if (agentProcess.pid === undefined) handleExit(null, null);
         });
 
         this.process = agentProcess;
@@ -126,10 +172,9 @@ export class AgentProcess {
         startAgentWatchdog(this.name, { agentProcess: this });
     }
 
-    _restart() {
+    _restart(automatic = false) {
         const message = this.takeRestartMessage();
-        if (this.count_id === undefined) this.start(true, message);
-        else this.start(true, message, this.count_id);
+        this.start(true, message, this.count_id ?? 0, null, automatic);
     }
 
     /** The first start of an agent that was created stopped (for example from a loaded session). */
@@ -149,9 +194,21 @@ export class AgentProcess {
         return code !== 0 && signal !== 'SIGINT' && !this.stopping;
     }
 
+    clearRestartTimer() {
+        if (this.restartTimer !== null) {
+            clearTimeout(this.restartTimer);
+            this.restartTimer = null;
+        }
+    }
+
     stop() {
         this.restartRequested = false;
         this.pending_start = null; // a start still waiting on its server is called off (see mindcraft.startAgent)
+        this.clearRestartTimer();
+        if (!this.running) {
+            this.stopping = true;
+            return;
+        }
         this._stopCurrent();
     }
 
@@ -174,7 +231,9 @@ export class AgentProcess {
     /** Stops the process and waits until it is gone, for at most this long. Rejects if it is still alive. */
     async stopAndWait(ms = this.stop_grace_ms + 1000) {
         const child = this.process;
-        if (!child || child.exitCode !== null || child.signalCode !== null) {
+        if (!child || !this.running || child.exitCode !== null || child.signalCode !== null) {
+            this.clearRestartTimer();
+            this.stopping = true;
             this.running = false;
             return;
         }
@@ -190,6 +249,10 @@ export class AgentProcess {
     }
 
     forceRestart() {
+        // A user-requested restart starts a fresh retry budget and cancels any pending automatic retry.
+        this.clearRestartTimer();
+        this.restartAttempts = 0;
+        this.stopping = false;
         // Not process.killed: it is set once a signal is sent, and a process asked to stop may still be running.
         if (this.running && this.process) {
             console.log(`Agent process for ${this.name} is still running. Attempting to force restart.`);
@@ -199,7 +262,7 @@ export class AgentProcess {
         } else if (!this.has_started && this.initial_options) {
             this._startInitial();
         } else {
-            this._restart();
+            this._restart(false);
         }
     }
 }
