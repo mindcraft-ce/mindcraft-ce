@@ -6,7 +6,6 @@ import { logoutAgent, startAgentWatchdog } from '../mindcraft/mindserver.js';
 import { dirs } from '../mindcraft/sessions.js';
 
 const init_agent_path = fileURLToPath(new URL('./init_agent.js', import.meta.url));
-// How long a process asked to stop has to exit before it is killed. A hung one may never handle the SIGINT.
 // Automatic process restarts are bounded and delayed so a broken agent cannot spin in a tight crash loop.
 export const MAX_AGENT_RESTART_ATTEMPTS = 5;
 const STABLE_AGENT_RUNTIME_MS = 60_000;
@@ -169,7 +168,7 @@ export class AgentProcess {
 
         this.process = agentProcess;
         // A process that hangs before it connects to the MindServer is killed like one that hangs later.
-        startAgentWatchdog(this.name, { agentProcess: this });
+        this.startWatchdog(this.name, { agentProcess: this });
     }
 
     _restart(automatic = false) {
