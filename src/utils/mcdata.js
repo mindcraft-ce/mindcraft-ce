@@ -406,6 +406,56 @@ export function getAllBlockIds(ignore) {
     return blockIds;
 }
 
+// Name fragments are useful input, but catalogue validation requires an exact item or block name.
+// Prefer names that begin with the fragment, then sort all matches before applying the result limit.
+function rankNameMatches(names, needle, limit) {
+    const maximum = Number.isSafeInteger(limit) ? Math.min(200, Math.max(0, limit)) : 25;
+    if (maximum === 0) return [];
+    return [...new Set(names)]
+        .sort((a, b) => {
+            const prefixOrder = Number(!a.startsWith(needle)) - Number(!b.startsWith(needle));
+            return prefixOrder || (a < b ? -1 : a > b ? 1 : 0);
+        })
+        .slice(0, maximum);
+}
+
+export function matchItemNames(query, limit = 25) {
+    const needle = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    if (!/[a-z0-9]/.test(needle)) return [];
+    const names = Object.values(mcdata.items)
+        .map(item => item?.name)
+        .filter(name => typeof name === 'string' && name.includes(needle));
+    return rankNameMatches(names, needle, limit);
+}
+
+export function matchBlockNames(query, limit = 25) {
+    const needle = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    if (!/[a-z0-9]/.test(needle)) return [];
+    const names = Object.values(mcdata.blocks)
+        .map(block => block?.name)
+        .filter(name => typeof name === 'string' && name.includes(needle));
+    return rankNameMatches(names, needle, limit);
+}
+
+// This reports catalogue entries that contain the supplied text; it is not fuzzy typo correction.
+export function matchingNameHint(name, kind, limit = 5) {
+    if (!['items', 'blocks', 'both'].includes(kind)) {
+        throw new TypeError("kind must be 'items', 'blocks', or 'both'");
+    }
+    const maximum = Number.isSafeInteger(limit) ? Math.min(200, Math.max(0, limit)) : 5;
+    if (maximum === 0) return '';
+    const needle = typeof name === 'string' ? name.trim().toLowerCase() : '';
+    if (!/[a-z0-9]/.test(needle)) return '';
+    const pools = kind === 'items' ? [matchItemNames(needle, maximum)]
+        : kind === 'blocks' ? [matchBlockNames(needle, maximum)]
+        : [matchItemNames(needle, maximum), matchBlockNames(needle, maximum)];
+    const matches = rankNameMatches(pools.flat(), needle, maximum);
+    const label = kind === 'both' ? 'items or blocks' : kind;
+    return matches.length
+        ? ` Matching ${label} containing "${needle}": ${matches.join(', ')}.`
+        : '';
+}
+
 export function getAllBiomes() {
     return mcdata.biomes;
 }
@@ -771,8 +821,10 @@ export function initializeLoopingItems() {
  */
 export function getDetailedCraftingPlan(targetItem, count = 1, current_inventory = {}) {
     initializeLoopingItems();
-    if (!targetItem || count <= 0 || !getItemId(targetItem)) {
-        return "Invalid input. Please provide a valid item name and positive count.";
+    const itemIsValid = getItemId(targetItem) != null;
+    if (!targetItem || count <= 0 || !itemIsValid) {
+        const hint = itemIsValid ? '' : matchingNameHint(targetItem, 'items');
+        return `Invalid input. Please provide a valid item name and positive count.${hint}`;
     }
 
     if (isBaseItem(targetItem)) {

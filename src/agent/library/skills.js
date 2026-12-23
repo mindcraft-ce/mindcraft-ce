@@ -169,9 +169,10 @@ export async function craftRecipe(bot, itemName, num=1) {
      **/
     let placedTable = false;
 
-    // An item with no crafting recipe, or a name that is no item, gets null here, not an empty list.
+    // A bad name gets catalogue matches; a valid item without a recipe does not suggest itself.
     if (!mc.getItemCraftingRecipes(itemName)?.length) {
-        log(bot, `${itemName} is either not an item, or it does not have a crafting recipe!`);
+        const hint = mc.getItemId(itemName) == null ? mc.matchingNameHint(itemName, 'items') : '';
+        log(bot, `${itemName} is either not an item, or it does not have a crafting recipe!${hint}`);
         return false;
     }
 

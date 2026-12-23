@@ -1,4 +1,4 @@
-import { getBlockId, getItemId, normalizeMinecraftName } from "../../utils/mcdata.js";
+import { getBlockId, getItemId, normalizeMinecraftName, matchingNameHint } from "../../utils/mcdata.js";
 import { actionsList } from './actions.js';
 import { queryList } from './queries.js';
 import { topographyList } from './topography.js';
@@ -267,11 +267,12 @@ export function parseCommandMessage(message, agent = null) {
                 suppressNoDomainWarning = true; //Don't spam console. Only give the warning once.
             }
         } else if(param.type === 'BlockName') { //Check that there is a block with this name
-            if(getBlockId(arg) == null) return  `Invalid block type: ${arg}.`
+            if(getBlockId(arg) == null) return `Invalid block type: ${arg}.${matchingNameHint(arg, 'blocks')}`;
         } else if(param.type === 'ItemName') { //Check that there is an item with this name
-            if(getItemId(arg) == null) return `Invalid item type: ${arg}.`
+            if(getItemId(arg) == null) return `Invalid item type: ${arg}.${matchingNameHint(arg, 'items')}`;
         } else if(param.type === 'BlockOrItemName') {
-            if(getBlockId(arg) == null && getItemId(arg) == null) return  `Invalid block or item type: ${arg}.`
+            if(getBlockId(arg) == null && getItemId(arg) == null)
+                return `Invalid block or item type: ${arg}.${matchingNameHint(arg, 'both')}`;
         }
         args[i] = arg;
     }
