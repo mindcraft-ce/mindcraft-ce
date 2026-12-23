@@ -1,6 +1,6 @@
 // Native tool calls share develop's commands, validation rules and action manager.
 import { getCommands, isAction, isCommandHidden, commandUnavailableMessage } from './index.js';
-import { getBlockId, getItemId, normalizeMinecraftName } from '../../utils/mcdata.js';
+import { getBlockId, getItemId, normalizeMinecraftName, matchingNameHint } from '../../utils/mcdata.js';
 import settings from '../settings.js';
 import PlaceBlockAt from './tools/placeBlockAt.js';
 import ExecuteCode from './tools/executeCode.js';
@@ -105,7 +105,12 @@ export async function executeTool(agent, name, args = {}, { ownJob = false } = {
             if (value.endsWith('plank') || value.endsWith('seed')) value += 's';
             const block = original.type !== 'ItemName' && getBlockId(value) != null;
             const item = original.type !== 'BlockName' && getItemId(value) != null;
-            if (!block && !item) throw new Error(`Invalid block or item type: ${value}`);
+            if (!block && !item) {
+                const kind = original.type === 'ItemName' ? 'items'
+                    : original.type === 'BlockName' ? 'blocks' : 'both';
+                const label = kind === 'items' ? 'item' : kind === 'blocks' ? 'block' : 'block or item';
+                throw new Error(`Invalid ${label} type: ${value}.${matchingNameHint(value, kind)}`);
+            }
         }
         values.push(value);
     }
