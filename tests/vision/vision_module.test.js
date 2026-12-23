@@ -12,10 +12,13 @@ import { VisionInterpreter } from '../../src/agent/vision/vision_interpreter.js'
 const LOOKS = ['!lookAtPlayer', '!lookAtPosition'];
 const ON = { allow_vision: true, fair_play: 'off' };
 
+/** How the action runner ends an action that gave this result. */
+const ended = result => ({ ...result, message: result.text, interrupted: false });
+
 /** An agent whose bot has yet to spawn: `spawn(agent)` puts it in the world. */
 const agentAtLogin = (profile = {}) => ({
     name: 'Andy', bot: new EventEmitter(), prompter: { profile }, blocked_actions: [],
-    actions: { runAction: async (_label, fn) => { await fn(); } },
+    actions: { runAction: async (_label, fn) => ended(await fn()) },
 });
 const spawn = agent => {
     agent.bot.entity = { position: { x: 0, y: 64, z: 0 } };
@@ -92,7 +95,7 @@ test('with vision the look commands are the agent\'s from the start, and the cam
 test('the look commands run as actions, through the agent\'s interpreter', async t => {
     const agent = agentAtLogin();
     const labels = [];
-    agent.actions.runAction = async (label, fn) => { labels.push(label); await fn(); };
+    agent.actions.runAction = async (label, fn) => { labels.push(label); return ended(await fn()); };
     runAlone(vision, agent, { config: ON, ...standIn() });
     t.after(() => kernelOf(agent)?.dispose());
     spawn(agent);

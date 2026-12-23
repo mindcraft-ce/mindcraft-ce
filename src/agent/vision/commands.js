@@ -1,9 +1,33 @@
 // The look commands: a picture from the bot's eye, described by the vision model. They are the vision module's
 // (index.js), so an agent without vision does not have them.
+import { toolResult } from '../tool_result.js';
 import { visionOf } from './points.js';
 
 // The camera is made once the bot is in the world (index.js): asked before that, the command says so.
 const NOT_READY = 'The camera is not ready yet: the bot is not in the world. Try again in a moment.';
+
+/**
+ * A look command's `perform`: `look(vision, ...args)` run as an action, answered with what it says or, when no
+ * picture could be taken, with why. Native tool calls use its `structured`, which gives the action's whole result,
+ * so the model is told a look that failed did.
+ */
+function lookAction(name, look, refuse = () => null) {
+    const structured = async (agent, ...args) => {
+        const refused = refuse(...args) ?? (visionOf(agent) ? null : NOT_READY);
+        if (refused) return { ...toolResult('failed', refused), message: refused };
+        return await agent.actions.runAction(`action:${name}`, async () => {
+            const vision = visionOf(agent);
+            return vision ? toolResult('ok', await look(vision, ...args)) : toolResult('failed', NOT_READY);
+        });
+    };
+    const perform = async (agent, ...args) => {
+        const ended = await structured(agent, ...args);
+        if (ended.interrupted && !ended.timedout) return;
+        return ended.message;
+    };
+    perform.structured = structured;
+    return perform;
+}
 
 export const lookCommands = [
     {
@@ -16,18 +40,8 @@ export const lookCommands = [
                 description: 'How to look ("at": look at the player, "with": look in the same direction as the player)',
             }
         },
-        perform: async function(agent, player_name, direction) {
-            if (direction !== 'at' && direction !== 'with') {
-                return "Invalid direction. Use 'at' or 'with'.";
-            }
-            if (!visionOf(agent)) return NOT_READY;
-            let result = "";
-            const actionFn = async () => {
-                result = await visionOf(agent)?.lookAtPlayer(player_name, direction) ?? NOT_READY;
-            };
-            await agent.actions.runAction('action:lookAtPlayer', actionFn);
-            return result;
-        }
+        perform: lookAction('lookAtPlayer', (vision, player_name, direction) => vision.lookAtPlayer(player_name, direction),
+            (_player_name, direction) => ['at', 'with'].includes(direction) ? null : "Invalid direction. Use 'at' or 'with'."),
     },
     {
         name: '!lookAtPosition',
@@ -37,14 +51,6 @@ export const lookCommands = [
             'y': { type: 'int', description: 'y coordinate' },
             'z': { type: 'int', description: 'z coordinate' }
         },
-        perform: async function(agent, x, y, z) {
-            if (!visionOf(agent)) return NOT_READY;
-            let result = "";
-            const actionFn = async () => {
-                result = await visionOf(agent)?.lookAtPosition(x, y, z) ?? NOT_READY;
-            };
-            await agent.actions.runAction('action:lookAtPosition', actionFn);
-            return result;
-        }
+        perform: lookAction('lookAtPosition', (vision, x, y, z) => vision.lookAtPosition(x, y, z)),
     },
 ];
