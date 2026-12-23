@@ -11,7 +11,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { selectAPI, createModel } from './_model_map.js';
 import { sendToolRequest, supportsNativeTools, compactBuildingInspections } from './_tool_request.js';
-import { getToolDefinitions } from '../agent/commands/tool_registry.js';
+import { getToolDefinitions, needsGeneratedCode } from '../agent/commands/tool_registry.js';
 import { responseFormatSchema } from './_response_format.js';
 import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
@@ -286,11 +286,11 @@ export class Prompter {
         return this.profile.modes;
     }
 
-    /** Whether the agent has every command an example chat shows: one it lacks would teach the model to call it. */
+    /** Whether the agent can use every command an example chat shows: one it cannot would teach the model to call it. */
     canDo(example) {
         return (example ?? []).every(turn => {
             const command = turn?.role === 'assistant' && typeof turn.content === 'string' ? containsCommand(turn.content) : null;
-            return !command || (commandExists(command, this.agent) && !isCommandHidden(this.agent, command));
+            return !command || (commandExists(command, this.agent) && !isCommandHidden(this.agent, command) && !needsGeneratedCode(command));
         });
     }
 

@@ -20,8 +20,11 @@ const codeTools = new Set(['newAction', 'executeCode', 'generateAugment']);
 const unblockable = new Set(['stop', 'stats', 'inventory', 'goal']);
 const types = { int: 'integer', float: 'number', BlockName: 'string', ItemName: 'string', BlockOrItemName: 'string' };
 
+/** Whether a command only answers that it is disabled: it runs code the model writes, and `allow_insecure_coding` is off. */
+export const needsGeneratedCode = name => codeTools.has(name.replace(/^!/, '')) && !settings.allow_insecure_coding;
+
 function enabled(agent, name) {
-    if (codeTools.has(name) && !settings.allow_insecure_coding) return false;
+    if (needsGeneratedCode(name)) return false;
     if (['observeFrom','walkToCoordinates'].includes(name) && (agent?.blocked_actions || settings.blocked_actions || []).some(blocked => blocked.replace(/^!/, '') === 'goToCoordinates')) return false;
     return unblockable.has(name) || !(agent?.blocked_actions || settings.blocked_actions || [])
         .some(blocked => blocked.replace(/^!/, '') === name);

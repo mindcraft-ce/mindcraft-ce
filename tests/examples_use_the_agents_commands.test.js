@@ -34,12 +34,12 @@ const examples = [
 ];
 
 /** The examples an agent's prompt is given after a player says "look here". */
-async function shownFor(t, settings, agentOver = {}) {
+async function shownFor(t, settings, agentOver = {}, profile = {}) {
     for (const method of ['log', 'warn']) t.mock.method(console, method, () => {});
     t.after(() => setSettings({}));
     setSettings({ base_profile: 'assistant', num_examples: 2, fair_play: 'off', ...settings });
     const agent = { name: 'TestBot', history: { memory: '' }, blocked_actions: [], ...agentOver };
-    const prompter = new Prompter(agent, { name: 'TestBot', model: 'ollama/test', embedding: 'none', conversation_examples: examples });
+    const prompter = new Prompter(agent, { name: 'TestBot', model: 'ollama/test', embedding: 'none', conversation_examples: examples, ...profile });
     agent.prompter = prompter;
     prompter.skill_libary = { initSkillLibrary: () => Promise.resolve() };
     await prompter.initExamples();
@@ -63,6 +63,20 @@ test('an agent without vision is not, and gets another example in its place', as
 test('nor is an agent under fair play, or one whose command is blocked', async t => {
     assert.doesNotMatch(await shownFor(t, { allow_vision: true, fair_play: 'strict' }), /!lookAt/);
     assert.doesNotMatch(await shownFor(t, { allow_vision: true }, { blocked_actions: ['!lookAtPlayer'] }), /!lookAt/);
+});
+
+const building = [
+    [
+        { role: 'user', content: 'poppy: build a house here' },
+        { role: 'assistant', content: 'Sure. !newAction("Build a house.")' },
+    ],
+    ...examples,
+];
+
+test('an example of generated code is for an agent that may run it', async t => {
+    const asked = { conversation_examples: building };
+    assert.doesNotMatch(await shownFor(t, { allow_vision: true, allow_insecure_coding: false, num_examples: 4 }, {}, asked), /!newAction/);
+    assert.match(await shownFor(t, { allow_vision: true, allow_insecure_coding: true, num_examples: 4 }, {}, asked), /!newAction/);
 });
 
 test('every command the default examples call is one an agent can have', t => {
