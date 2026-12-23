@@ -1,6 +1,6 @@
 import { readFileSync, mkdirSync, writeFileSync} from 'fs';
 import { Examples } from '../utils/examples.js';
-import { getCommandDocs } from '../agent/commands/index.js';
+import { commandExists, containsCommand, getCommandDocs, isCommandHidden } from '../agent/commands/index.js';
 import { SkillLibrary } from "../agent/library/skill_library.js";
 import { stringifyTurns } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
@@ -286,9 +286,17 @@ export class Prompter {
         return this.profile.modes;
     }
 
+    /** Whether the agent has every command an example chat shows: one it lacks would teach the model to call it. */
+    canDo(example) {
+        return (example ?? []).every(turn => {
+            const command = turn?.role === 'assistant' && typeof turn.content === 'string' ? containsCommand(turn.content) : null;
+            return !command || (commandExists(command, this.agent) && !isCommandHidden(this.agent, command));
+        });
+    }
+
     async initExamples() {
         try {
-            this.convo_examples = new Examples(this.embedding_model, settings.num_examples);
+            this.convo_examples = new Examples(this.embedding_model, settings.num_examples, example => this.canDo(example));
             this.coding_examples = new Examples(this.embedding_model, settings.num_examples);
             
             // Wait for both examples to load before proceeding

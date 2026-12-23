@@ -2,10 +2,17 @@ import { cosineSimilarity, isValidEmbedding } from './math.js';
 import { stringifyTurns, wordOverlapScore } from './text.js';
 
 export class Examples {
-    constructor(model = null, select_num = 2) {
+    /**
+     * @param {object|null} model - the embedding model that ranks them; null for word overlap.
+     * @param {number} select_num - how many to give at a time.
+     * @param {(example: object[]) => boolean} fits - whether an example may be given. Asked each time some are
+     *     chosen, so another takes the place of one that may not.
+     */
+    constructor(model = null, select_num = 2, fits = () => true) {
         this.examples = [];
         this.model = model ?? null;
         this.select_num = select_num;
+        this.fits = fits;
         this.embeddings = {};
     }
 
@@ -82,7 +89,7 @@ export class Examples {
             return isValidEmbedding(vec) && vec.length === embedding.length;
         });
 
-        const ranked = [...this.examples];
+        const ranked = this.examples.filter(example => this.fits(example));
         if (canUseEmbeddings) {
             ranked.sort((a, b) =>
                 cosineSimilarity(embedding, this.embeddings[this.turnsToText(b)]) -
