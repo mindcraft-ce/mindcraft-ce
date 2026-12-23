@@ -18,6 +18,11 @@ delete process.env.MINDCRAFT_CONTROL_TOKEN;
 delete process.env.MINDCRAFT_BIND_HOST;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// Waits for what an autosave brings about, however long a busy machine takes to get to it. The check that follows
+// says what is wrong when it never comes.
+async function until(done, ms = 10000) {
+    for (const end = Date.now() + ms; !done() && Date.now() < end;) await sleep(10);
+}
 const root = mkdtempSync(path.join(tmpdir(), 'ce-mindserver-review-'));
 const bots = path.join(root, 'bots');
 const saves = path.join(root, 'sessions');
@@ -218,7 +223,7 @@ test('a save keeps only world values of the right type, and none that are empty'
 test('every save works the world out from the agents, so a later settings edit is kept', async () => {
     const edited = settingsFor('typed', { port: 25599 });
     assert.equal((await ask('set-agent-settings', 'typed', edited, {})).success, true);
-    await sleep(60); // an autosave
+    await until(() => sessions.readSession('typed_world').world.port === 25599); // an autosave
     assert.equal(sessions.readSession('typed_world').world.port, 25599);
     // and a load without a world of its own starts each agent where its settings say
     state.created.length = 0;
@@ -232,7 +237,8 @@ test('destroying the last agent is persisted by autosave instead of resurrecting
     assert.equal((await ask('create-agent', settingsFor('solo'))).success, true);
     assert.equal((await ask('save-session', { name: 'solo_session' })).success, true);
     assert.equal((await ask('destroy-agent', 'solo')).success, true);
-    await sleep(90);
+    await until(() => sessions.readSession('solo_session').agents.length === 0
+        && !existsSync(path.join(saves, 'solo_session', 'bots', 'solo')));
     const saved = sessions.readSession('solo_session');
     assert.deepEqual(saved.agents, []);
     assert.equal(existsSync(path.join(saves, 'solo_session', 'bots', 'solo')), false);
@@ -249,12 +255,12 @@ test('an autosave that fails says so in the session status, until one succeeds',
     const link = path.join(bots, 'failing', 'outside');
     symlinkSync(root, link);
     try {
-        await sleep(80);
+        await until(() => status.autosave_error);
         assert.equal(status.autosave, true);
         assert.match(status.autosave_error ?? '', /symbolic link/);
     } finally {
         rmSync(link);
     }
-    await sleep(80);
+    await until(() => status.autosave_error === null);
     assert.equal(status.autosave_error, null);
 });
