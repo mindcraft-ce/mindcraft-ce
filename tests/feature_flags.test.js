@@ -87,8 +87,8 @@ test('default model request and response keep the existing wire contract', async
         calls.push(pack);return Promise.resolve({choices:[{message:{content:'done',reasoning_content:'thinking',tool_calls:[{id:'a',function:{name:'stats',arguments:'{}'}}]}}]});
     }}}}};
     const original=structuredClone(history);
-    const [,response]=await sendToolRequest(provider,history,'system',tools);
+    const [,,reasoning]=await sendToolRequest(provider,history,'system',tools);
     assert.deepEqual(calls[0],{temperature:0.3,model:'test',messages:[{role:'system',content:'system'},...original],stream:false,tools});
-    assert.equal(response[0].reasoning_content,undefined);
+    assert.equal(reasoning,undefined);
     assert.deepEqual(history,original);
 });

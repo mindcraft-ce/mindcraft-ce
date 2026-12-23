@@ -454,6 +454,8 @@ export class Prompter {
         return this.task_models.get(id);
     }
 
+    // Answers the reply's text, its tool calls, and what the model thought first when its provider wants that back
+    // with the turn (toolCallMessage).
     // `fresh`: the parts of the prompt's template it sends in the fresh block (layoutRequest), with the stats and
     // inventory; `examples` fills them in.
     async requestTools(messages, prompt, tools = [], response_format = null, model = this.chat_model, role = 'task',
@@ -469,13 +471,13 @@ export class Prompter {
         this.pendingControllers.add(controller);
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(seconds * 1000)]);
         let abort;
-        let text, calls;
+        let text, calls, reasoning;
         const vision = visionSettings(this.profile, settings);
         // Kept for the MindServer page, which shows the last conversation request's prompt. Brain/Task/RP
         // requests must not overwrite it.
         if (role === 'conversation') this.last_system_prompt = prompt;
         try {
-            [text, calls] = await this.usage.run(role, () => Promise.race([
+            [text, calls, reasoning] = await this.usage.run(role, () => Promise.race([
                 sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections}),
                 new Promise((_, reject) => {
                     abort = () => reject(signal.reason);
@@ -494,7 +496,8 @@ export class Prompter {
             ? (vision.buildingTools ? compactBuildingInspections(structuredClone(messages), 0, {summaries:true}) : messages)
             : messages;
         await this._saveLog(prompt, loggedMessages, JSON.stringify({ text, calls }), 'tools');
-        return [text.includes('</think>') ? text.split('</think>').pop() : text, calls];
+        const answer = text.includes('</think>') ? text.split('</think>').pop() : text;
+        return reasoning == null ? [answer, calls] : [answer, calls, reasoning];
     }
 
     async promptTools(messages, tools) {

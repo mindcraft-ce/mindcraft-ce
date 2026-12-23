@@ -80,8 +80,8 @@ test('Qwen serializes recent images in matching tool results and preserves reaso
     const packs=[]; const provider=new QwenMock();
     provider.model_name='test'; provider.capabilities={tool_image_input:true};
     provider.openai={chat:{completions:{create:pack=>{packs.push(pack); return Promise.resolve(completion({content:'',reasoning_content:'thinking',tool_calls:[{id:'a',function:{name:'observePosition',arguments:'{}'}},{id:'b',function:{name:'observePosition',arguments:'{}'}}]}));}}}};
-    const [text,calls]=await sendToolRequest(provider,[],'prompt',[],null,{nativeVision:true});
-    const history=[toolCallMessage(text,calls),{role:'tool',tool_call_id:'a',content:'first',attachments:[image(a)]}, {role:'tool',tool_call_id:'b',content:'second',attachments:[image(b)]}];
+    const [text,calls,reasoning]=await sendToolRequest(provider,[],'prompt',[],null,{nativeVision:true});
+    const history=[toolCallMessage(text,calls,reasoning),{role:'tool',tool_call_id:'a',content:'first',attachments:[image(a)]}, {role:'tool',tool_call_id:'b',content:'second',attachments:[image(b)]}];
     await sendToolRequest(provider,history,'prompt',[],null,{nativeVision:true,maxContextImages:1});
     const sent=packs[1].messages;
     assert.equal(sent[1].reasoning_content,'thinking');

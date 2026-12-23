@@ -10,7 +10,7 @@ const defaults = {
     openai: 'gpt-5.4-mini', anthropic: 'claude-sonnet-4-6', google: 'gemini-2.5-flash',
     groq: 'openai/gpt-oss-120b', cerebras: 'gpt-oss-120b', ollama: 'sweaterdog/andy-4:micro-q8_0',
     ollama_cloud: 'gpt-oss:120b', andy: 'auto', mistral: 'mistral-large-latest', lmstudio: 'andy-4.1',
-    deepseek: 'deepseek-chat', qwen: 'qwen-plus', grok: 'grok-4.1-fast-non-reasoning', mercury: 'mercury-coder-small',
+    deepseek: 'deepseek-flash', qwen: 'qwen-plus', grok: 'grok-4.1-fast-non-reasoning', mercury: 'mercury-coder-small',
     novita: 'meta-llama/llama-4-scout-17b-16e-instruct', vllm: 'deepseek-ai/DeepSeek-R1-Distill-Qwen-32B',
 };
 
@@ -37,13 +37,19 @@ export function normalizeToolResponse(text, calls = []) {
     return [text || '', normalized];
 }
 
-export function toolCallMessage(text, calls) {
+/**
+ * The turn to keep of a model's reply, as OpenAI's API writes it.
+ * @param {string} text
+ * @param {object[]} calls
+ * @param {string} [reasoning] - what the model thought first, when its provider wants that back (sendToolRequest)
+ */
+export function toolCallMessage(text, calls, reasoning = null) {
     const message = { role: 'assistant', content: text || '' };
     if (calls.length) message.tool_calls = calls.map(call => ({
         id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) },
     }));
     if (calls[0]?.provider_content) message.provider_content = calls[0].provider_content;
-    if (calls[0]?.reasoning_content != null) message.reasoning_content = calls[0].reasoning_content;
+    if (reasoning != null) message.reasoning_content = reasoning;
     return message;
 }
 
@@ -88,6 +94,11 @@ export function compactBuildingInspections(history, limit = 2, {summaries = fals
     return history;
 }
 
+/**
+ * Sends a native tool request.
+ * @returns {Promise<[string, object[], string?]>} the reply's text, raw, its tool calls, and what the model thought
+ *   first when the provider wants that back with the turn (toolCallMessage)
+ */
 export async function sendToolRequest(provider, turns, systemMessage, tools = [], responseFormat = null, {signal, role, nativeVision = false, buildingTools = false, maxContextImages = 4, maxContextBuildingInspections = 2} = {}) {
     const model = provider.model_name || defaults[provider.constructor.prefix];
     if (!model) throw new Error('Select an explicit model for native tool calling');
@@ -173,7 +184,11 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
             throw new Error(`Provider blocked completion: ${response.promptFeedback?.blockReason || reason}`);
         return normalizeToolResponse(response.text, (response.functionCalls || []).map(call => ({ ...call, provider_content: response.candidates?.[0]?.content?.parts })));
     }
-    const messages = [...(systemMessage ? [{ role: 'system', content: systemMessage }] : []), ...history];
+    // DeepSeek, thinking, refuses a request with tools whose assistant turns don't all say what it thought there. One
+    // kept without that (the bot's own history keeps a turn's text alone) says it was nothing.
+    const wantsThoughts = provider.constructor.prefix === 'deepseek' && params.thinking?.type !== 'disabled';
+    const sent = wantsThoughts ? history.map(turn => (turn.role === 'assistant' ? { reasoning_content: '', ...turn } : turn)) : history;
+    const messages = [...(systemMessage ? [{ role: 'system', content: systemMessage }] : []), ...sent];
     const pack = { ...params, model, messages, stream: false, ...(tools.length ? { tools } : {}),
         ...(responseFormat ? { response_format: { ...responseFormat, json_schema: { ...responseFormat.json_schema, strict: false } } } : {}),
     };
@@ -202,13 +217,12 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
     if (choice.message.refusal) throw new Error(`Provider declined completion: ${choice.message.refusal}`);
     // Qwen can leave its reasoning in <think> tags inside the content. Those tags are not an answer and
     // must not reach the command parser, so the content is reduced to the final answer first. The separate
-    // reasoning_content field is kept on the calls: it is internal multi-turn state for providers that need
-    // it to carry a tool call across turns, and is never shown to the user or parsed as a command.
+    // reasoning_content field comes back beside the reply where the provider needs it with the turn. It is never
+    // shown to the user or parsed as a command.
     const content = provider.constructor.prefix === 'qwen'
         ? extractQwenFinalAnswer(choice.message)
         : choice.message.content;
     const normalized = normalizeToolResponse(content, choice.message.tool_calls);
-    if (nativeVision && choice.message.reasoning_content != null)
-        for (const call of normalized[1]) call.reasoning_content = choice.message.reasoning_content;
-    return normalized;
+    const reasoning = choice.message.reasoning_content;
+    return reasoning != null && (wantsThoughts || (nativeVision && normalized[1].length)) ? [...normalized, reasoning] : normalized;
 }

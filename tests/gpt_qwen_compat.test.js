@@ -147,15 +147,14 @@ test('native Qwen tool path strips thinking from the content but keeps reasoning
                 }
             }] }) } }
         };
-        const [content, calls] = await sendToolRequest(client, [], 'system prompt', [], null, {nativeVision: true});
+        const [content, calls, reasoning] = await sendToolRequest(client, [], 'system prompt', [], null, {nativeVision: true});
         // The <think> block is not an answer: the content reaching the parser is empty.
         assert.equal(content, '');
         assert.equal(calls.length, 1);
         assert.equal(calls[0].name, 'lookAround');
-        // reasoning_content is internal multi-turn state, never user-facing or parsed as a command.
-        // Upstream keeps it on the calls (native_vision.test.js depends on it) so a Qwen tool call can
-        // carry its reasoning across turns. Stripping it would break tool continuity, so it stays.
-        assert.equal(calls[0].reasoning_content, 'separate private reasoning');
+        // reasoning_content is internal multi-turn state, never user-facing or parsed as a command. It comes back
+        // beside the reply, so that a Qwen tool call can carry its reasoning across turns.
+        assert.equal(reasoning, 'separate private reasoning');
     });
 });
 

@@ -1,7 +1,7 @@
 {
     "name": "deepseek",
 
-    "model": "deepseek-chat",
+    "model": "deepseek-flash",
 
     "embedding": "openai"
 }

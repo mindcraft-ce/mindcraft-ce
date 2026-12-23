@@ -26,8 +26,8 @@ export class BrainAgent {
             const next=this.message_history.findIndex((m,i)=>i>=this.message_history.length-40&&m.role==='user');
             if(next>0) this.message_history=this.message_history.slice(next);
         }
-        const [text,calls]=await this.agent.prompter.handleRequest('brain',this.message_history,brainTools);
-        this.message_history.push(toolCallMessage(text,calls));
+        const [text,calls,reasoning]=await this.agent.prompter.handleRequest('brain',this.message_history,brainTools);
+        this.message_history.push(toolCallMessage(text,calls,reasoning));
         if(calls.length) return {route:'control',operations:calls,text};
         const parsed=parseObject(text);
         if(parsed&&['task','rp'].includes(parsed.route)) {
