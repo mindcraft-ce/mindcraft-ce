@@ -115,6 +115,28 @@ server/world/dimension scope. Restored objectives are reassessed against fresh
 state. Set `world_id` when a server hides its seed or you need explicit world
 identity. Generated augment registrations remain session-local.
 
+## Bots talking to each other
+
+Bots of one MindServer talk in conversations of two. `startConversation` opens one, what each says is then sent to
+the other, and `endConversation` closes it. It works the same whichever way each bot calls its tools: native tools,
+text commands, or a Brain on either side.
+
+- **An ending reaches the other bot.** It goes as a message that carries `!endConversation("name")`, sent for a bot
+  on native tools and written by a model on text commands. The conversation is over on both sides at once, even
+  for a bot that is busy. The same goes for a bot told `!stfu`, and for one that turns to another bot.
+- **An ending asks no model anything.** The other bot finds it in its history, a Brain in its own, with the last
+  words said. A goodbye is not answered, so two bots can't go on saying goodbye, and work one asked of the other
+  goes on. A goal paused for the conversation is taken up again.
+- **A third bot that asks for a conversation is turned away,** each time it asks, by an ending with the words "I'm
+  talking to someone else, try again later."
+- **A bot that waits for an answer** and has nothing to do is told so after 30 seconds, then after 60, 120 and so
+  on, for as long as the conversation lasts.
+- **A request that fails** is said in open chat, where people see it, and not to the other bot, which would answer it.
+- **A partner that leaves the game** ends the conversation after ten seconds, and the bot is told once.
+  A bot that restarts with its memory takes the conversation up again, and the other joins in, also when it had
+  given the first up.
+- **A player's stop ends work, not a conversation.** `!stfu` ends both.
+
 ## Role models and task selection
 
 `brain_model`, `task_model` and `rp_model` accept the same string/object model

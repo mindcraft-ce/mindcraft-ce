@@ -67,7 +67,7 @@ export class AgentSystem {
                 } catch(error) {
                     if(!interrupted()) {
                         console.warn('Native conversation failed:',error.stack||error);
-                        await this.say(source,responseProblem(error));
+                        await this.reportProblem(source,error);
                     }
                     if(typeof onResult==='function') onResult({stalled:false,usedTool:false,progressed:false,failed:true,cancelled:Boolean(interrupted()),error:error?.message||String(error)});
                     return false;
@@ -85,7 +85,7 @@ export class AgentSystem {
             catch(error) {
                 if(!interrupted()) {
                     console.warn('Brain request failed:',error.stack||error);
-                    await this.say(source,responseProblem(error));
+                    await this.reportProblem(source,error);
                 }
                 if(typeof onResult==='function') onResult({stalled:false,usedTool:false,progressed:false,failed:true,cancelled:Boolean(interrupted()),brain:true,error:error?.message||String(error)});
                 return false;
@@ -204,7 +204,7 @@ export class AgentSystem {
                 if(generation!==this.generation||this.task.cancelJob) return;
                 this.lastDirective={...directive,outcome:'blocked',error:error.message};this.currentDirective=null;
                 console.warn('Task failed:',error.stack||error);
-                await this.say(source,responseProblem(error));
+                await this.reportProblem(source,error);
                 if(this.ready) this.wake(source,`Task error: ${error.message}`);
             }).finally(async()=>{
                 if(this.activeTask===active) this.activeTask=null;
@@ -253,6 +253,16 @@ export class AgentSystem {
         this.lastSaid={source,text,at:this.now()};
         try {await this.agent.history?.add(this.agent.name,text);} catch(error) {console.warn('Reply history:',error.message);}
         await this.agent.routeResponse(source,text);
+    }
+    /**
+     * Says that a request failed. Another bot is not told: it would answer, and two bots whose requests fail would tell
+     * each other so without end. It is said in open chat instead, for people to see, and the other bot asks again
+     * once it has waited long enough.
+     */
+    async reportProblem(source,error) {
+        const text=responseProblem(error);
+        if(this.agent.botListening?.(source)) await this.agent.openChat(text);
+        else await this.say(source,text);
     }
     fingerprint() {return JSON.stringify(this.agent.bot?.inventory?.items()?.map(i=>[i.name,i.count])||[]);}
     snapshot() {return {version:1,goals:this.brain.goals.toJSON(),notes:this.rp.playerNotes,locations:this.agent.memory_bank?.getJson?.(),
