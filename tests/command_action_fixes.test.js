@@ -16,6 +16,7 @@ import { serverProxy } from '../src/agent/mindserver_proxy.js';
 import { MemoryBank } from '../src/agent/memory_bank.js';
 import { COMMANDS } from '../src/agent/commands/points.js';
 import { memoryList } from '../src/agent/memory/index.js';
+import { goalCommands } from '../src/agent/self_prompting/commands.js';
 import { attach } from './helpers/attach.js';
 
 async function loadGameData() {
@@ -301,7 +302,7 @@ test('!followPlayer accepts seconds and cleans up its goal and paused modes', as
 // An agent with world memory's commands (!recall among them), which are the agent's own: the parser finds them only
 // when it is asked for this agent.
 const rememberer = { bot: {}, blocked_actions: [] };
-attach(rememberer, ctx => { for (const command of memoryList) ctx.register(COMMANDS, command); });
+attach(rememberer, ctx => { for (const command of [...memoryList, ...goalCommands]) ctx.register(COMMANDS, command); });
 
 // A bare-word argument for a command whose only parameter is a string is what people (and
 // models drifting from the docs) actually type: !recall home, !findItem log. The parser used
@@ -389,17 +390,17 @@ test('a bare call with more values than the command takes is told so', () => {
 });
 
 test('a number stays part of the text when the text is all there is', () => {
-    assert.deepEqual(parseCommandMessage('!goal collect logs until you have 20').args, ['collect logs until you have 20']);
+    assert.deepEqual(parseCommandMessage('!goal collect logs until you have 20', rememberer).args, ['collect logs until you have 20']);
     assert.deepEqual(parseCommandMessage('!goToRememberedPlace base 2').args, ['base 2']);
     assert.deepEqual(parseCommandMessage('!attack 3').args, ['3', 1], 'the first argument is never taken for a later one');
 });
 
 test('a command named inside a sentence does not take the rest of it as its argument', () => {
     for (const message of ['what does !goal do?', 'I could set a !goal or keep mining.', 'You can use !rememberHere to save this spot.']) {
-        assert.match(parseCommandMessage(message), /was given 0 args, but requires 1 arg\./, message);
+        assert.match(parseCommandMessage(message, rememberer), /was given 0 args, but requires 1 arg\./, message);
         assert.equal(truncCommandMessage(message), message.match(/^.*?!\w+/)[0], 'and a reply is cut right after the name');
     }
-    assert.deepEqual(parseCommandMessage('I will set a !goal("mine iron") now').args, ['mine iron'], 'the documented form works anywhere');
+    assert.deepEqual(parseCommandMessage('I will set a !goal("mine iron") now', rememberer).args, ['mine iron'], 'the documented form works anywhere');
 });
 
 test('a bare call is read where a sentence or a line starts', () => {
@@ -411,5 +412,5 @@ test('the punctuation that ends a bare call is not part of its argument', () => 
     assert.deepEqual(parseCommandMessage('!rememberHere home.').args, ['home']);
     assert.deepEqual(parseCommandMessage("!rememberHere('home').").args, ['home']);
     assert.deepEqual(parseCommandMessage('!attack zombie 3!').args, ['zombie', 3]);
-    assert.deepEqual(parseCommandMessage('!goal mine iron. Then smelt it.').args, ['mine iron. Then smelt it']);
+    assert.deepEqual(parseCommandMessage('!goal mine iron. Then smelt it.', rememberer).args, ['mine iron. Then smelt it']);
 });
