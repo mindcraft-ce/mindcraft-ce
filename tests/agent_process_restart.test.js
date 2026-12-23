@@ -24,6 +24,7 @@ function fakeChild(pid = 1234) {
 function makeAgent() {
     const children = [];
     const logoutCalls = [];
+    const watchdogCalls = [];
     const agent = new AgentProcess(`restart_test_${process.pid}_${Date.now()}`, 0, 'process-token');
     agent.spawnProcess = () => {
         const child = fakeChild();
@@ -31,9 +32,9 @@ function makeAgent() {
         return child;
     };
     agent.pipeOutput = () => {};
-    agent.startWatchdog = () => {};
+    agent.startWatchdog = (...args) => watchdogCalls.push(args);
     agent.logoutAgent = (...args) => logoutCalls.push(args);
-    return { agent, children, logoutCalls };
+    return { agent, children, logoutCalls, watchdogCalls };
 }
 
 function exit(child, code = 1, signal = null) {
@@ -54,12 +55,13 @@ test('restart delay grows exponentially and is capped at ten seconds', () => {
 
 test('the real process exit path waits for each increasing restart delay', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const { agent, children, logoutCalls } = makeAgent();
+    const { agent, children, logoutCalls, watchdogCalls } = makeAgent();
     agent.start();
 
     exit(children[0]);
     assert.equal(agent.restartAttempts, 1);
     assert.equal(children.length, 1, 'the restart is scheduled, not immediate');
+    assert.equal(watchdogCalls.length, 1, 'the injected watchdog is used for the process');
     assert.deepEqual(logoutCalls, [[agent.name, 'process-token']]);
     await t.mock.timers.tickAsync(999);
     assert.equal(children.length, 1);
