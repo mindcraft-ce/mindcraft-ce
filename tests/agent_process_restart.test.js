@@ -184,3 +184,34 @@ test('a failed spawn enters the same bounded restart policy exactly once', async
     children[0].emit('exit', null, null);
     assert.equal(agent.restartAttempts, 1, 'a later exit notification does not count twice');
 });
+
+
+test('an active UI forceRestart stops the old process and starts a fresh retry budget', () => {
+    const { agent, children } = makeAgent();
+    agent.start();
+    agent.restartAttempts = MAX_AGENT_RESTART_ATTEMPTS;
+
+    agent.forceRestart();
+    assert.equal(agent.restartRequested, true);
+    assert.deepEqual(children[0].signals, ['SIGINT']);
+    assert.equal(children.length, 1, 'the replacement waits for the old process to exit');
+
+    exit(children[0], null, 'SIGINT');
+    assert.equal(children.length, 2, 'the requested restart starts immediately after exit');
+    assert.equal(agent.restartAttempts, 0);
+    assert.equal(agent.restartRequested, false);
+    assert.equal(agent.running, true);
+});
+
+test('a process killed after an explicit stop is not automatically restarted', () => {
+    const { agent, children } = makeAgent();
+    agent.start();
+
+    agent.stop();
+    assert.deepEqual(children[0].signals, ['SIGINT']);
+    exit(children[0], null, 'SIGKILL');
+
+    assert.equal(children.length, 1);
+    assert.equal(agent.restartTimer, null);
+    assert.equal(agent.running, false);
+});
