@@ -7,8 +7,8 @@
 // cell has been updated.
 //
 // `pass` is the recorder's look-around in progress, or null for a cell seen outside one: what appeared and was
-// built during it (as runs of x, y, z), the cells first seen in it (`fresh`, by nearKey), the cube being gone over
-// and the feet the look began at.
+// built during it (as runs of x, y, z), the cells first seen in it (`fresh`, by nearKey), the looks just before it
+// (`earlier`), whose first-seen cells still count, the cube being gone over and the feet the look began at.
 import { AIR, OWN_BLOCK_TAGS, cubeKey } from './cells.js';
 import { isCrop, wasBuilt } from './kinds.js';
 
@@ -71,16 +71,27 @@ export function createNoticing({ cells, things, changes, places }, kindFor) {
 
     // The bot knows a block appeared only where it had seen empty space, which is the row of a new wall
     // that stands on ground it had seen. The rest of the wall is cells it never looked at before. But a
-    // block first seen in this same look, of the same kind, touching one that certainly appeared, is
-    // part of the same new thing, so it is counted with it. Without this a new hut reads as nine blocks.
+    // block first seen in this same look, or in one just before it, of the same kind, touching one that
+    // certainly appeared, is part of the same new thing, so it is counted with it. Without this a new hut reads
+    // as nine blocks. The looks just before count because a wall can come into view a piece at a time, its
+    // upper rows in one look and the row on the ground in the next.
     // The same goes for knowing who built it: such a block is tagged as built along with the row it
     // stands on. Blocks that appeared make notes as they spread; blocks only known to be built (the bot
     // watched them go up, or they are dirt) are tagged and make none.
     /** At the end of a look-around: spreads what appeared and what was built to the new blocks touching them. */
     function spreadAppeared(pass) {
-        if (!(pass.appeared.length || pass.built.length) || !pass.fresh.size) return;
+        if (!(pass.appeared.length || pass.built.length)) return;
         spreadFrom(pass, pass.appeared, true);
         spreadFrom(pass, pass.built, false);
+    }
+
+    /** Whether a cell was first seen holding this block in the look or one just before it. It is told once. */
+    function takeFresh(pass, x, y, z, name) {
+        for (const { fresh, feet } of [pass, ...(pass.earlier ?? [])]) {
+            const key = nearKey(feet, x, y, z);
+            if (fresh.get(key) === name) return fresh.delete(key);
+        }
+        return false;
     }
 
     function spreadFrom(pass, queue, note) {
@@ -90,9 +101,7 @@ export function createNoticing({ cells, things, changes, places }, kindFor) {
             const built = cells.tagOf(x, y, z) === 'built';
             for (const [dx, dy, dz] of SIDES) {
                 const nx = x + dx, ny = y + dy, nz = z + dz;
-                const key = nearKey(pass.feet, nx, ny, nz);
-                if (pass.fresh.get(key) !== name) continue;
-                pass.fresh.delete(key);
+                if (!takeFresh(pass, nx, ny, nz, name)) continue;
                 if (note) changes.see({ x: nx, y: ny, z: nz, before: AIR, after: name, mine: isMine(nx, ny, nz, name), place: places.at({ x: nx, y: ny, z: nz })?.id ?? null });
                 if (built && cells.tagOf(nx, ny, nz) == null) cells.tag(nx, ny, nz, 'built');
                 queue.push(nx, ny, nz);
