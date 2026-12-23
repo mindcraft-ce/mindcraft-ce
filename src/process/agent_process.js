@@ -173,7 +173,11 @@ export class AgentProcess {
 
     _restart(automatic = false) {
         const message = this.takeRestartMessage();
-        this.start(true, message, this.count_id ?? 0, null, automatic);
+        // Preserve the original public start() argument shape for explicit restarts. Only the internal
+        // automatic-retry path needs to carry the retry-budget flag through to start().
+        if (automatic) this.start(true, message, this.count_id ?? 0, null, true);
+        else if (this.count_id === undefined) this.start(true, message);
+        else this.start(true, message, this.count_id);
     }
 
     /** The first start of an agent that was created stopped (for example from a loaded session). */
