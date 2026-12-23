@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: CC0-1.0
+import { withoutThinking } from './thinking.js';
 
 /**
  * Return only a Qwen message's final assistant content.
@@ -26,20 +27,5 @@ export function extractQwenFinalAnswer(message) {
             .join('');
     }
 
-    // Remove complete reasoning blocks.
-    content = content.replace(/<think>[\s\S]*?<\/think>/gi, '');
-
-    // Qwen templates can emit a closing marker without an opening one.
-    const closeIndex = content.toLowerCase().lastIndexOf('</think>');
-    if (closeIndex !== -1) {
-        content = content.slice(closeIndex + '</think>'.length);
-    }
-
-    // An unfinished reasoning block has no final answer yet.
-    const openIndex = content.toLowerCase().lastIndexOf('<think>');
-    if (openIndex !== -1) {
-        content = content.slice(0, openIndex);
-    }
-
-    return content.trim();
+    return withoutThinking(content).trim();
 }

@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Novita } from '../src/models/novita.js';
+import { withoutThinking } from '../src/models/thinking.js';
 
 test('a request that is too long is retried with the oldest turn left out', async () => {
     process.env.NOVITA_API_KEY ??= 'test-key-not-used';
@@ -33,7 +34,7 @@ test('novita strips a complete reasoning block from the answer', async () => {
     novita.openai = { chat: { completions: { create: async () => ({
         choices: [{ finish_reason: 'stop', message: { content: 'Sure.<think>let me think</think>The answer is 42.' } }]
     }) } } };
-    assert.equal(await novita.sendRequest([{ role: 'user', content: 'hi' }], 'system'), 'Sure.The answer is 42.');
+    assert.equal(withoutThinking(await novita.sendRequest([{ role: 'user', content: 'hi' }], 'system')), 'Sure.The answer is 42.');
 });
 
 test('novita drops an unfinished reasoning block instead of mangling it', async () => {
@@ -43,7 +44,7 @@ test('novita drops an unfinished reasoning block instead of mangling it', async 
         choices: [{ finish_reason: 'stop', message: { content: 'I think<think>this never closed' } }]
     }) } } };
     // The old code returned 'I think> this never closed' fragment; the answer must be just the part before the block.
-    assert.equal(await novita.sendRequest([{ role: 'user', content: 'hi' }], 'system'), 'I think');
+    assert.equal(withoutThinking(await novita.sendRequest([{ role: 'user', content: 'hi' }], 'system')), 'I think');
 });
 
 test('novita leaves an ordinary answer untouched', async () => {

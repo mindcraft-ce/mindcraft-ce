@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { strictFormat } from '../utils/text.js';
 import { BRAIN_DISCONNECTED, THOUGHT_TOO_HARD } from './failure_replies.js';
+import { thinkingUnfinished, withoutThinking } from './thinking.js';
 
 // An answer that comes back empty is asked for once more, as a model that put its whole answer in its
 // reasoning rarely does it twice. The reasoning itself is never sent on as the answer: it can name commands
@@ -62,19 +63,12 @@ export class Ollama {
                 res = BRAIN_DISCONNECTED;
             }
 
-            const firstOpen = res.indexOf('<think>');
-            const firstClose = res.indexOf('</think>');
-            if (firstClose !== -1 && (firstOpen === -1 || firstClose < firstOpen)) {
-                res = '<think>' + res;
-            }
-            if (res.lastIndexOf('<think>') > res.lastIndexOf('</think>')) {
+            if (thinkingUnfinished(res)) {
                 console.warn("Partial <think> block detected. Re-generating...");
                 if (attempt < maxAttempts) continue;
                 res = THOUGHT_TOO_HARD;
-            } else if (res.includes('<think>')) {
-                res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
             }
-            if (res.trim() === '') {
+            if (withoutThinking(res).trim() === '') {
                 if (emptyAnswers < EMPTY_ANSWER_RETRIES && attempt < maxAttempts) {
                     emptyAnswers++;
                     console.warn('Empty answer outside the reasoning. Re-generating...');

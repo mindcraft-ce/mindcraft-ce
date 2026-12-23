@@ -2,32 +2,11 @@ import settings from '../agent/settings.js';
 import { hasKey, getKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
 import { BRAIN_DISCONNECTED, NO_RESPONSE_DATA, THOUGHT_TOO_HARD } from './failure_replies.js';
+import { thinkingUnfinished, withoutThinking } from './thinking.js';
 
 export const ANDY_API_URL = 'https://andy.mindcraft-ce.com';
 export const ANDY_KEYS_URL = `${ANDY_API_URL}/keys`;
 export const ANDY_ANONYMOUS_NOTICE = `Andy is on the free anonymous limit. Get a free key at ${ANDY_KEYS_URL} to raise it.`;
-
-const OPEN_THINK = '<think>';
-const CLOSE_THINK = '</think>';
-
-function stripThinkBlocks(text) {
-    let cleaned = text;
-    let changed = false;
-    const firstOpen = cleaned.indexOf(OPEN_THINK);
-    const firstClose = cleaned.indexOf(CLOSE_THINK);
-    if (firstClose !== -1 && (firstOpen === -1 || firstClose < firstOpen)) {
-        cleaned = cleaned.slice(firstClose + CLOSE_THINK.length);
-        changed = true;
-    }
-    if (cleaned.includes(OPEN_THINK) && cleaned.includes(CLOSE_THINK)) {
-        cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/g, '');
-        changed = true;
-    }
-    if (cleaned.includes(OPEN_THINK)) {
-        return { text: cleaned, hasUnclosed: true };
-    }
-    return { text: changed ? cleaned.trim() : cleaned, hasUnclosed: false };
-}
 
 function waitForRetry(delayMs, signal) {
     return new Promise((resolve, reject) => {
@@ -174,12 +153,11 @@ export class Andy {
                 res = BRAIN_DISCONNECTED;
             }
 
-            const parsed = stripThinkBlocks(res);
-            if (parsed.hasUnclosed) {
+            if (thinkingUnfinished(res)) {
                 console.warn('Partial <think> block detected. Re-generating...');
                 continue;
             }
-            finalRes = parsed.text;
+            finalRes = res;
             break;
         }
 
@@ -223,11 +201,10 @@ export class Andy {
             throw new Error('Andy vision API returned no text');
         }
 
-        const parsed = stripThinkBlocks(content);
-        if (parsed.hasUnclosed || !parsed.text.trim()) {
+        if (thinkingUnfinished(content) || !withoutThinking(content).trim()) {
             throw new Error('Andy vision API returned no complete description');
         }
-        return parsed.text.trim();
+        return content.trim();
     }
 
     async embed(text) {

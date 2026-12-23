@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Ollama } from '../src/models/ollama.js';
+import { withoutThinking } from '../src/models/thinking.js';
 import { containsCommand } from '../src/agent/commands/index.js';
 
 const NO_ANSWER = 'I thought too hard, sorry, try again.';
@@ -20,7 +21,8 @@ function ollamaAnswering(t, ...replies) {
     return { ollama, sent };
 }
 
-const ask = ollama => ollama.sendRequest([{ role: 'user', content: 'hi' }], 'system');
+// What the prompter makes of the reply.
+const ask = async ollama => withoutThinking(await ollama.sendRequest([{ role: 'user', content: 'hi' }], 'system'));
 
 test('the answer outside the reasoning is kept', async t => {
     const { ollama, sent } = ollamaAnswering(t, { content: '<think>\nthinking out loud</think>\nHello there' });

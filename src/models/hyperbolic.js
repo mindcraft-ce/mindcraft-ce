@@ -1,5 +1,6 @@
 import { getKey } from '../utils/keys.js';
 import { BRAIN_DISCONNECTED, THOUGHT_TOO_HARD } from './failure_replies.js';
+import { thinkingUnfinished } from './thinking.js';
 
 export class Hyperbolic {
     static prefix = 'hyperbolic';
@@ -81,21 +82,9 @@ export class Hyperbolic {
                 }
             }
 
-            // Check for <think> blocks
-            const hasOpenTag = completionContent.includes("<think>");
-            const hasCloseTag = completionContent.includes("</think>");
-
-            if ((hasOpenTag && !hasCloseTag)) {
+            if (thinkingUnfinished(completionContent)) {
                 console.warn("Partial <think> block detected. Re-generating...");
                 continue; // Retry the request
-            }
-
-            if (hasCloseTag && !hasOpenTag) {
-                completionContent = '<think>' + completionContent;
-            }
-
-            if (hasOpenTag && hasCloseTag) {
-                completionContent = completionContent.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
             }
 
             finalRes = completionContent.replace(/<\|separator\|>/g, '*no response*');

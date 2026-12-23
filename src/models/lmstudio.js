@@ -31,10 +31,7 @@ export class LMStudio {
                 throw new Error('Context length exceeded');
             console.log('Received.');
             res = completion.choices[0].message.content;
-            if (res.includes('</think>')) {
-                if (!res.includes('<think>')) res = '<think>' + res;
-                res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-            }
+            if (typeof res !== 'string') throw new Error('The reply has no text.');
         } catch (err) {
             if ((err.message === 'Context length exceeded' || err.code === 'context_length_exceeded') && turns.length > 1) {
                 console.log('Context length exceeded, trying again with shorter context.');

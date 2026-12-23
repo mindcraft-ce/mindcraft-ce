@@ -58,8 +58,7 @@ export class GroqCloudAPI {
             });
 
             res = completion.choices[0].message.content;
-
-            res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+            if (typeof res !== 'string') throw new Error('The reply has no text.');
         }
         catch(err) {
             if (err.message.includes("content must be a string")) {
