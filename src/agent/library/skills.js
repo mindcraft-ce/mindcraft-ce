@@ -1886,8 +1886,9 @@ export async function attackEntity(bot, entity, kill=true) {
     // Whether the bot knows of the mob (null when it doesn't), and if so whether it is the live mob in view
     // (true) or a stand-in for one that just slipped out of view (false). By id: a provider may hand out a
     // stand-in.
+    const asKnown = () => world.getNearbyEntities(bot, attackRange(bot)).find(e => e.id === entity.id);
     const inView = () => {
-        const known = world.getNearbyEntities(bot, attackRange(bot)).find(e => e.id === entity.id);
+        const known = asKnown();
         return known === undefined ? null : known === bot.entities[entity.id];
     };
     let seen = inView() === true;
@@ -1899,6 +1900,10 @@ export async function attackEntity(bot, entity, kill=true) {
             await bot.pvp.stop();
             return false;
         }
+        // The fight may have begun on a stand-in, for a mob the bot had its back to. In view, it is about the mob
+        // itself: a stand-in stays where it is, and the bot stood over that spot, swinging, the mob a few blocks off.
+        const known = asKnown();
+        if (inView() && bot.pvp.target && bot.pvp.target !== known) bot.pvp.attack(known);
     }
     // The fight ends here either way, so the bot doesn't go on chasing a mob it can't see.
     await bot.pvp.stop();
