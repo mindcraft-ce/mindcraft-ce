@@ -44,6 +44,10 @@ function fireAndForget(operation, label) {
 
 export class Agent {
     legacyStopGeneration = 0;
+    // Answers on text commands run side by side, numbered as they begin. A model's !stop ends those that began
+    // before its own.
+    legacyTurns = 0;
+    legacyStoppedBefore = 0;
     // Where Cartography's map feed takes its chunks from (the `source` option in topography/feed.js).
     // Set before start(); null keeps the default, the columns the server has sent the bot.
     feedSource = null;
@@ -390,8 +394,11 @@ export class Agent {
                 this.prompting = Math.max(0, (this.prompting ?? 1) - 1);
             }
         }
+        const turn = ++this.legacyTurns;
+        const ended = () => checkInterrupt() || turn < this.legacyStoppedBefore;
+        let just_stopped = false;
         for (let i=0; i<max_responses; i++) {
-            if (checkInterrupt()) break;
+            if (ended()) break;
             let history = this.history.getHistory();
             this.prompting = (this.prompting ?? 0) + 1;
             let res;
@@ -400,7 +407,7 @@ export class Agent {
             } finally {
                 this.prompting = Math.max(0, (this.prompting ?? 1) - 1);
             }
-            if (checkInterrupt()) break;
+            if (ended()) break;
 
             console.log(`${this.name} full response to ${source}: ""${res}""`);
 
@@ -414,6 +421,7 @@ export class Agent {
             if (command_name) { // contains query or command
                 res = truncCommandMessage(res, this); // everything after the command is ignored
                 await this.history.add(this.name, res);
+                if (ended()) break;
                 
                 if (!commandExists(command_name, this)) {
                     await this.history.add('system', `Command ${command_name} does not exist.`);
@@ -442,8 +450,14 @@ export class Agent {
                         fireAndForget(() => this.routeResponse(source, pre_message), 'Error routing response');
                 }
 
-                // Stop this command chain as well as any legacy turn awaiting a reply.
-                if (command_name === '!stop') this.legacyStopGeneration++;
+                // A model's stop halts the bot and ends the answers begun before this one, which would go on with
+                // what was stopped. This one goes on: the stop may be the first half of what was asked. A model
+                // that only says stop once more has nothing to add.
+                if (command_name === '!stop') {
+                    if (just_stopped) break;
+                    this.legacyStoppedBefore = Math.max(this.legacyStoppedBefore, turn);
+                }
+                just_stopped = command_name === '!stop';
                 let execute_res = await executeCommand(this, res);
 
                 console.log('Agent executed:', command_name, 'and got:', execute_res);
