@@ -60,7 +60,7 @@ test('the real process exit path waits for each increasing restart delay', async
     exit(children[0]);
     assert.equal(agent.restartAttempts, 1);
     assert.equal(children.length, 1, 'the restart is scheduled, not immediate');
-    assert.deepEqual(logoutCalls, [['restart_test_' + process.pid + '_' + Date.now(), 'process-token']]);
+    assert.deepEqual(logoutCalls, [[agent.name, 'process-token']]);
     await t.mock.timers.tickAsync(999);
     assert.equal(children.length, 1);
     await t.mock.timers.tickAsync(1);
