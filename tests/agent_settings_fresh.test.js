@@ -42,8 +42,20 @@ after(async () => {
     else process.env.MINDCRAFT_BIND_HOST = savedHost;
 });
 
+// The status that names the agent: the one sent when the socket connected can still be on its way.
+function statusNaming(name) {
+    return new Promise(resolve => {
+        const heard = agents => {
+            if (!agents.some(a => a.name === name)) return;
+            socket.off('agents-status', heard);
+            resolve([agents]);
+        };
+        socket.on('agents-status', heard);
+    });
+}
+
 test('the agents\' status carries what a card is drawn with', async () => {
-    const status = once(socket, 'agents-status');
+    const status = statusNaming('viewer');
     mindserver.registerAgent({
         host: '127.0.0.1', port: 25565, minecraft_version: '1.21.8', render_bot_view: true,
         profile: { name: 'viewer' },
