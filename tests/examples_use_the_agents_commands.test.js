@@ -33,9 +33,10 @@ const examples = [
     ],
 ];
 
-/** The examples an agent's prompt is given after a player says "look here". */
-async function shownFor(t, settings, agentOver = {}, profile = {}) {
-    for (const method of ['log', 'warn']) t.mock.method(console, method, () => {});
+/** An agent's prompter as it is once the agent has started, and what was warned of since. */
+async function prompterFor(t, settings, agentOver = {}, profile = {}) {
+    t.mock.method(console, 'log', () => {});
+    const warn = t.mock.method(console, 'warn', () => {});
     t.after(() => setSettings({}));
     setSettings({ base_profile: 'assistant', num_examples: 2, fair_play: 'off', ...settings });
     const agent = { name: 'TestBot', history: { memory: '' }, blocked_actions: [], ...agentOver };
@@ -44,6 +45,12 @@ async function shownFor(t, settings, agentOver = {}, profile = {}) {
     prompter.skill_libary = { initSkillLibrary: () => Promise.resolve() };
     await prompter.initExamples();
     withVision(agent); // the modules are set up after the prompter, as when an agent starts
+    return { prompter, warned: () => warn.mock.calls.map(call => call.arguments.join(' ')) };
+}
+
+/** The examples an agent's prompt is given after a player says "look here". */
+async function shownFor(...given) {
+    const { prompter } = await prompterFor(...given);
     return await prompter.replaceStrings('$EXAMPLES', [{ role: 'user', content: 'Steve: look here' }], prompter.convo_examples);
 }
 
@@ -88,4 +95,24 @@ test('every command the default examples call is one an agent can have', t => {
     const called = conversation_examples.flat().filter(turn => turn.role === 'assistant').map(turn => containsCommand(turn.content)).filter(Boolean);
     assert.ok(called.includes('!lookAtPlayer') && called.includes('!goal'));
     assert.deepEqual(called.filter(command => !commandExists(command, agent)), []);
+});
+
+test('the examples left out are reported once, each with the command it is left out for', async t => {
+    t.after(() => setSettings({}));
+    const misspelled = [{ role: 'user', content: 'greg: get me some wood' }, { role: 'assistant', content: '!collectBlock("oak_log", 10)' }];
+    const { prompter, warned } = await prompterFor(t, { allow_vision: false }, {}, { conversation_examples: [misspelled, ...examples] });
+    const ask = () => prompter.replaceStrings('$EXAMPLES', [{ role: 'user', content: 'Steve: hello' }], prompter.convo_examples);
+    await ask();
+    await ask();
+    const reports = warned().filter(text => text.includes('left out'));
+    assert.equal(reports.length, 1);
+    assert.match(reports[0], /!collectBlock: "greg: get me some wood"/);
+    assert.match(reports[0], /!lookAtPlayer: "d7297: look here"/);
+    assert.doesNotMatch(reports[0], /inventory|hello/);
+});
+
+test('with none left out nothing is reported', async t => {
+    const { prompter, warned } = await prompterFor(t, { allow_vision: true });
+    await prompter.replaceStrings('$EXAMPLES', [{ role: 'user', content: 'Steve: hello' }], prompter.convo_examples);
+    assert.deepEqual(warned().filter(text => text.includes('left out')), []);
 });

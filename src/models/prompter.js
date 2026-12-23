@@ -286,17 +286,19 @@ export class Prompter {
         return this.profile.modes;
     }
 
-    /** Whether the agent can use every command an example chat shows: one it cannot would teach the model to call it. */
-    canDo(example) {
-        return (example ?? []).every(turn => {
+    /** The first command an example chat shows that the agent can't use, or null: the example would teach the model to call it. */
+    missingCommand(example) {
+        for (const turn of example ?? []) {
             const command = turn?.role === 'assistant' && typeof turn.content === 'string' ? containsCommand(turn.content) : null;
-            return !command || (commandExists(command, this.agent) && !isCommandHidden(this.agent, command) && !needsGeneratedCode(command));
-        });
+            if (command && (!commandExists(command, this.agent) || isCommandHidden(this.agent, command) || needsGeneratedCode(command)))
+                return command;
+        }
+        return null;
     }
 
     async initExamples() {
         try {
-            this.convo_examples = new Examples(this.embedding_model, settings.num_examples, example => this.canDo(example));
+            this.convo_examples = new Examples(this.embedding_model, settings.num_examples, example => this.missingCommand(example));
             this.coding_examples = new Examples(this.embedding_model, settings.num_examples);
             
             // Wait for both examples to load before proceeding
