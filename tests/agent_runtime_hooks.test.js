@@ -12,7 +12,6 @@ function conversationAgent(t) {
     agent.name = 'TestBot';
     agent.actions = { executing: false, waiting: 0 };
     agent.blocked_actions = [];
-    agent.self_prompter = { isActive: () => false, shouldInterrupt: () => false, handleUserPromptedCmd: () => {} };
     agent.bot = { modes: { flushBehaviorLog: () => '' } };
     agent.history = {
         add: async (role, content) => {
@@ -55,7 +54,6 @@ test('auto-eat waits for fights and nearby hostiles but still feeds a starving b
     agent.name = 'TestBot';
     agent.shut_up = false;
     agent.actions = { currentActionLabel: '' };
-    agent.self_prompter = { isActive: () => false };
     const bot = new EventEmitter();
     let ate = 0;
     Object.assign(bot, {

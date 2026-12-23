@@ -17,7 +17,7 @@ test.after(() => { process.chdir(root); rmSync(temporary, {recursive: true, forc
 
 function create(profile = {}) {
     setSettings({base_profile: 'assistant', num_examples: 0, blocked_actions: []});
-    const agent = {name: 'TestBot', history: {memory: ''}, blocked_actions: [], self_prompter: {isStopped: () => true}};
+    const agent = {name: 'TestBot', history: {memory: ''}, blocked_actions: []};
     return new Prompter(agent, {name: 'TestBot', model: 'ollama/test', cooldown: 0, ...profile});
 }
 const examples = {createExampleMessage: () => Promise.resolve('')};

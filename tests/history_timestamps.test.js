@@ -17,7 +17,6 @@ test('history turns keep their time on disk, and the model gets role and content
     const agent = {
         name: 'Andy',
         prompter: { promptMemSaving: async turns => { summarized.push(turns); return 'summary'; } },
-        self_prompter: { state: 'stopped', isStopped: () => true },
     };
     const history = new History(agent);
     history.max_messages = 2;

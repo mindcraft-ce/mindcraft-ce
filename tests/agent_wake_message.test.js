@@ -16,7 +16,6 @@ function startingAgent(t) {
     const agent = new Agent();
     agent.name = 'Andy';
     agent.history = { add() {}, save: () => Promise.resolve(), getHistory: () => [] };
-    agent.self_prompter = { handleLoad: () => Promise.resolve(), isActive: () => false };
     agent.bot = Object.assign(new EventEmitter(), {
         modes: { behavior_log: '' },
         autoEat: { setOpts() {}, enableAuto() {}, eat: () => Promise.resolve(true) },

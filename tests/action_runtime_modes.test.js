@@ -22,7 +22,6 @@ function setup() {
         bot,
         clearBotLogs() { bot.output = ''; bot.interrupt_code = false; },
         requestInterrupt() { bot.interrupt_code = true; },
-        self_prompter: { isActive: () => false },
     };
     return { agent, bot, actions: new ActionManager(agent) };
 }

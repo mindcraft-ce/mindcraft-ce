@@ -24,7 +24,6 @@ function setup(t) {
     const messages = [];
     const agent = {
         bot,
-        self_prompter: { isActive: () => false, stopLoop() {} },
         clearBotLogs() { bot.output = ''; bot.interrupt_code = false; },
         requestInterrupt() { bot.interrupt_code = true; },
         handleMessage: (source, message) => { messages.push(message); },
@@ -112,7 +111,6 @@ test('the mode loop runs only the modes ranked above the one a command waits for
     const agent = {
         name: 'Bot', bot, shut_up: true,
         prompter: { profile: {}, getInitModes: () => null },
-        self_prompter: { isActive: () => false, stopLoop() {} },
         isIdle: () => false,
         actions: { currentActionLabel: 'mode:self_defense', waitingToStart: true, waitingOn: 'self_defense' },
     };

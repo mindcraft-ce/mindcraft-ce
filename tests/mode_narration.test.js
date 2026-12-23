@@ -39,7 +39,6 @@ function burningBot(t) {
     const agent = {
         name: 'Bot', bot, shut_up: false, blocked_actions: [],
         prompter: { profile: {}, getInitModes: () => null },
-        self_prompter: { isActive: () => false, stopLoop() {} },
         actions: { currentActionLabel: '', resume_func: null, runAction: async () => ({ message: 'done', interrupted: false }) },
         isIdle: () => true,
         openChat: message => chat.push(message),

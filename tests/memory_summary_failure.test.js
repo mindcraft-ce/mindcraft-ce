@@ -18,7 +18,7 @@ function setup(t, replies) {
     setSettings({ base_profile: 'assistant', num_examples: 0, max_messages: 2, max_memory_chars: 4000 });
     t.mock.method(console, 'log', () => {});
     const errors = t.mock.method(console, 'error', () => {});
-    const agent = { name: 'Andy', blocked_actions: [], self_prompter: { state: 'stopped', isStopped: () => true } };
+    const agent = { name: 'Andy', blocked_actions: [], };
     agent.prompter = new Prompter(agent, { name: 'Andy', model: 'ollama/test', cooldown: 0 });
     let asked = 0;
     agent.prompter.chat_model = { sendRequest: () => Promise.resolve(replies[asked++]) };

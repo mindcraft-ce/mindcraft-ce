@@ -1,5 +1,6 @@
 import { writeFileSync, readFileSync, mkdirSync, existsSync, renameSync } from 'fs';
 import settings from './settings.js';
+import { selfPrompterOf } from './self_prompting/points.js';
 
 
 export class History {
@@ -142,8 +143,8 @@ export class History {
             const data = {
                 memory: this.memory,
                 turns: this.turns,
-                self_prompting_state: this.agent.self_prompter.state,
-                self_prompt: this.agent.self_prompter.isStopped() ? null : this.agent.self_prompter.prompt,
+                self_prompting_state: selfPrompterOf(this.agent).state,
+                self_prompt: selfPrompterOf(this.agent).isStopped() ? null : selfPrompterOf(this.agent).prompt,
                 last_sender: this.agent.last_sender,
                 saved_places: this.agent.memory_bank?.getJson?.(),
                 agent_system: this.agent.agentSystem?.snapshot()

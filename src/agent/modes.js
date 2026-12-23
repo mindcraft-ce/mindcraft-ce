@@ -5,6 +5,7 @@ import settings from './settings.js';
 import convoManager from './conversation.js';
 import { actOnCombat, TRAVEL } from './combat.js';
 import { worldQueries } from './library/world_queries.js';
+import { selfPrompterOf } from './self_prompting/points.js';
 
 // What modes say goes to game chat at most once every 2 seconds, and the same line at most once every
 // 30 seconds. Modes update every 300 ms and a reflex that keeps failing fires again on each update, while
@@ -490,8 +491,8 @@ function isDead(bot) {
 export async function execute(mode, agent, func, timeout=-1) {
     // A mode's update may have been waiting on something when the bot died.
     if (isDead(agent.bot)) return;
-    if (agent.self_prompter.isActive())
-        agent.self_prompter.stopLoop();
+    if (selfPrompterOf(agent).isActive())
+        selfPrompterOf(agent).stopLoop();
     let interrupted_action = agent.actions.currentActionLabel;
     // a mode ranked above the one a waiting command waits on goes ahead of that command (see ModeController.update)
     const waiting_on = agent.actions.waitingOn;
@@ -512,13 +513,14 @@ export async function execute(mode, agent, func, timeout=-1) {
     let should_reprompt = 
         interrupted_action && // it interrupted a previous action
         !agent.actions.resume_func && // there is no resume function
-        !agent.self_prompter.isActive() && // self prompting is not on
+        !selfPrompterOf(agent).isActive() && // self prompting is not on
         !agent.actions.waitingToStart && // no command is waiting to take over: the model has already chosen what comes next
         (!code_return.interrupted || code_return.timedout); // this mode action was not interrupted by something else (its own timeout does not count)
 
     if (should_reprompt) {
         // auto prompt to respond to the interruption
-        let role = convoManager.inConversation() ? agent.last_sender : 'system';
+        // in a conversation where the other bot hasn't said a word yet, there is no last sender
+        let role = (convoManager.inConversation() ? agent.last_sender : null) ?? 'system';
         let logs = agent.bot.modes.flushBehaviorLog();
         agent.handleMessage(role, `(AUTO MESSAGE)Your previous action '${interrupted_action}' was interrupted by ${mode.name}.
         Your behavior log: ${logs}\nRespond accordingly.`);

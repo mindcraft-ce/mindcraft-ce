@@ -1,5 +1,5 @@
 import pf from 'mineflayer-pathfinder';
-import { actionContext, assertActionOwner, cancellable } from '../action_context.js';
+import { actionContext, assertActionOwner, cancellable, keepMovements } from '../action_context.js';
 import { toolResult } from '../tool_result.js';
 
 const failures = new WeakMap();
@@ -145,7 +145,7 @@ export async function collectBlocks(bot, type, requested, {find, pickup, liquid,
                 // casts, so that goal was never met and every walk to one timed out. Standing near is enough:
                 // nothing hides a plant from the bot standing beside it. And the walk neither digs, places nor
                 // leaps: a plant never needs it, and in a field a dug or jumped-on cell takes the crops with it.
-                const previous = bot.pathfinder.movements;
+                const putBack = keepMovements(bot);
                 const walking = new pf.Movements(bot);
                 walking.canDig = false;
                 walking.allowParkour = false;
@@ -155,7 +155,7 @@ export async function collectBlocks(bot, type, requested, {find, pickup, liquid,
                 try {
                     await cancellable(bot, () => bot.pathfinder.goto(new pf.goals.GoalNear(target.position.x, target.position.y, target.position.z, 2)),
                         20000, () => bot.pathfinder.setGoal(null));
-                } finally { if (previous) bot.pathfinder.setMovements(previous); }
+                } finally { putBack(); }
             } else {
                 // Require a visible face in normal reach. Buried ore first needs a route
                 // next to it; retry the visibility goal after tunnelling, never dig blind.

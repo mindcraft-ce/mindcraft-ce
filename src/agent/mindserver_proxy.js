@@ -313,9 +313,9 @@ function listModes(modes) {
 // Create and export a singleton instance
 export const serverProxy = new MindServerProxy();
 
-// for chatting with other bots
+// for chatting with other bots; with no MindServer there is no other bot to hear it
 export function sendBotChatToServer(agentName, json) {
-    serverProxy.getSocket().emit('chat-message', agentName, json);
+    serverProxy.getSocket()?.emit('chat-message', agentName, json);
 }
 
 // for sending general output to server for display

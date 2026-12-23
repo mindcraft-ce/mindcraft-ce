@@ -7,6 +7,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { io } from 'socket.io-client';
@@ -139,8 +140,14 @@ writeFileSync(process.env.HUNG_AGENT_READY_FILE, '');
 ${BLOCK}`);
 const POSIX_ONLY = { skip: process.platform === 'win32' && 'a Windows process cannot ignore a SIGINT sent to it' };
 
+// Where the agents' Minecraft server would be, a listener that hangs up on every connection, so that a look for the
+// server ends at once on every machine. A port nobody listens on doesn't promise that: some machines drop a connection
+// to one instead of refusing it, and the look then takes its whole time limit.
+const noMinecraft = createServer(socket => socket.destroy()).listen(0, '127.0.0.1');
+await once(noMinecraft, 'listening');
+
 let mindcraftStarted;
-after(() => getServer()?.close());
+after(() => { getServer()?.close(); noMinecraft.close(); });
 
 function hasExited(child) {
     return child.exitCode !== null || child.signalCode !== null;
@@ -163,8 +170,8 @@ async function startHungAgent(t, name, nodeOptions, env = {}) {
     const saved = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
     Object.assign(process.env, vars);
     try {
-        // No Minecraft server answers on port 1; the agent is started anyway, as it would be.
-        await mindcraft.createAgent({ profile: { name }, host: '127.0.0.1', port: 1, minecraft_version: 'auto' });
+        // No Minecraft server answers there; the agent is started anyway, as it would be.
+        await mindcraft.createAgent({ profile: { name }, host: '127.0.0.1', port: noMinecraft.address().port, minecraft_version: 'auto' });
     } finally {
         for (const [key, value] of Object.entries(saved)) {
             if (value === undefined) delete process.env[key];

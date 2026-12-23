@@ -9,6 +9,7 @@ import {
 } from "./world.js";
 import convoManager from '../conversation.js';
 import { narrationConfig } from '../narration.js';
+import { selfPrompterOf } from '../self_prompting/points.js';
 
 // Every mode as data for the MindServer page, keeping the order the mode controller reports.
 export function modesList(modes) {
@@ -69,11 +70,11 @@ export function getFullState(agent) {
         activity = { current: who ? `Chatting with ${who}` : 'Chatting', kind: 'chatting' };
     } else if (thinking) {
         activity = { current: 'Thinking', kind: 'thinking' };
-    } else if (agent.self_prompter.isStopped()) {
+    } else if (selfPrompterOf(agent).isStopped()) {
         activity = { current: 'Stopped', kind: 'stopped' };   // self-prompter OFF: won't act on its own
-    } else if (agent.self_prompter.isPaused()) {
+    } else if (selfPrompterOf(agent).isPaused()) {
         activity = { current: 'Chatting', kind: 'chatting' };
-    } else if (agent.self_prompter.isActive()) {
+    } else if (selfPrompterOf(agent).isActive()) {
         activity = { current: 'Thinking', kind: 'thinking' }; // self-prompting between actions
     } else {
         activity = { current: 'Idle', kind: 'idle' };
