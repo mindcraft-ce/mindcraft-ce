@@ -6,10 +6,6 @@ import { execute } from '../src/agent/modes.js';
 function fakeAgent(runAction) {
     return {
         bot: { isAlive: true, health: 20 },
-        self_prompter: {
-            isActive: () => false,
-            stopLoop() {},
-        },
         actions: {
             currentActionLabel: null,
             runAction,

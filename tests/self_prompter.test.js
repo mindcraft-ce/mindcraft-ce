@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SelfPrompter } from '../src/agent/self_prompter.js';
-import { getCommand } from '../src/agent/commands/index.js';
+import { goalCommands } from '../src/agent/self_prompting/commands.js';
+import { SELF_PROMPTER } from '../src/agent/self_prompting/points.js';
+import { answer } from './helpers/slots.js';
 
 function deferred() {
     let resolve, reject;
@@ -280,8 +282,9 @@ test('stalled goal attempts keep the goal active, add a stall note and back off 
 });
 
 test('!goal is refused in Brain mode instead of advertising unavailable endGoal', async () => {
-    const agent = {prompter: {use_brain: true}, self_prompter: {start() { throw new Error('must not start'); }, setPromptPaused() { throw new Error('must not pause'); }}};
-    const result = await getCommand('!goal').perform(agent, 'mine obsidian');
+    const agent = {prompter: {use_brain: true}};
+    answer(agent, SELF_PROMPTER, {start() { throw new Error('must not start'); }, setPromptPaused() { throw new Error('must not pause'); }});
+    const result = await goalCommands.find(command => command.name === '!goal').perform(agent, 'mine obsidian');
     assert.match(result, /not used in Brain mode/);
 });
 

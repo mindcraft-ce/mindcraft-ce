@@ -42,7 +42,6 @@ function scene({ mobs = [], on = [], items = [SWORD], offHand = null, idle = tru
     const agent = {
         name: 'Bot', bot, shut_up: true,
         prompter: { profile: {}, getInitModes: () => null },
-        self_prompter: { isActive: () => false },
         isIdle: () => idle,
         actions: { currentActionLabel: action },
     };

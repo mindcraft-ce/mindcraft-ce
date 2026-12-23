@@ -66,7 +66,6 @@ test('a follow that is stopped does not unpause what the next action paused', as
     guardBotActions(bot);
     const agent = {
         bot,
-        self_prompter: { isActive: () => false },
         clearBotLogs() { bot.output = ''; bot.interrupt_code = false; },
         requestInterrupt() { bot.interrupt_code = true; },
     };

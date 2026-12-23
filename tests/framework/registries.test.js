@@ -134,6 +134,9 @@ test('a command the agent has blocked is left out wherever its commands are read
         assert.ok(!getCommands(agent).some(each => each.name === name), name);
     }
     assert.ok(getCommand('!stats', agent), 'a command that cannot be blocked stays');
+    const docs = getCommandDocs(agent);
+    assert.match(docs, /^!stats: /m, 'and the model is told of it');
+    assert.doesNotMatch(docs, /^!(testTidy|collectBlocks): /m);
     // Another agent in the same process has its own list.
     assert.ok(getCommand('!collectBlocks', { blocked_actions: [] }));
     assert.ok(getCommand('!collectBlocks'), 'and asked with no agent, the commands are Mindcraft-CE\'s, all of them');

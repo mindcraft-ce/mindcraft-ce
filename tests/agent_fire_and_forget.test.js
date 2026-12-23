@@ -18,7 +18,6 @@ function agentWithFailingHistory() {
         getHistory: () => [],
     };
     agent.routeResponse = async () => Promise.reject(new Error('chat failed'));
-    agent.self_prompter = { handleUserPromptedCmd: () => {}, isStopped: () => true };
     agent.bot = { modes: { behavior_log: '', flushBehaviorLog: () => '' }, interrupt_code: false, username: 'bot', players: {} };
     agent.actions = { stop: async () => {}, cancelResume: () => {}, executing: false, waitingToStart: false };
     return { agent, events };
@@ -57,7 +56,6 @@ test('a history save that throws synchronously does not crash the agent', async 
         save: () => { throw new Error('disk is on fire'); },
         getHistory: () => [],
     };
-    agent.self_prompter = { handleUserPromptedCmd: () => {}, isStopped: () => true };
     agent.bot = { modes: { behavior_log: '', flushBehaviorLog: () => '' }, interrupt_code: false, username: 'bot', players: {} };
     agent.actions = { stop: async () => {}, cancelResume: () => {}, executing: false, waitingToStart: false };
     await agent.storeMessage('system', 'a note');

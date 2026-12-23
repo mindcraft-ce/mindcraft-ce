@@ -38,7 +38,6 @@ function busyBot(held) {
     const agent = {
         name: 'Bot', bot, shut_up: true,
         prompter: { profile: {}, getInitModes: () => null },
-        self_prompter: { isActive: () => false },
         isIdle: () => false,
         actions: { currentActionLabel: 'action:collectBlocks' },
     };

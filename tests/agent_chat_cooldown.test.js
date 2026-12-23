@@ -17,7 +17,6 @@ async function agentWithHandlers(t, overrides = {}) {
     agent.name = 'TestBot';
     agent.shut_up = false;
     agent.actions = { currentActionLabel: '', executing: false };
-    agent.self_prompter = { isActive: () => false, isPaused: () => false, state: 'stopped', isStopped: () => true };
     agent.history = { add: async () => {}, save: async () => {}, getHistory: () => [] };
     const bot = Object.assign(new EventEmitter(), {
         modes: { behavior_log: '', flushBehaviorLog: () => '' },

@@ -38,7 +38,6 @@ function killedBot(t) {
     const agent = {
         name: 'Bot', bot, shut_up: true, blocked_actions: [],
         prompter: { profile: {}, getInitModes: () => null },
-        self_prompter: { isActive: () => false, stopLoop() {} },
         actions: {
             currentActionLabel: '', resume_func: null,
             runAction: async label => { started.push(label); return { message: 'done', interrupted: false }; },

@@ -69,11 +69,6 @@ test('a legacy stop ends the command chain and suppresses an already pending tur
             stop: async () => { stops++; },
             cancelResume() {}
         },
-        self_prompter: {
-            isActive: () => false,
-            shouldInterrupt: () => false,
-            handleUserPromptedCmd() {}
-        },
         history: {add: async () => {}, save() {}, getHistory: () => []},
         routeResponse: (_source, text) => replies.push(text),
         prompter: {
@@ -185,7 +180,6 @@ test('a kick at the summary threshold saves the turns still waiting to be summar
         bot: { chat() {} },
         // The summary is still being written when the process exits.
         prompter: { promptMemSaving: () => new Promise(() => {}) },
-        self_prompter: { state: 'stopped', isStopped: () => true }
     });
     agent.history = new History(agent);
     agent.history.max_messages = 15; // the default in settings.js; the disconnect note is the 15th turn
@@ -219,7 +213,6 @@ test('clearing chat discards pending summaries without dropping newly added turn
     const history = new History({
         name: 'Andy',
         prompter: {promptMemSaving: () => (requests++ === 0 ? oldSummary.promise : newSummary.promise)},
-        self_prompter: {state: 'stopped', isStopped: () => true},
     });
     history.max_messages = 2;
     await history.add('Player', 'old turn');

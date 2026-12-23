@@ -21,10 +21,6 @@ async function chattyAgent(t, overrides = {}) {
     agent.name = 'TestBot';
     agent.shut_up = false;
     agent.actions = { currentActionLabel: '', executing: false, stop: async () => {}, cancelResume() {} };
-    agent.self_prompter = {
-        isActive: () => false, isPaused: () => false, state: 'stopped', isStopped: () => true,
-        shouldInterrupt: () => false, handleUserPromptedCmd() {},
-    };
     const history = [];
     agent.history = {
         add: (source, message) => { history.push([source, message]); },

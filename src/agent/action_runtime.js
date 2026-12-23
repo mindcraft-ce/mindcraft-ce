@@ -1,6 +1,7 @@
 import { withAction, withoutAction, releaseAction } from './action_context.js';
 import { ProgressTracker } from './progress.js';
 import { toolResult } from './tool_result.js';
+import { selfPrompterOf } from './self_prompting/points.js';
 
 export class ActionManager {
     constructor(agent) {
@@ -92,7 +93,7 @@ export class ActionManager {
         return () => bot.off?.('skill_progress', listener);
     }
     resumeAction() {
-        if (!this.resume_func || this.executing || this.agent.self_prompter?.isActive()) return Promise.resolve({success: false});
+        if (!this.resume_func || this.executing || selfPrompterOf(this.agent).isActive()) return Promise.resolve({success: false});
         return this.runAction(this.resume_name, this.resume_func, {timeout: this.resume_timeout, resume: true});
     }
     /**

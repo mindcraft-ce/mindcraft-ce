@@ -25,7 +25,7 @@ function baseSettings(logAllPrompts) {
 }
 
 function spyPrompter() {
-    const agent = { name: 'TestBot', history: { memory: '' }, blocked_actions: [], self_prompter: { isStopped: () => true } };
+    const agent = { name: 'TestBot', history: { memory: '' }, blocked_actions: [] };
     const prompter = new Prompter(agent, { name: 'TestBot', model: 'ollama/test', cooldown: 0, use_function_calling: false });
     // Stub the model's transport so requestTools completes without a server. Ollama
     // providers go through provider.send(chat_endpoint, pack).
