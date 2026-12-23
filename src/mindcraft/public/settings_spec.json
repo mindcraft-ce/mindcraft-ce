@@ -90,7 +90,7 @@
     },
     "allow_vision": {
         "type": "boolean",
-        "description": "Whether to allow vision capabilities",
+        "description": "Give the bot a camera: the lookAtPlayer and lookAtPosition commands, whose pictures the vision model describes. Off while fair play limits sight.",
         "default": false
     },
     "building_tools": {
