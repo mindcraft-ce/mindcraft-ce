@@ -15,7 +15,6 @@ import { worldQueries } from '../../src/agent/library/world_queries.js';
 import { fairPlay, installFairPlay } from '../../src/agent/fairplay/install.js';
 import { SEARCH_HINT } from '../../src/agent/fairplay/commands.js';
 import { runTogether } from '../../src/agent/framework/index.js';
-import { MODULES } from '../../src/agent/modules.js';
 import { openMemory } from '../../src/agent/memory/store.js';
 import { scopeDir } from '../../src/agent/scope/files.js';
 import { installWorldMemory, worldMemory } from '../../src/agent/memory/install.js';
@@ -157,7 +156,7 @@ test('world_memory: true with fair play on: fair play sees with memory\'s eyes, 
     // Seeing all around: the chests are on different sides of the bot.
     const config = { fair_play: 'custom', fair_play_custom: { fov_degrees: 360 }, world_memory: true, host: 'localhost', port: 1 };
     // As at a start: the agent's modules are set up before any is told of the world the bot is in.
-    const [memory, fair] = runTogether(MODULES, agent, { config, memoryDir, perceptionOptions: { ...NO_BUDGETS } });
+    const [memory, fair] = runTogether([worldMemory, fairPlay], agent, { config, memoryDir, perceptionOptions: { ...NO_BUDGETS } });
     try {
         assert.equal(memory.rules.fov_degrees, 360, 'memory records under fair play\'s rules');
         assert.equal(fair.perception, memory.perception, 'and fair play sees with memory\'s perception');
@@ -195,7 +194,7 @@ test('a search in vain and a change noticed both reach the model, each on a line
     let reply = 'done';
     const { agent, bot } = standing('Notes', { worldIdentity: 'w3', runAction: async () => ({ success: false, text: reply, message: reply }) });
     const config = { fair_play: 'strict', world_memory: true, host: 'localhost', port: 1 };
-    runTogether(MODULES, agent, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'notes-memory-')), perceptionOptions: { ...NO_BUDGETS } });
+    runTogether([worldMemory, fairPlay], agent, { config, memoryDir: mkdtempSync(path.join(tmpdir(), 'notes-memory-')), perceptionOptions: { ...NO_BUDGETS } });
     try {
         // A note settled while the action ran (notes are worded and timed in memory_changes.test.js).
         const changes = storeOf(agent).changes;

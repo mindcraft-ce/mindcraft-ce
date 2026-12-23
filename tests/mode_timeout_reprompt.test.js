@@ -10,6 +10,7 @@ import { ActionManager } from '../src/agent/action_manager.js';
 import { guardBotActions } from '../src/agent/action_context.js';
 import { ProgressTracker } from '../src/agent/progress.js';
 import { initModes } from '../src/agent/modes.js';
+import convoManager from '../src/agent/conversation.js';
 import rootSettings from '../settings.js';
 import { setSettings } from '../src/agent/settings.js';
 
@@ -42,15 +43,14 @@ function setup(t) {
         *getPathFromTo() { for (;;) yield { result: { status: 'partial', path: [] } }; },
     };
     guardBotActions(bot);
-    const messages = [];
+    const messages = [], sources = [];
     const agent = {
         name: 'Bot', bot, shut_up: true, blocked_actions: [], last_sender: null,
         prompter: { profile: {}, getInitModes: () => null },
-        self_prompter: { isActive: () => false, stopLoop() {}, handleUserPromptedCmd() {} },
         clearBotLogs() { bot.output = ''; bot.interrupt_code = false; },
         requestInterrupt() { bot.interrupt_code = true; },
         isIdle() { return !agent.actions.executing; },
-        handleMessage: (source, message) => { messages.push(message); },
+        handleMessage: (source, message) => { sources.push(source); messages.push(message); },
     };
     agent.actions = new ActionManager(agent);
     agent.actions.progress = new ProgressTracker(() => clock);
@@ -59,11 +59,12 @@ function setup(t) {
     t.mock.method(console, 'log', () => {});
     t.mock.method(console, 'warn', () => {});
     t.mock.method(console, 'error', () => {});
-    return { agent, bot, messages, advance: ms => { clock += ms; } };
+    return { agent, bot, messages, sources, advance: ms => { clock += ms; } };
 }
 
-test('a mode action that times out still re-prompts about the action it interrupted', async t => {
+for (const talking of [false, true]) test(`a mode action that times out still re-prompts about the action it interrupted${talking ? ', in a conversation where the other bot has yet to speak' : ''}`, async t => {
     await loadGameData();
+    t.mock.method(convoManager, 'inConversation', () => talking);
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const s = setup(t);
     // An action that makes no progress.
@@ -79,6 +80,7 @@ test('a mode action that times out still re-prompts about the action it interrup
     await fired;
     assert.equal(s.messages.length, 1);
     assert.match(s.messages[0], /'action:goToCoordinates' was interrupted by unstuck/);
+    assert.deepEqual(s.sources, ['system']);
 });
 
 for (const label of ['action:walkToCoordinates','action:observeFrom']) test(`unstuck does not replace ${label} with cheat-mode recovery`, async t => {

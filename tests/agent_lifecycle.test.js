@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { Agent } from '../src/agent/agent.js';
+import { setSettings } from '../src/agent/settings.js';
 import { AgentSystem } from '../src/agent/agents/system.js';
 import { History } from '../src/agent/history.js';
 
@@ -54,7 +55,46 @@ test('a native agent records its death without starting a new action loop', asyn
     assert.deepEqual(agent.agentSystem.brain.message_history, history);
 });
 
-test('a legacy stop ends the command chain and suppresses an already pending turn', async () => {
+// An agent on text commands whose model answers with what `answer(number)` gives for each request.
+function textAgent(answer) {
+    setSettings({ language: 'en', max_commands: 4, show_command_syntax: 'full' });
+    const agent = new Agent();
+    const replies = [];
+    let requests = 0, stops = 0;
+    Object.assign(agent, {
+        name: 'Andy',
+        bot: Object.assign(new EventEmitter(), {modes: {flushBehaviorLog: () => ''}}),
+        actions: { stop: async () => { stops++; }, cancelResume() {} },
+        self_prompter: { isActive: () => false, shouldInterrupt: () => false, handleUserPromptedCmd() {} },
+        history: {add: async () => {}, save() {}, getHistory: () => []},
+        routeResponse: (_source, text) => replies.push(text),
+        prompter: { promptConvo: async () => answer(++requests) }
+    });
+    return { agent, replies, stops: () => stops };
+}
+
+test('a model on text commands that stops the bot goes on with what the player asked', async () => {
+    const { agent, replies, stops } = textAgent(number => number === 1 ? 'Okay. !stop' : 'Now for the chest.');
+    await agent.handleMessage('Player', 'Cancel the mining, then craft a chest.', 4);
+    assert.equal(stops(), 1);
+    assert.deepEqual(replies, ['Okay. !stop', 'Now for the chest.']);
+});
+
+test('a model\'s stop on text commands leaves an answer that began after it alone', async () => {
+    const first = Promise.withResolvers(), second = Promise.withResolvers();
+    const { agent, replies } = textAgent(number => [null, first.promise, second.promise, 'Stopped.'][number]);
+    const stopping = agent.handleMessage('Player', 'Stop mining.', 4);
+    await new Promise(resolve => setImmediate(resolve));
+    const later = agent.handleMessage('Player', 'What time is it?', 4);
+    await new Promise(resolve => setImmediate(resolve));
+    first.resolve('!stop');
+    await stopping;
+    second.resolve('It is noon.');
+    await later;
+    assert.deepEqual(replies, ['!stop', 'Stopped.', 'It is noon.']);
+});
+
+test('a legacy stop ends the turn already pending, and its own once it has no more to say', async () => {
     const agent = new Agent();
     const replies = [];
     let stops = 0;
@@ -68,11 +108,6 @@ test('a legacy stop ends the command chain and suppresses an already pending tur
         actions: {
             stop: async () => { stops++; },
             cancelResume() {}
-        },
-        self_prompter: {
-            isActive: () => false,
-            shouldInterrupt: () => false,
-            handleUserPromptedCmd() {}
         },
         history: {add: async () => {}, save() {}, getHistory: () => []},
         routeResponse: (_source, text) => replies.push(text),
@@ -94,7 +129,7 @@ test('a legacy stop ends the command chain and suppresses an already pending tur
     finishPrevious('Starting the earlier task.');
     await previous;
 
-    assert.equal(requests, 2);
+    assert.equal(requests, 3);
     assert.equal(stops, 1);
     assert.ok(!replies.includes('Starting the earlier task.'));
 });
@@ -185,7 +220,6 @@ test('a kick at the summary threshold saves the turns still waiting to be summar
         bot: { chat() {} },
         // The summary is still being written when the process exits.
         prompter: { promptMemSaving: () => new Promise(() => {}) },
-        self_prompter: { state: 'stopped', isStopped: () => true }
     });
     agent.history = new History(agent);
     agent.history.max_messages = 15; // the default in settings.js; the disconnect note is the 15th turn
@@ -219,7 +253,6 @@ test('clearing chat discards pending summaries without dropping newly added turn
     const history = new History({
         name: 'Andy',
         prompter: {promptMemSaving: () => (requests++ === 0 ? oldSummary.promise : newSummary.promise)},
-        self_prompter: {state: 'stopped', isStopped: () => true},
     });
     history.max_messages = 2;
     await history.add('Player', 'old turn');

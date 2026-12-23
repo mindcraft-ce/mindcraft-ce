@@ -33,8 +33,8 @@ export const fairPlay = defineModule({
 
 /**
  * Sets fair play up on an agent by hand: a test, a live scene, a host of its own. Fair play alone. To have world
- * memory as well on a bot already in the world, set the two up together (`runTogether`, with the agent's list
- * of modules): memory opens the world the moment it is set up, under the rules of sight in force then.
+ * memory as well on a bot already in the world, set the two up together (`runTogether`, naming
+ * both): memory opens the world the moment it is set up, under the rules of sight in force then.
  * @param {object} agent - the CE Agent, after initModes
  * @param {object} [options] - the module's options (see `setup`), and `config`, the settings to read
  *   `fair_play` from; the profile's own win

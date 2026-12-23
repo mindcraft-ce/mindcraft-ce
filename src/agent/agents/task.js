@@ -11,6 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { parseBuildingSnapshot, buildingSnapshotSummary } from '../building_inspections.js';
 import { visionSettings } from '../vision/vision_settings.js';
 import { ToolStallGuard } from './tool_stall_guard.js';
+import { selfPrompterOf } from '../self_prompting/points.js';
 
 const controls = [
     functionTool('taskDone','Declare the assigned objective complete, with factual evidence.',{summary:{type:'string'}},[]),
@@ -110,9 +111,9 @@ export class TaskAgent {
                         } else {
                             if(!definitions.some(t=>t.function.name===call.name)) throw new Error(`Tool ${call.name} is not granted; use requestTools`);
                             await narrator.beforeTool(call);
-                            this.agent.self_prompter?.handleUserPromptedCmd(this.source==='system'||this.source===this.agent.name,isToolAction(this.agent,call.name));
+                            selfPrompterOf(this.agent).handleUserPromptedCmd(this.source==='system'||this.source===this.agent.name,isToolAction(this.agent,call.name));
                             console.log(`[TaskAgent] Calling tool ${call.name}`,call.arguments);
-                            result=asToolResult(await executeTool(this.agent,call.name,call.arguments));usedTool=true;
+                            result=asToolResult(await executeTool(this.agent,call.name,call.arguments,{ownJob:true}));usedTool=true;
                         }
                     } catch(error) {result=toolResult('failed',error.message,error.code||'error');}
                     if(this.cancelJob||shouldInterrupt()) break;

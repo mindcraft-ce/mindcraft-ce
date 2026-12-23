@@ -9,6 +9,7 @@ import {History} from '../src/agent/history.js';
 import {Goals} from '../src/agent/goals/goals.js';
 import {getCommand} from '../src/agent/commands/index.js';
 import {setSettings} from '../src/agent/settings.js';
+import {ActionManager} from '../src/agent/action_manager.js';
 import {Replay} from '../src/models/replay.js';
 import {writeFileSync} from 'node:fs';
 
@@ -20,7 +21,7 @@ function setup(t,brain=[],task=[]) {
     let brainCalls=0,taskCalls=0,stops=0;
     const said=[],saved=[],history=[];
     const agent={name:'TestBot',bot:Object.assign(new EventEmitter(),{worldIdentity:'world-a',game:{dimension:'overworld'},inventory:{items:()=>[]}}),
-        blocked_actions:[],self_prompter:{handleUserPromptedCmd:()=>{}},
+        blocked_actions:[],
         actions:{stop:()=>{stops++;return Promise.resolve();},currentActionLabel:''},
         history:{getHistory:()=>structuredClone(history),add:(name,content)=>{history.push({role:name==='system'?'system':'assistant',content});return Promise.resolve();},save:()=>{saved.push(1);return Promise.resolve();}},
         routeResponse:(source,text)=>{said.push([source,text]);return Promise.resolve();},
@@ -67,6 +68,36 @@ test('a plain stop cancels immediately without invoking the Brain or an optional
     const {system,agent,counts,said}=setup(t);
     agent.decisions={enabled:true,triage:()=>{throw new Error('Stop must bypass classification');}};
     await system.handleMessage('Player','stop');assert.equal(counts().brainCalls,0);assert.equal(counts().stops,1);assert.equal(said[0][1],'Stopped.');
+});
+test('a follow that was stopped is not taken up again when the bot is idle',async t=>{
+    // What a player says, and what the Brain does in answer to a longer message.
+    const ways={plain:['stop',[]],'the Brain':['Never mind that now, thanks.',[turn(call('stopTask'),call('say',{message:'Stopped.'}))]],
+        'a new job':['Mine iron instead',[turn(call('directTask',{objective:'Mine iron',replace:true}))]]};
+    for(const [way,[message,brain]] of Object.entries(ways)) {
+        const {system,agent,said}=setup(t,brain,[turn(call('taskDone',{summary:'Mined'}))]);
+        Object.assign(agent,{clearBotLogs:()=>{},requestInterrupt:()=>{}});agent.actions=new ActionManager(agent);
+        agent.self_prompter={handleUserPromptedCmd:()=>{},isActive:()=>false};
+        let follows=0;
+        system.task.performTask=()=>agent.actions.runAction('action:followPlayer',()=>{follows++;return new Promise(()=>{});},{resume:true}).then(()=>({work_done:false}));
+        await system.startDirective({objective:'Follow the player'},'Player');await settle();assert.equal(follows,1);
+        delete system.task.performTask;
+        await system.handleMessage('Player',message);await system.activeTask;
+        agent.actions.resumeAction();await settle();
+        assert.equal(follows,1,`stopped by ${way}`);
+        if(way!=='a new job') assert.deepEqual(said.map(s=>s[1]),['Stopped.']);
+    }
+});
+test('after the Brain stops a task, a note does not bring back an older one, and the next starts without the old notes',async t=>{
+    const {system}=setup(t);const started=[];let finish;
+    system.task.performTask=objective=>{started.push(objective);return new Promise(resolve=>{finish=resolve;});};
+    await system.startDirective({objective:'Gather wood'},'Player');finish({work_done:true});await system.activeTask;
+    await system.startDirective({objective:'Mine iron'},'Player');
+    await system.apply(call('injectNote',{note:'Use the stone pickaxe'}),'Player');
+    await system.apply(call('stopTask'),'Player');finish({work_done:false});await system.activeTask;
+    assert.deepEqual([system.lastDirective.objective,system.lastDirective.outcome],['Mine iron','stopped']);
+    assert.deepEqual(system.queue.drain(),[]);
+    await system.apply(call('injectNote',{note:'The player is at the spawn'}),'Player');
+    assert.deepEqual(started,['Gather wood','Mine iron']);
 });
 test('decision triage ignores confident unrelated chat and uncertainty falls back to Brain',async t=>{
     const {system,agent,counts}=setup(t,[turn(call('wait'))]);
@@ -127,6 +158,33 @@ test('an RP completion generated before stop is never delivered afterwards',asyn
     await system.handleMessage('Player','stop');finish('Old completion.');await pending;
     assert.deepEqual(said.map(s=>s[1]),['Stopped.']);
 });
+test('a Brain that only stops the task is asked what comes next, so a change of mind gets its new job',async t=>{
+    const {system,counts}=setup(t,[turn(call('stopTask'),call('removeGoal',{name:'stone'})),turn(call('directTask',{objective:'Craft a chest'}))]);
+    const started=[];let finish;
+    system.task.performTask=objective=>{started.push(objective);return new Promise(resolve=>{finish=resolve;});};
+    const cancel=system.task.cancelTask.bind(system.task);
+    system.task.cancelTask=()=>{cancel();finish({work_done:false});};
+    system.brain.goals.addGoal('stone','Mine sixty stone');
+    await system.startDirective({objective:'Mine sixty stone'},'Player');
+    await system.handleMessage('Player','Forget the stone. Craft a chest.');
+    assert.deepEqual(started,['Mine sixty stone','Craft a chest']);
+    assert.equal(system.currentDirective.objective,'Craft a chest');assert.equal(counts().brainCalls,2);
+});
+test('a Brain that stops the task and answers the player in one reply is not asked again',async t=>{
+    const {system,said,counts}=setup(t,[turn(call('stopTask'),call('say',{message:'Stopped mining.'}))]);
+    system.task.performTask=()=>new Promise(()=>{});
+    await system.startDirective({objective:'Mine sixty stone'},'Player');
+    await system.handleMessage('Player','That is enough stone, thanks.');
+    assert.equal(system.currentDirective,null);assert.equal(counts().brainCalls,1);assert.deepEqual(said.map(s=>s[1]),['Stopped mining.']);
+});
+test('a Task that calls stop while working its job goes on with the job',async t=>{
+    const {system,agent,counts}=setup(t,[turn(call('directTask',{objective:'Cancel the mining. Craft a chest.'}))],
+        [turn(call('stop')),turn(call('taskDone',{summary:'Crafted a chest'}))]);
+    Object.assign(agent,{clearBotLogs:()=>{}});agent.actions.cancelResume=()=>{};
+    agent.self_prompter={handleUserPromptedCmd:()=>{},isActive:()=>false};
+    await system.handleMessage('Player','Forget the stone. Craft a chest.');await system.activeTask;
+    assert.equal(system.lastDirective.outcome,'done');assert.deepEqual(counts(),{brainCalls:1,taskCalls:2,stops:1});
+});
 test('near-identical instructions become context while a task is running',async t=>{
     const {system,agent}=setup(t);let finish;
     system.task.performTask=()=>new Promise(resolve=>{finish=resolve;});
@@ -152,7 +210,6 @@ test('state saves atomically and restores durable goals, notes and same-world lo
     const {system,agent}=setup(t);const dir=mkdtempSync(path.join(tmpdir(),'ce-history-'));
     t.after(()=>rmSync(dir,{recursive:true,force:true}));
     agent.memory_bank={getJson:()=>({home:[1,64,2]}),loadJson:value=>{agent.restored=value;}};
-    agent.self_prompter={state:'stopped',isStopped:()=>true};
     const history=new History(agent);history.memory_fp=path.join(dir,'memory.json');agent.history=history;
     system.brain.goals.addGoal('iron tools');system.rp.playerNotes.Player='Likes brief replies.';
     await history.save();const data=JSON.parse(readFileSync(history.memory_fp));
@@ -176,7 +233,6 @@ test('Brain receives recent conversation restored from memory before it has been
     const {system, agent} = setup(t);
     const dir = mkdtempSync(path.join(tmpdir(), 'ce-brain-memory-'));
     t.after(() => rmSync(dir, {recursive: true, force: true}));
-    agent.self_prompter = {state: 'stopped', isStopped: () => true};
     const history = new History(agent);
     history.memory_fp = path.join(dir, 'memory.json');
     agent.history = history;

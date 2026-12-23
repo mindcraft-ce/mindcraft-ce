@@ -113,7 +113,7 @@ test('with prompt caching off, the fresh block still comes after the conversatio
 
 function prompter(model, extraSettings = {}) {
     setSettings({base_profile: 'assistant', num_examples: 0, blocked_actions: [], ...extraSettings});
-    const agent = {name: 'TestBot', history: {memory: 'MEMORY TEXT'}, blocked_actions: [], self_prompter: {isStopped: () => true}};
+    const agent = {name: 'TestBot', history: {memory: 'MEMORY TEXT'}, blocked_actions: []};
     const p = new Prompter(agent, {name: 'TestBot', model: 'ollama/test', cooldown: 0, use_function_calling: false,
         conversing: 'RULES\nSummarized memory: $MEMORY\n$EXAMPLES\nBegin:'});
     p.chat_model = model;
@@ -143,7 +143,7 @@ test('the prompter lays out every model\'s text request the same way: the changi
 
 test('on the tool path, Claude gets the memory summary with the fresh state, not in the system prompt', async () => {
     setSettings({base_profile: 'assistant', num_examples: 0, blocked_actions: []});
-    const agent = {name: 'TestBot', history: {memory: 'MEMORY TEXT'}, blocked_actions: [], self_prompter: {isStopped: () => true}};
+    const agent = {name: 'TestBot', history: {memory: 'MEMORY TEXT'}, blocked_actions: []};
     const p = new Prompter(agent, {name: 'TestBot', model: 'ollama/test', cooldown: 0});
     p._saveLog = () => Promise.resolve();
     const packs = [];
