@@ -19,11 +19,11 @@ player can still type them in chat.
 - Numbers and `true`/`false` are written bare: `!stay(30)`, `!followPlayer("Steve", 3, 60)`.
 - One command per message. Anything after it — extra commands, comments, prose —
   is ignored for that turn.
-- A command whose only argument is a string also accepts it bare:
-  `!recall home` works the same as `!recall("home")`. The bare argument runs to
-  the end of its line, so for those commands trailing prose is part of the
-  argument, not ignored: `!newAction go collect iron` makes the whole rest of
-  the line the goal.
+- A command whose first argument is a string, and whose other arguments are all
+  optional, also takes them without quotes or parentheses: `!rememberHere home`
+  works the same as `!rememberHere("home")`, and `!attack zombie 3` the same as
+  `!attack("zombie", 3)`. This form is only read where the command starts a line
+  or a sentence, and it runs to the end of the line, so put nothing else after it.
 
 If the arguments do not fit, the bot says so rather than guessing:
 
@@ -43,8 +43,9 @@ Some commands are optional and off by default — for example the map commands
 (`!topography`, `!overview`, `!flatAreas`, `!shoreline`, `!landforms`,
 `!area_composition`, `!bridgeSpan`, `!mapRecall`) need the
 [Cartography](cartography.md) service, and the building and block-state tools
-need [building tools](block-state-tools.md) enabled. `!help` only shows what
-this bot can actually use.
+need [building tools](block-state-tools.md) enabled. `!recall`, `!places` and
+`!namePlace` need [world memory](world-memory.md). `!help` only shows what this
+bot can actually use.
 
 ## A few examples
 
@@ -56,7 +57,7 @@ this bot can actually use.
 !searchForBlock("oak_log", 64) find and walk to the nearest oak log
 !getCraftingPlan("stick")      how to make sticks from what you have
 !goToPlayer("Steve", 3)        walk to within 3 blocks of a player
-!newAction("collect iron")     start a goal (needs coding enabled)
+!newAction("build a hut")      write and run code for a task (needs allow_insecure_coding)
 ```
 
 The complete, always-current list is `!help`; this page explains how to call
