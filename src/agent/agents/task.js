@@ -69,12 +69,12 @@ export class TaskAgent {
                 const definitions=available.filter(t=>!this.allowedTools||this.allowedTools.has(t.function.name)||!isToolAction(this.agent,t.function.name));
                 if(!conversation) definitions.push(...controls);
                 narrator.startThinking();
-                const [text,calls]=conversation
+                const [text,calls,reasoning]=conversation
                     ?await this.agent.prompter.promptTools(history,definitions)
                     :await this.agent.prompter.requestTools(history,prompt,definitions,null,this.model||this.agent.prompter.task_model||this.agent.prompter.chat_model,'task',{fresh:this.fresh||[]});
                 narrator.endThinking();
                 if(this.cancelJob||shouldInterrupt()) break;
-                history.push(toolCallMessage(text,calls));
+                history.push(toolCallMessage(text,calls,reasoning));
                 const parsed=parseObject(text),visible=chatText(text);
                 const recorded=[text,...calls.map(c=>`Tool call ${c.name}: ${JSON.stringify(c.arguments)}`)].filter(Boolean).join('\n');
                 if(recorded) await this.agent.history?.add(this.agent.name,recorded);

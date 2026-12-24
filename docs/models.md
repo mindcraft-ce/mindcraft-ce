@@ -43,6 +43,12 @@ The default profile can use the [Andy API](https://docs.mindcraft-ce.com/andy/) 
 
 For the open Andy models to run locally, see [Andy models](andy.md).
 
+## DeepSeek
+
+DeepSeek's own API. With no model named the bot asks for `deepseek-flash`; `deepseek-v4-pro` is its larger one. Both
+think before they answer unless told otherwise, which costs output tokens and time on every request:
+`"params": { "thinking": { "type": "disabled" } }` turns it off, and `"params": { "reasoning_effort": "low" }` shortens it.
+
 ## Model objects
 
 A `model` can be an object with an `api`, and optionally `model`, `url` and `params`. Each role can use a different model:
