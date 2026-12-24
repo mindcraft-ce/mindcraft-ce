@@ -594,6 +594,34 @@ test('a hut that appeared is tagged as built by someone, the rows above its firs
     assert.equal(memory.cells.tagOf(0, 0, 0), null, 'the floor it always stood on is nobody\'s doing');
 });
 
+test('a hut whose upper rows come into view a look before its first one is counted and tagged whole', () => {
+    const { world, memory, lookAround, now, notes } = setup();
+    lookAround();
+    now.advance(3_600_000);
+    // A row of stone right in front of the hut hides its lowest row, and is taken away as the bot looks on.
+    world.fill('oak_planks', [6, 1, -2], [10, 3, 2]);
+    world.fill('stone', [5, 1, -6], [5, 1, 6]);
+    lookAround();
+    assert.equal(memory.cells.read(6, 2, 0), 'oak_planks', 'the scene: the row above is in view');
+    assert.equal(memory.cells.read(6, 1, 0), 'air', 'the scene: the lowest row is not');
+    world.fill('air', [5, 1, -6], [5, 1, 6]);
+    now.advance(500);
+    lookAround();
+    assert.equal(memory.cells.tagOf(6, 1, 0), 'built', 'the row on ground it had seen');
+    assert.equal(memory.cells.tagOf(6, 3, 0), 'built', 'and the wall above it');
+    assert.match(notes().join(' '), /oak_planks 15\b/, 'the face it sees, three rows of five');
+});
+
+test('a block that appears beside ground first seen long before says nothing of that ground', () => {
+    const { world, memory, lookAround, now } = setup(w => w.fill('oak_planks', [6, 1, -2], [10, 3, 2]));
+    lookAround();
+    now.advance(3_600_000);
+    world.set('oak_planks', 5, 1, 0);
+    lookAround();
+    assert.equal(memory.cells.tagOf(5, 1, 0), 'built');
+    assert.equal(memory.cells.tagOf(6, 1, 0), null, 'the planks it stands against were there before');
+});
+
 test('a dirt wall put up while the bot watched is tagged built, its own blocks are not', () => {
     const { world, bot, memory, lookAround } = setup();
     lookAround();

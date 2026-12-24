@@ -28,6 +28,7 @@ import { createNoticing, herdsIn, nearKey } from './noticing.js';
 
 const TAU = 2 * Math.PI;
 const WATCHING_MS = 60_000; // a cell seen this recently was being watched: a change to it is no surprise
+const SAME_SIGHT_MS = 2000;  // looks this close together show one sight coming into view, such as a wall from its top down
 
 /**
  * @param {object} options
@@ -129,6 +130,7 @@ export function createRecorder({ bot, memory, perception = null, now = Date.now,
     let eye = null;                 // where the current look is from
     let feet = { x: 0, y: 0, z: 0 };
     let pass = null;                // the look-around in progress
+    let earlierLooks = [];          // the looks that ended just before it, with what each saw for the first time
     let lastPassEye = null;
     let lastPassFacing = null;      // the screen the last look-around began with, under a narrowed view
     let worldChanged = true;        // a block changed nearby since the last look began
@@ -258,8 +260,9 @@ export function createRecorder({ bot, memory, perception = null, now = Date.now,
         feet = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
         const minY = bot.game?.minY ?? -64;
         const maxY = minY + (bot.game?.height ?? 384) - 1;
+        earlierLooks = earlierLooks.filter(({ ended }) => now() - ended <= SAME_SIGHT_MS);
         pass = { sections: sectionsInRange(feet, radius, minY, maxY), next: 0, queue: [], cube: null, minY,
-            crumb: trail.current, fresh: new Map(), appeared: [], built: [], facing: looking.screen, feet };
+            crumb: trail.current, fresh: new Map(), earlier: earlierLooks, appeared: [], built: [], facing: looking.screen, feet };
         lastPassEye = eye;
         lastPassFacing = looking.screen;
         worldChanged = false;
@@ -327,6 +330,7 @@ export function createRecorder({ bot, memory, perception = null, now = Date.now,
     // moved on, and is forgotten; one whose spot can't be seen from here is left as it was remembered.
     function finishPass() {
         noticing.spreadAppeared(pass);
+        if (pass.fresh.size) earlierLooks.push({ fresh: pass.fresh, feet: pass.feet, ended: now() });
         const animals = [];
         for (const entity of perception.entities()) {
             if (isHerdAnimal(entity.name) && entity.position) animals.push(entity);
