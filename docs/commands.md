@@ -44,8 +44,9 @@ Some commands are optional and off by default — for example the map commands
 `!area_composition`, `!bridgeSpan`, `!mapRecall`) need the
 [Cartography](cartography.md) service, and the building and block-state tools
 need [building tools](block-state-tools.md) enabled. `!recall`, `!places` and
-`!namePlace` need [world memory](world-memory.md). `!help` only shows what this
-bot can actually use.
+`!namePlace` need [world memory](world-memory.md), and `!lookAtPlayer` and
+`!lookAtPosition` need `allow_vision`. `!help` only shows what this bot can
+actually use.
 
 ## A few examples
 

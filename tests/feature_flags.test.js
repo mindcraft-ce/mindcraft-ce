@@ -9,6 +9,7 @@ import SearchSkills from '../src/agent/commands/tools/searchSkills.js';
 import { setSettings } from '../src/agent/settings.js';
 import { sendToolRequest } from '../src/models/_tool_request.js';
 import { visionSettings } from '../src/agent/vision/vision_settings.js';
+import { withVision } from './helpers/vision.js';
 
 // With both switches off, commands and the original extra tools keep the
 // definitions they had before native vision and building tools existed.
@@ -18,7 +19,7 @@ function baselineDefinitions(agent, allowCode) {
     const enabled = name => (allowCode || !code.has(name)) &&
         (['stop', 'stats', 'inventory', 'goal'].includes(name) || !blocked.has(name));
     const types = {int:'integer', float:'number', BlockName:'string', ItemName:'string', BlockOrItemName:'string'};
-    const result = getCommands().filter(c => enabled(c.name.slice(1)) && !isCommandHidden(agent, c.name.slice(1))).map(c => ({
+    const result = getCommands(agent).filter(c => enabled(c.name.slice(1)) && !isCommandHidden(agent, c.name.slice(1))).map(c => ({
         type:'function', function:{name:c.name.slice(1),description:c.description,parameters:{type:'object',
             properties:Object.fromEntries(Object.entries(c.params || {}).map(([k,p]) => [k,{type:types[p.type] || p.type,description:p.description}])),
             required:Object.keys(c.params || {}).filter(k => !c.params[k].optional),additionalProperties:false}},
@@ -35,7 +36,8 @@ function baselineDefinitions(agent, allowCode) {
 test('disabled features preserve every original tool name, description and schema', () => {
     for (const allowCode of [false,true]) for (const blocked_actions of [[],['!placeBlockAt','!goToCoordinates','!inventory']]) {
         setSettings({allow_insecure_coding:allowCode,allow_vision:true,native_vision:false,building_tools:false});
-        const agent = {prompter:{profile:{}},blocked_actions};
+        const agent = withVision({prompter:{profile:{}},blocked_actions});
+        assert.ok(getToolDefinitions(agent).some(t => t.function.name === 'lookAtPlayer'), 'the look commands among them');
         assert.deepEqual(getToolDefinitions(agent),baselineDefinitions(agent,allowCode));
     }
 });
@@ -43,7 +45,7 @@ test('disabled features preserve every original tool name, description and schem
 for (const nativeVision of [false,true]) for (const buildingTools of [false,true]) {
     test(`independent feature switches: vision=${nativeVision}, building=${buildingTools}`, async () => {
         setSettings({allow_vision:true,native_vision:nativeVision,building_tools:buildingTools});
-        const definitions = getToolDefinitions({});
+        const definitions = getToolDefinitions(withVision());
         const names = definitions.map(t => t.function.name);
         for (const name of ['observePosition','observeFrom','observePlayer']) assert.equal(names.includes(name),nativeVision);
         for (const name of ['inspectBlock','inspectBlocks','inspectBuilding','walkToCoordinates']) assert.equal(names.includes(name),buildingTools);

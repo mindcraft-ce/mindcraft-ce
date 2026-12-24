@@ -10,7 +10,8 @@ import pf from 'mineflayer-pathfinder';
 import { setSettings } from '../../src/agent/settings.js';
 import { executeTool } from '../../src/agent/commands/tool_registry.js';
 import { ActionManager } from '../../src/agent/action_manager.js';
-import { VisionInterpreter } from '../../src/agent/vision/vision_interpreter.js';
+import { runAlone } from '../../src/agent/framework/index.js';
+import { vision } from '../../src/agent/vision/index.js';
 import { Qwen } from '../../src/models/qwen.js';
 import { Prompter } from '../../src/models/prompter.js';
 
@@ -20,7 +21,6 @@ const bot = mineflayer.createBot({host:option('host') || '127.0.0.1',port:Number
     username:option('username') || 'VisionSmoke',auth:option('auth') || 'offline',version:option('version') || '1.21.4'});
 const timeout = setTimeout(() => { console.error(JSON.stringify({status:'failed',reason:'live smoke timed out'}));process.exit(1); },180000);
 const report = (step,details) => console.log(JSON.stringify({step,...details}));
-let interpreter;
 try {
     await once(bot,'spawn');
     bot.loadPlugin(pf.pathfinder);
@@ -48,7 +48,8 @@ try {
         assert.equal(result.status,'ok',result.text);
         report('physical_walk',{status:'passed'});
     } else report('physical_walk',{status:'skipped',reason:'no safe neighboring cell'});
-    interpreter=agent.vision_interpreter=new VisionInterpreter(agent,true);
+    // The vision module makes the camera, as it does for an agent: at once, the bot being in the world.
+    runAlone(vision,agent);
     const shot=await executeTool(agent,'observePosition',{});
     assert.equal(shot.status,'ok',shot.text);
     const data=await readFile(shot.attachments[0].path);

@@ -12,6 +12,7 @@ import { inspectBlock, inspectBlocks, inspectBuilding } from './tools/block_stat
 import StatefulPlaceBlockAt from './tools/stateful_place_block.js';
 import WalkToCoordinates from './tools/walk_to_coordinates.js';
 import { visionSettings } from '../vision/vision_settings.js';
+import { visionOf } from '../vision/points.js';
 
 const extras = [new PlaceBlockAt(), new ExecuteCode(), new GenerateAugment(), new SearchSkills()];
 const buildingExtras = [new StatefulPlaceBlockAt(), new WalkToCoordinates(), inspectBlock, inspectBlocks, inspectBuilding, ...extras.slice(1)];
@@ -19,8 +20,11 @@ const codeTools = new Set(['newAction', 'executeCode', 'generateAugment']);
 const unblockable = new Set(['stop', 'stats', 'inventory', 'goal']);
 const types = { int: 'integer', float: 'number', BlockName: 'string', ItemName: 'string', BlockOrItemName: 'string' };
 
+/** Whether a command only answers that it is disabled: it runs code the model writes, and `allow_insecure_coding` is off. */
+export const needsGeneratedCode = name => codeTools.has(name.replace(/^!/, '')) && !settings.allow_insecure_coding;
+
 function enabled(agent, name) {
-    if (codeTools.has(name) && !settings.allow_insecure_coding) return false;
+    if (needsGeneratedCode(name)) return false;
     if (['observeFrom','walkToCoordinates'].includes(name) && (agent?.blocked_actions || settings.blocked_actions || []).some(blocked => blocked.replace(/^!/, '') === 'goToCoordinates')) return false;
     return unblockable.has(name) || !(agent?.blocked_actions || settings.blocked_actions || [])
         .some(blocked => blocked.replace(/^!/, '') === name);
@@ -33,7 +37,7 @@ function availableTools(agent) {
     for (const command of getCommands(agent)) {
         const name = command.name.slice(1);
         // Native observation replaces the legacy look tools only while its camera works.
-        const nativeCamera = nativeVision && !agent?.vision_interpreter?.cameraError;
+        const nativeCamera = nativeVision && !visionOf(agent)?.cameraError;
         if ((nativeCamera && ['lookAtPlayer','lookAtPosition'].includes(name)) || !enabled(agent, name) || isCommandHidden(agent, name)) continue;
         const properties = Object.fromEntries(Object.entries(command.params || {}).map(([key, param]) => [key, {
             type: types[param.type] || param.type, description: param.description,

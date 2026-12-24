@@ -1,6 +1,6 @@
 import { readFileSync, mkdirSync, writeFileSync} from 'fs';
 import { Examples } from '../utils/examples.js';
-import { getCommandDocs } from '../agent/commands/index.js';
+import { commandExists, containsCommand, getCommandDocs, isCommandHidden } from '../agent/commands/index.js';
 import { SkillLibrary } from "../agent/library/skill_library.js";
 import { stringifyTurns } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
@@ -11,7 +11,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { selectAPI, createModel } from './_model_map.js';
 import { sendToolRequest, supportsNativeTools, compactBuildingInspections } from './_tool_request.js';
-import { getToolDefinitions } from '../agent/commands/tool_registry.js';
+import { getToolDefinitions, needsGeneratedCode } from '../agent/commands/tool_registry.js';
 import { responseFormatSchema } from './_response_format.js';
 import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
@@ -287,9 +287,19 @@ export class Prompter {
         return this.profile.modes;
     }
 
+    /** The first command an example chat shows that the agent can't use, or null: the example would teach the model to call it. */
+    missingCommand(example) {
+        for (const turn of example ?? []) {
+            const command = turn?.role === 'assistant' && typeof turn.content === 'string' ? containsCommand(turn.content) : null;
+            if (command && (!commandExists(command, this.agent) || isCommandHidden(this.agent, command) || needsGeneratedCode(command)))
+                return command;
+        }
+        return null;
+    }
+
     async initExamples() {
         try {
-            this.convo_examples = new Examples(this.embedding_model, settings.num_examples);
+            this.convo_examples = new Examples(this.embedding_model, settings.num_examples, example => this.missingCommand(example));
             this.coding_examples = new Examples(this.embedding_model, settings.num_examples);
             
             // Wait for both examples to load before proceeding

@@ -2,10 +2,18 @@ import { cosineSimilarity, isValidEmbedding } from './math.js';
 import { stringifyTurns, wordOverlapScore } from './text.js';
 
 export class Examples {
-    constructor(model = null, select_num = 2) {
+    /**
+     * @param {object|null} model - the embedding model that ranks them; null for word overlap.
+     * @param {number} select_num - how many to give at a time.
+     * @param {(example: object[]) => string|null} lacks - what an example needs that is not there (a command), or
+     *     null when it may be given. Asked each time some are chosen, so another takes the place of one that may not.
+     */
+    constructor(model = null, select_num = 2, lacks = () => null) {
         this.examples = [];
         this.model = model ?? null;
         this.select_num = select_num;
+        this.lacks = lacks;
+        this.reported = false;
         this.embeddings = {};
     }
 
@@ -82,7 +90,7 @@ export class Examples {
             return isValidEmbedding(vec) && vec.length === embedding.length;
         });
 
-        const ranked = [...this.examples];
+        const ranked = this.usable();
         if (canUseEmbeddings) {
             ranked.sort((a, b) =>
                 cosineSimilarity(embedding, this.embeddings[this.turnsToText(b)]) -
@@ -96,6 +104,20 @@ export class Examples {
         }
         const selected = ranked.slice(0, this.select_num);
         return JSON.parse(JSON.stringify(selected)); // deep copy
+    }
+
+    /** The examples that may be given now. The first time, says which are left out and for want of what. */
+    usable() {
+        const left_out = [];
+        const usable = this.examples.filter(example => {
+            const missing = this.lacks(example);
+            if (missing) left_out.push(`  ${missing}: "${String(example[0]?.content ?? '').slice(0, 80)}"`);
+            return !missing;
+        });
+        if (left_out.length > 0 && !this.reported)
+            console.warn(`Example chats left out, for commands this agent doesn't have or can't use:\n${left_out.join('\n')}`);
+        this.reported = true;
+        return usable;
     }
 
     async createExampleMessage(turns) {

@@ -7,6 +7,7 @@ import settings from './settings.js';
 import { createKernel, followBot, kernelOf, loadExtraModules } from './framework/index.js';
 import { scopeOf } from './scope/scope.js';
 import selfPrompting from './self_prompting/index.js';
+import vision from './vision/index.js';
 import worldMemory from './memory/index.js';
 import fairPlay from './fairplay/index.js';
 
@@ -14,6 +15,8 @@ import fairPlay from './fairplay/index.js';
 export const MODULES = Object.freeze([
     // The agent's goal (`!goal`): it prompts itself toward it while idle. Always on.
     selfPrompting,
+    // The camera (`allow_vision`), while fair play does not limit sight.
+    vision,
     // The bot remembers what it has seen (`world_memory`).
     worldMemory,
     // Every world search answers only from what the bot can see (`fair_play`).

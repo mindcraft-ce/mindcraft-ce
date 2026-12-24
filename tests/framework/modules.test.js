@@ -13,10 +13,10 @@ import { createKernel, kernelOf } from '../../src/agent/framework/index.js';
 
 const quiet = { log() {}, warn() {}, error() {} };
 /** Settings with every module off. */
-const ALL_OFF = { fair_play: 'off', world_memory: false };
+const ALL_OFF = { fair_play: 'off', world_memory: false, allow_vision: false };
 
 test('the modules are listed in the order they are set up in', () => {
-    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'world_memory', 'fair_play']);
+    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'vision', 'world_memory', 'fair_play']);
     for (const module of MODULES) assert.ok(Object.isFrozen(module) && module.about, `${module.name} is a checked manifest that says what it does`);
 });
 
@@ -27,8 +27,11 @@ test('each module is off until its setting turns it on, but for the ones every a
     assert.deepEqual(on({}), ['self_prompting']);
     assert.deepEqual(on({ ...ALL_OFF, world_memory: true }), ['self_prompting', 'world_memory']);
     assert.deepEqual(on({ ...ALL_OFF, fair_play: 'strict' }), ['self_prompting', 'fair_play']);
+    assert.deepEqual(on({ ...ALL_OFF, allow_vision: true }), ['self_prompting', 'vision']);
+    // The camera draws dark places lit, so fair play's limit on sight turns it off.
+    assert.deepEqual(on({ allow_vision: true, fair_play: 'strict' }), ['self_prompting', 'fair_play']);
     // A profile can turn a module on or off for its own agent.
-    const [, worldMemory, fairPlay] = MODULES;
+    const [, , worldMemory, fairPlay] = MODULES;
     assert.equal(fairPlay.enabled({ fair_play: 'off' }, { fair_play: 'strict' }), true);
     assert.equal(fairPlay.enabled({ fair_play: 'strict' }, { fair_play: 'off' }), false);
     assert.equal(worldMemory.enabled({ world_memory: false }, { world_memory: true }), true);
