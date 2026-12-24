@@ -22,13 +22,14 @@ export function getNearestFreeSpace(bot, size=1, distance=8) {
         maxDistance: distance,
         count: 1000
     });
-    // The air the bot's own body is in isn't free: a block put there would go where the bot stands.
-    const feet = bot.entity.position;
-    const halfWidth = (bot.entity.width ?? 0.6) / 2;
-    const height = bot.entity.height ?? 1.8;
-    const bodyTakes = cell => cell.x + 1 > feet.x - halfWidth && cell.x < feet.x + halfWidth
-        && cell.z + 1 > feet.z - halfWidth && cell.z < feet.z + halfWidth
-        && cell.y + 1 > feet.y && cell.y < feet.y + height;
+    // The air a body is in isn't free, the bot's own or that of anyone else it knows is there: the server puts no
+    // block where a player, a mob or a boat is. A block can go where only a dropped item, an orb or an arrow is.
+    const bodies = [bot.entity, ...worldQueries(bot).entities(bot).filter(entity =>
+        entity.type !== 'projectile' && entity.name !== 'item' && entity.name !== 'experience_orb')];
+    const taken = cell => bodies.some(({ position: feet, width = 0.6, height = 1.8 }) =>
+        cell.x + 1 > feet.x - width / 2 && cell.x < feet.x + width / 2
+        && cell.z + 1 > feet.z - width / 2 && cell.z < feet.z + width / 2
+        && cell.y + 1 > feet.y && cell.y < feet.y + height);
     for (let i = 0; i < empty_pos.length; i++) {
         let empty = true;
         for (let x = 0; x < size; x++) {
@@ -36,7 +37,7 @@ export function getNearestFreeSpace(bot, size=1, distance=8) {
                 let top = worldQueries(bot).blockAt(bot, empty_pos[i].offset(x, 0, z));
                 let bottom = worldQueries(bot).blockAt(bot, empty_pos[i].offset(x, -1, z));
                 if (!top || top.name !== 'air' || !bottom || bottom.drops.length == 0 || !bottom.diggable
-                    || bodyTakes(empty_pos[i].offset(x, 0, z))) {
+                    || taken(empty_pos[i].offset(x, 0, z))) {
                     empty = false;
                     break;
                 }
