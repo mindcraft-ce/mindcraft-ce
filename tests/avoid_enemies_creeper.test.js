@@ -10,7 +10,7 @@ import * as skills from '../src/agent/library/skills.js';
 // A bot with only what avoidEnemies touches, at the origin with one mob 2 blocks away that never leaves.
 // It stops itself after the second time it is told where to walk, so the skill runs one full round.
 function botNear(name) {
-    const mob = { name, type: 'hostile', position: new Vec3(2, 64, 0) };
+    const mob = { id: 1, name, type: 'hostile', position: new Vec3(2, 64, 0) };
     const hits = [];
     let goals = 0;
     const bot = {

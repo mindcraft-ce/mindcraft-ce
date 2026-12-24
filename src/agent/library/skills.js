@@ -1824,21 +1824,48 @@ export async function attackEntity(bot, entity, kill=true) {
     let pos = entity.position;
     await equipHighestAttack(bot);
 
+    // The mob as the bot knows it now, by id: a provider may hand out a stand-in for one out of view, which stays
+    // where the mob was last seen.
+    const asKnown = () => world.getNearbyEntities(bot, attackRange(bot)).find(e => e.id === entity.id);
+    // Whether the bot knows of the mob (null when it doesn't), and if so whether it is the live mob in view
+    // (true) or a stand-in for one that just slipped out of view (false).
+    const inView = () => {
+        const known = asKnown();
+        return known === undefined ? null : known === bot.entities[entity.id];
+    };
+
     if (!kill) {
-        const inReach = () => bot.entity.position.distanceTo(entity.position) <= 5;
-        if (!inReach()) {
+        const known = asKnown();
+        const from_record = known !== undefined && (known !== entity || !inView());
+        const last_seen = headPoint(known ?? entity);
+        const inReach = mob => bot.entity.position.distanceTo(mob.position) <= 5;
+        if (!inReach(entity)) {
             console.log('moving to mob...');
             await goToPosition(bot, pos.x, pos.y, pos.z);
             if (bot.interrupt_code) return false;
-            // Judged by the reach, not by how the walk ended: the mob moves too, nearer or away. A swing from out of
-            // reach does nothing.
-            if (!inReach()) {
-                log(bot, `Could not get close enough to the ${entity.name} to hit it.`);
+        }
+        let mob = entity;
+        if (from_record) {
+            // The bot knows only where the mob was. It looks there, and hits the mob itself once that is in view.
+            if (!inView()) {
+                const now = asKnown();
+                await bot.lookAt(now ? headPoint(now) : last_seen, true);
+                if (bot.interrupt_code) return false;
+            }
+            if (!inView()) {
+                log(bot, `Lost sight of ${entity.username || entity.name} before it could be hit.`);
                 return false;
             }
+            mob = asKnown();
+        }
+        // Judged by the reach, not by how the walk ended: the mob moves too, nearer or away. A swing from out of
+        // reach does nothing.
+        if (!inReach(mob)) {
+            log(bot, `Could not get close enough to the ${entity.name} to hit it.`);
+            return false;
         }
         console.log('attacking mob...');
-        await bot.attack(entity);
+        await bot.attack(mob);
         return true;
     }
 
@@ -1890,14 +1917,6 @@ export async function attackEntity(bot, entity, kill=true) {
         await equipHighestAttack(bot);
     }
 
-    // Whether the bot knows of the mob (null when it doesn't), and if so whether it is the live mob in view
-    // (true) or a stand-in for one that just slipped out of view (false). By id: a provider may hand out a
-    // stand-in.
-    const asKnown = () => world.getNearbyEntities(bot, attackRange(bot)).find(e => e.id === entity.id);
-    const inView = () => {
-        const known = asKnown();
-        return known === undefined ? null : known === bot.entities[entity.id];
-    };
     let seen = inView() === true;
     bot.pvp.attack(entity);
     for (let now = inView(); now !== null; now = inView()) {
