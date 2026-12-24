@@ -43,6 +43,9 @@ export class AgentSystem {
         const goal=selfPrompterOf(this.agent);
         // Not waited for: the goal's loop ends once the turn it is in has seen that it is cancelled.
         if(!goal.isStopped()) goal.stop(false).catch(error=>console.warn('Goal stop:',error.message));
+        // Saved at once: the last save, as the message came in, has the work and the goal still on, and a bot that
+        // crashed before the next one would take them up again.
+        try {await this.agent.history?.save?.();} catch(error) {console.warn('Stop not saved:',error.message);}
         await this.halt();
         await this.say(source,'Stopped.');
         return true;

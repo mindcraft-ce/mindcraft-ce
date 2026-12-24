@@ -97,9 +97,18 @@ test('a plain stop ends a goal the bot prompts itself with, active or waiting',a
         const goal=runAlone(selfPrompting,agent);t.after(()=>kernelOf(agent)?.dispose());
         if(waits) goal.setPromptPaused('build a house');else goal.start('build a house');
         await settle();assert.equal(goal.isStopped(),false);
+        // What a restart would find: the goal as it is when the history is saved.
+        const saved=[];agent.history.save=()=>{saved.push({goalStopped:goal.isStopped(),halted:counts().stops});return Promise.resolve();};
         await system.handleMessage('Player','stop');
         assert.equal(goal.isStopped(),true);assert.equal(counts().stops,1);
+        assert.deepEqual(saved,[{goalStopped:true,halted:0}],'saved as ended, before the halt, which can take a while');
     }
+});
+test('a stop that cannot be saved still halts the bot and is answered',async t=>{
+    const {system,agent,said,counts}=setup(t);t.mock.method(console,'warn',()=>{});
+    agent.history.save=()=>Promise.reject(new Error('disk full'));
+    await system.handleMessage('Player','stop');
+    assert.equal(counts().stops,1);assert.deepEqual(said.map(s=>s[1]),['Stopped.']);
 });
 test('after the Brain stops a task, a note does not bring back an older one, and the next starts without the old notes',async t=>{
     const {system}=setup(t);const started=[];let finish;
