@@ -2,6 +2,7 @@ import { toSinglePrompt } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
 import { HfInference } from "@huggingface/inference";
 import { BRAIN_DISCONNECTED, THOUGHT_TOO_HARD } from './failure_replies.js';
+import { thinkingUnfinished } from './thinking.js';
 
 export class HuggingFace {
   static prefix = 'huggingface';
@@ -52,20 +53,11 @@ export class HuggingFace {
         break;
       }
 
-      // If the model is DeepSeek-R1, check for mismatched <think> blocks.
-        const hasOpenTag = res.includes("<think>");
-        const hasCloseTag = res.includes("</think>");
-
-        // If there's a partial mismatch, warn and retry the entire request.
-        if ((hasOpenTag && !hasCloseTag)) {
-          console.warn("Partial <think> block detected. Re-generating...");
-          continue;
-        }
-
-        // If both tags are present, remove the <think> block entirely.
-        if (hasOpenTag && hasCloseTag) {
-          res = res.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-        }
+      // A reasoning model such as DeepSeek-R1 can stop in the middle of its thinking: ask the whole request again.
+      if (thinkingUnfinished(res)) {
+        console.warn("Partial <think> block detected. Re-generating...");
+        continue;
+      }
 
       finalRes = res;
       break; // Exit loop if we got a valid response.

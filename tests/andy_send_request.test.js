@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Andy } from '../src/models/andy.js';
+import { withoutThinking } from '../src/models/thinking.js';
 
 test('cancelling an in-flight Andy sendRequest propagates abort without retrying', async t => {
     const provider = new Andy('auto', 'https://andy.example.test');
@@ -45,7 +46,7 @@ test('cancelling Andy sendRequest during retry backoff aborts the wait immediate
     assert.equal(calls, 1);
 });
 
-test('Andy strips prefilled reasoning that closes with </think> without an opening <think> tag', async t => {
+test('Andy takes prefilled reasoning that closes with </think> without an opening <think> tag as finished', async t => {
     const provider = new Andy('auto', 'https://andy.example.test');
     t.mock.method(provider, 'send', () => Promise.resolve({
         choices: [{ message: { content: 'internal plan !newAction\n</think>\nHello Steve!' } }],
@@ -53,17 +54,17 @@ test('Andy strips prefilled reasoning that closes with </think> without an openi
     t.mock.method(console, 'log', () => {});
 
     const reply = await provider.sendRequest([{ role: 'user', content: 'hi' }], 'system');
-    assert.equal(reply, 'Hello Steve!');
+    assert.equal(withoutThinking(reply), 'Hello Steve!');
 
     const visionReply = await provider.sendVisionRequest(
         [{ role: 'user', content: 'what is ahead?' }],
         'describe view',
         Buffer.from('fake-jpeg')
     );
-    assert.equal(visionReply, 'Hello Steve!');
+    assert.equal(withoutThinking(visionReply), 'Hello Steve!');
 });
 
-test('Andy strips leading prefilled reasoning even when a full <think>...</think> block follows', async t => {
+test('Andy takes leading prefilled reasoning as finished when a full <think>...</think> block follows', async t => {
     const provider = new Andy('auto', 'https://andy.example.test');
     const replies = [
         'plan</think>Hi! <think>ok</think>',
@@ -77,17 +78,17 @@ test('Andy strips leading prefilled reasoning even when a full <think>...</think
     t.mock.method(console, 'log', () => {});
 
     const chatReply = await provider.sendRequest([{ role: 'user', content: 'hi' }], 'system');
-    assert.equal(chatReply, 'Hi!');
+    assert.equal(withoutThinking(chatReply), 'Hi!');
 
     const respondDecision = await provider.sendRequest([{ role: 'user', content: 'should respond?' }], 'system');
-    assert.equal(respondDecision, 'respond');
+    assert.equal(withoutThinking(respondDecision), 'respond');
 
     const visionReply = await provider.sendVisionRequest(
         [{ role: 'user', content: 'look' }],
         'describe view',
         Buffer.from('fake-jpeg')
     );
-    assert.equal(visionReply, 'An oak tree.');
+    assert.equal(withoutThinking(visionReply), 'An oak tree.');
 });
 
 test('Andy retries when leading prefilled reasoning is followed by an unclosed <think> tag', async t => {

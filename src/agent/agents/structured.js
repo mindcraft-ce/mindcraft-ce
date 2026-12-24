@@ -10,7 +10,7 @@ export function parseObject(text) {
 export function chatText(text) {
     const parsed = parseObject(text);
     if (parsed) return typeof parsed.chat_response === 'string' ? parsed.chat_response : '';
-    return String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    return String(text || '').trim();
 }
 
 export const functionTool = (name, description, properties = {}, required = Object.keys(properties)) => ({

@@ -19,6 +19,7 @@ import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_lay
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
 import { isFailureReply } from './failure_replies.js';
 import { selfPrompterOf } from '../agent/self_prompting/points.js';
+import { withoutThinking } from './thinking.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -494,7 +495,7 @@ export class Prompter {
             ? (vision.buildingTools ? compactBuildingInspections(structuredClone(messages), 0, {summaries:true}) : messages)
             : messages;
         await this._saveLog(prompt, loggedMessages, JSON.stringify({ text, calls }), 'tools');
-        return [text.includes('</think>') ? text.split('</think>').pop() : text, calls];
+        return [withoutThinking(text), calls];
     }
 
     async promptTools(messages, tools) {
@@ -541,7 +542,7 @@ export class Prompter {
         }
         if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0))
             throw new Error('Request cancelled');
-        return result;
+        return withoutThinking(result);
     }
 
     // A newer prompt supersedes an older one still being generated, and the older reply is dropped, so
@@ -571,6 +572,7 @@ export class Prompter {
                 }
                 console.log("Generated response:", generation);
                 await this._saveLog(system, request, generation, 'conversation');
+                generation = withoutThinking(generation);
 
             } catch (error) {
                 console.error('Error during message generation or file writing:', error);
@@ -586,11 +588,6 @@ export class Prompter {
             if (superseded()) {
                 console.warn(`${this.agent.name} received new message while generating, discarding old response.`);
                 return '';
-            }
-
-            if (generation?.includes('</think>')) {
-                const [_, afterThink] = generation.split('</think>');
-                generation = afterThink;
             }
 
             return generation;
@@ -615,7 +612,7 @@ export class Prompter {
         }
         finally { this.awaiting_coding = false; }
         await this._saveLog(system, request, resp, 'coding');
-        return resp;
+        return withoutThinking(resp);
     }
 
     async promptMemSaving(to_summarize) {
@@ -627,11 +624,7 @@ export class Prompter {
         // A provider answers a failed request with a failure reply, which is no summary: the caller keeps the
         // turns and tries again later.
         if (isFailureReply(resp)) throw new Error(`Memory summary request failed: ${resp}`);
-        if (resp?.includes('</think>')) {
-            const [_, afterThink] = resp.split('</think>');
-            resp = afterThink;
-        }
-        return resp;
+        return withoutThinking(resp);
     }
 
     async promptShouldRespondToBot(new_message) {
@@ -641,14 +634,14 @@ export class Prompter {
         messages.push({role: 'user', content: new_message});
         prompt = await this.replaceStrings(prompt, null, null, messages);
         let res = await this.usage.run('classifier', () => this.chat_model.sendRequest([], prompt));
-        return res.trim().toLowerCase() === 'respond';
+        return withoutThinking(res).trim().toLowerCase() === 'respond';
     }
 
     async promptVision(messages, imageBuffer) {
         await this.checkCooldown();
         let prompt = this.profile.image_analysis;
         prompt = await this.replaceStrings(prompt, messages);
-        return await this.usage.run('vision', () => this.vision_model.sendVisionRequest(messages, prompt, imageBuffer));
+        return withoutThinking(await this.usage.run('vision', () => this.vision_model.sendVisionRequest(messages, prompt, imageBuffer)));
     }
 
     async _saveLog(prompt, messages, generation, tag) {
