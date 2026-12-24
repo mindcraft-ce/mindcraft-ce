@@ -921,7 +921,7 @@ async function shootUntilDead(bot, entity, melee_range = 0, look_for_shot = true
 
 // ---- fighting archers ------------------------------------------------------------------------------------------
 
-const ARCHERS = ['skeleton', 'stray', 'bogged'];
+const ARCHERS = ['skeleton', 'stray', 'bogged', 'parched'];
 
 function headPoint(entity) {
     return entity.position.offset(0, (entity.height ?? 1.8) * 0.9, 0);
@@ -1407,7 +1407,7 @@ async function duelRounds(bot, wanted = null, stay = false) {
 
 // ---- melee fighting --------------------------------------------------------------------------------------------
 
-const RANGED_MOBS = ['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'];
+const RANGED_MOBS = ['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'];
 
 /** Milliseconds between swings that hit at full strength with what is held. */
 function swingCooldown(bot) {
@@ -1825,10 +1825,17 @@ export async function attackEntity(bot, entity, kill=true) {
     await equipHighestAttack(bot);
 
     if (!kill) {
-        if (bot.entity.position.distanceTo(pos) > 5) {
+        const inReach = () => bot.entity.position.distanceTo(entity.position) <= 5;
+        if (!inReach()) {
             console.log('moving to mob...');
-            // If the bot cannot reach the entity, attacking from here does nothing.
-            if (!await goToPosition(bot, pos.x, pos.y, pos.z)) return false;
+            await goToPosition(bot, pos.x, pos.y, pos.z);
+            if (bot.interrupt_code) return false;
+            // Judged by the reach, not by how the walk ended: the mob moves too, nearer or away. A swing from out of
+            // reach does nothing.
+            if (!inReach()) {
+                log(bot, `Could not get close enough to the ${entity.name} to hit it.`);
+                return false;
+            }
         }
         console.log('attacking mob...');
         await bot.attack(entity);
@@ -1886,8 +1893,9 @@ export async function attackEntity(bot, entity, kill=true) {
     // Whether the bot knows of the mob (null when it doesn't), and if so whether it is the live mob in view
     // (true) or a stand-in for one that just slipped out of view (false). By id: a provider may hand out a
     // stand-in.
+    const asKnown = () => world.getNearbyEntities(bot, attackRange(bot)).find(e => e.id === entity.id);
     const inView = () => {
-        const known = world.getNearbyEntities(bot, attackRange(bot)).find(e => e.id === entity.id);
+        const known = asKnown();
         return known === undefined ? null : known === bot.entities[entity.id];
     };
     let seen = inView() === true;
@@ -1899,6 +1907,10 @@ export async function attackEntity(bot, entity, kill=true) {
             await bot.pvp.stop();
             return false;
         }
+        // The fight may have begun on a stand-in, for a mob the bot had its back to. In view, it is about the mob
+        // itself: a stand-in stays where it is, and the bot stood over that spot, swinging, the mob a few blocks off.
+        const known = asKnown();
+        if (inView() && bot.pvp.target && bot.pvp.target !== known) bot.pvp.attack(known);
     }
     // The fight ends here either way, so the bot doesn't go on chasing a mob it can't see.
     await bot.pvp.stop();
@@ -1967,6 +1979,11 @@ export async function defendSelf(bot, range=9, retreat_health=0, target=null) {
             } catch (err) {/* might error if entity dies, ignore */}
         }
         bot.pvp.attack(enemy);
+        // The combat plugin sets out after a mob it is newly given, and only goes on hitting one it has already. The
+        // walks here took the pathfinder from its chase, so that one is taken up again: a mob knocked back just out of
+        // reach, that doesn't come on by itself, is otherwise stood in front of for good.
+        const { target: chased, followGoal } = bot.pvp;
+        if (chased === enemy && followGoal && bot.pathfinder.goal !== followGoal) bot.pathfinder.setGoal(followGoal, true);
         attacked = true;
         await new Promise(resolve => setTimeout(resolve, 500));
         enemy = nextEnemy();
@@ -3719,7 +3736,9 @@ export function startDoorInterval(bot) {
     const doorCheckInterval = setInterval(() => {
         if (bot.interrupt_code) return;
         const now = Date.now();
-        if (bot.entity.position.distanceTo(prev_pos) >= 0.1) {
+        // A walk that stands to dig, place or click a gate is at work, not stuck, however long it takes.
+        const at_work = bot.pathfinder?.isBuilding?.() || bot.pathfinder?.isMining?.();
+        if (at_work || bot.entity.position.distanceTo(prev_pos) >= 0.1) {
             stuck_time = 0;
         } else {
             stuck_time += now - prev_check;
@@ -5662,8 +5681,9 @@ export async function goToSurface(bot) {
             log(bot, round === 0 ? `Already on the surface at y=${pos.y}.` : `Reached the surface at y=${pos.y}.`);
             return true;
         }
-        // the same place again, or no higher for two tries: the way there is not getting anywhere
-        if (last_spot?.equals(spot) || stalled >= 2) {
+        // the same place again after a try that got no higher, or no higher for two tries: the way there is not getting
+        // anywhere
+        if ((stalled && last_spot?.equals(spot)) || stalled >= 2) {
             log(bot, `Could not reach the surface at ${spot}.`);
             return false;
         }

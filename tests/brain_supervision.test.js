@@ -10,6 +10,8 @@ import {Goals} from '../src/agent/goals/goals.js';
 import {getCommand} from '../src/agent/commands/index.js';
 import {setSettings} from '../src/agent/settings.js';
 import {ActionManager} from '../src/agent/action_manager.js';
+import {kernelOf,runAlone} from '../src/agent/framework/index.js';
+import {selfPrompting} from '../src/agent/self_prompting/index.js';
 import {Replay} from '../src/models/replay.js';
 import {writeFileSync} from 'node:fs';
 
@@ -85,6 +87,18 @@ test('a follow that was stopped is not taken up again when the bot is idle',asyn
         agent.actions.resumeAction();await settle();
         assert.equal(follows,1,`stopped by ${way}`);
         if(way!=='a new job') assert.deepEqual(said.map(s=>s[1]),['Stopped.']);
+    }
+});
+test('a plain stop ends a goal the bot prompts itself with, active or waiting',async t=>{
+    for(const waits of [false,true]) {
+        const {system,agent,counts}=setup(t);agent.prompter.use_brain=false;
+        agent.prompter.promptTools=()=>new Promise(()=>{});
+        agent.handleMessage=(source,message,max,onResult)=>system.handleMessage(source,message,()=>false,8,onResult);
+        const goal=runAlone(selfPrompting,agent);t.after(()=>kernelOf(agent)?.dispose());
+        if(waits) goal.setPromptPaused('build a house');else goal.start('build a house');
+        await settle();assert.equal(goal.isStopped(),false);
+        await system.handleMessage('Player','stop');
+        assert.equal(goal.isStopped(),true);assert.equal(counts().stops,1);
     }
 });
 test('after the Brain stops a task, a note does not bring back an older one, and the next starts without the old notes',async t=>{

@@ -113,7 +113,7 @@ Default prompts remain in `_default.json`; XML templates are under `profiles/def
 - **World memory** (`world_memory`): remembers seen blocks, chest containers and places, and notices changes. Adds `!recall`, `!places` and `!namePlace`. See [docs/world-memory.md](docs/world-memory.md).
 - **Native vision and building tools** (`native_vision`, `building_tools`): image-aware native tools, building and block-state inspection, explicit block-state placement, and non-destructive walking. See [docs/native-vision.md](docs/native-vision.md), [docs/block-state-tools.md](docs/block-state-tools.md) and [docs/walking-tool.md](docs/walking-tool.md).
 - **Prompt layout and caching** (`prompt_caching`): stable request layout and Claude prompt cache controls. See [docs/prompt-caching.md](docs/prompt-caching.md).
-- **Minecraft 26.1 support**: defaults to `26.1.2`; set `minecraft_version` to an older version or `"auto"`. Vision screenshots still need a viewer-supported 1.21.x server (up to 1.21.4).
+- **Minecraft 26.1 support**: defaults to `26.1.2`; set `minecraft_version` to an older version or `"auto"`. Native vision screenshots still need a viewer-supported 1.21.x server (up to 1.21.4).
 - **Synced upstream work**: combat, reflex and mode updates, MindServer sessions, bot history and firehose, hardened generated-code sandbox and dependency patch fixes.
 
 ## Cartography

@@ -8,9 +8,9 @@ import { viewerLoadError } from './viewer_packages.js';
 
 const require = createRequire(import.meta.url);
 
-// The camera is loaded only when vision is on, with the packages it draws with (an optional install,
-// viewer_packages.js). Loaded synchronously (require of an ES module), so the interpreter is ready as soon as it
-// is made.
+// The camera is loaded only for an agent with vision (index.js), with the packages it draws with (an optional
+// install, viewer_packages.js). Loaded synchronously (require of an ES module), so the interpreter is ready as
+// soon as it is made.
 function loadCamera() {
     try {
         return require('./camera.js').Camera;
@@ -20,44 +20,61 @@ function loadCamera() {
 }
 
 export class VisionInterpreter {
-    constructor(agent, allow_vision) {
+    /**
+     * @param {object} agent
+     * @param {() => Function} [load] - gives the Camera class; a test's draws nothing.
+     */
+    constructor(agent, load = loadCamera) {
         this.agent = agent;
-        this.allow_vision = allow_vision;
         this.fp = './bots/'+agent.name+'/screenshots/';
-        if (allow_vision) {
-            let Camera;
-            try {
-                Camera = loadCamera();
-            } catch (error) {
-                this.cameraError = error;
-                console.error('Camera unavailable:', error.message);
-                return;
-            }
-            const profile = agent.prompter?.profile || {};
-            const options = visionSettings(profile, settings);
-            if (!options.nativeVision) {
-                this.camera = new Camera(agent.bot, this.fp);
-                return;
-            }
-            try {
-                this.camera = new Camera(agent.bot, this.fp, options);
-            } catch (error) {
-                this.cameraError = error;
-                console.error('Camera initialization failed:', error.message);
-                // Native tools report cameraError. The legacy look commands keep
-                // working as they did without native vision, on the viewer's
-                // fallback version.
-                try {
-                    this.legacyCamera = new Camera(agent.bot, this.fp);
-                } catch (legacyError) {
-                    console.error('Legacy camera initialization failed:', legacyError.message);
-                }
-            }
+        this.closed = false;
+        let Camera;
+        try {
+            Camera = load();
+        } catch (error) {
+            this.cameraError = error;
+            console.error('Camera unavailable:', error.message);
+            return;
         }
+        const options = visionSettings(agent.prompter?.profile || {}, settings);
+        // An agent whose camera cannot start goes on without one: the look commands and the native tools say why.
+        this._start('camera', () => new Camera(agent.bot, this.fp, options.nativeVision ? options : undefined), error => {
+            this.cameraError = error;
+            // The legacy look commands keep working as they did without native vision, on the viewer's fallback
+            // version.
+            if (options.nativeVision) this._start('legacyCamera', () => new Camera(agent.bot, this.fp));
+        });
+    }
+
+    /**
+     * Makes a camera and keeps it as `this[name]` for as long as it works. One can fail as it is made, or a moment
+     * later while it finishes starting; either way it is let go, and `failed` is told why.
+     */
+    _start(name, make, failed = () => {}) {
+        const letGo = error => {
+            this[name] = undefined;
+            failed(error);
+        };
+        try {
+            this[name] = make();
+        } catch (error) {
+            console.error(`${name === 'camera' ? 'Camera' : 'Legacy camera'} initialization failed:`, error.message);
+            letGo(error);
+            return;
+        }
+        // The camera itself reports a late failure, and closes. One that was closed from here is not missed.
+        this[name].ready.then(null, error => { if (!this.closed) letGo(error); });
+    }
+
+    /** Frees what the cameras hold: their workers and graphics context. */
+    close() {
+        this.closed = true;
+        this.camera?.close();
+        this.legacyCamera?.close();
     }
 
     async lookAtPlayer(player_name, direction) {
-        if (!this.allow_vision || !this.agent.prompter.vision_model.sendVisionRequest) {
+        if (!this.agent.prompter.vision_model.sendVisionRequest) {
             return "Vision is disabled. Use other methods to describe the environment.";
         }
         let result = "";
@@ -83,7 +100,7 @@ export class VisionInterpreter {
     }
 
     async lookAtPosition(x, y, z) {
-        if (!this.allow_vision || !this.agent.prompter.vision_model.sendVisionRequest) {
+        if (!this.agent.prompter.vision_model.sendVisionRequest) {
             return "Vision is disabled. Use other methods to describe the environment.";
         }
         let result = "";

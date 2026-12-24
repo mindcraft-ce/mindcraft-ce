@@ -1,6 +1,6 @@
 import { readFileSync, mkdirSync, writeFileSync} from 'fs';
 import { Examples } from '../utils/examples.js';
-import { getCommandDocs } from '../agent/commands/index.js';
+import { commandExists, containsCommand, getCommandDocs, isCommandHidden } from '../agent/commands/index.js';
 import { SkillLibrary } from "../agent/library/skill_library.js";
 import { stringifyTurns } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
@@ -11,7 +11,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { selectAPI, createModel } from './_model_map.js';
 import { sendToolRequest, supportsNativeTools, compactBuildingInspections } from './_tool_request.js';
-import { getToolDefinitions } from '../agent/commands/tool_registry.js';
+import { getToolDefinitions, needsGeneratedCode } from '../agent/commands/tool_registry.js';
 import { responseFormatSchema } from './_response_format.js';
 import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
@@ -19,6 +19,7 @@ import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_lay
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
 import { isFailureReply } from './failure_replies.js';
 import { selfPrompterOf } from '../agent/self_prompting/points.js';
+import { withoutThinking } from './thinking.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -286,9 +287,19 @@ export class Prompter {
         return this.profile.modes;
     }
 
+    /** The first command an example chat shows that the agent can't use, or null: the example would teach the model to call it. */
+    missingCommand(example) {
+        for (const turn of example ?? []) {
+            const command = turn?.role === 'assistant' && typeof turn.content === 'string' ? containsCommand(turn.content) : null;
+            if (command && (!commandExists(command, this.agent) || isCommandHidden(this.agent, command) || needsGeneratedCode(command)))
+                return command;
+        }
+        return null;
+    }
+
     async initExamples() {
         try {
-            this.convo_examples = new Examples(this.embedding_model, settings.num_examples);
+            this.convo_examples = new Examples(this.embedding_model, settings.num_examples, example => this.missingCommand(example));
             this.coding_examples = new Examples(this.embedding_model, settings.num_examples);
             
             // Wait for both examples to load before proceeding
@@ -496,7 +507,7 @@ export class Prompter {
             ? (vision.buildingTools ? compactBuildingInspections(structuredClone(messages), 0, {summaries:true}) : messages)
             : messages;
         await this._saveLog(prompt, loggedMessages, JSON.stringify({ text, calls }), 'tools');
-        const answer = text.includes('</think>') ? text.split('</think>').pop() : text;
+        const answer = withoutThinking(text);
         return reasoning == null ? [answer, calls] : [answer, calls, reasoning];
     }
 
@@ -544,7 +555,7 @@ export class Prompter {
         }
         if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0))
             throw new Error('Request cancelled');
-        return result;
+        return withoutThinking(result);
     }
 
     // A newer prompt supersedes an older one still being generated, and the older reply is dropped, so
@@ -574,6 +585,7 @@ export class Prompter {
                 }
                 console.log("Generated response:", generation);
                 await this._saveLog(system, request, generation, 'conversation');
+                generation = withoutThinking(generation);
 
             } catch (error) {
                 console.error('Error during message generation or file writing:', error);
@@ -589,11 +601,6 @@ export class Prompter {
             if (superseded()) {
                 console.warn(`${this.agent.name} received new message while generating, discarding old response.`);
                 return '';
-            }
-
-            if (generation?.includes('</think>')) {
-                const [_, afterThink] = generation.split('</think>');
-                generation = afterThink;
             }
 
             return generation;
@@ -618,7 +625,7 @@ export class Prompter {
         }
         finally { this.awaiting_coding = false; }
         await this._saveLog(system, request, resp, 'coding');
-        return resp;
+        return withoutThinking(resp);
     }
 
     async promptMemSaving(to_summarize) {
@@ -630,11 +637,7 @@ export class Prompter {
         // A provider answers a failed request with a failure reply, which is no summary: the caller keeps the
         // turns and tries again later.
         if (isFailureReply(resp)) throw new Error(`Memory summary request failed: ${resp}`);
-        if (resp?.includes('</think>')) {
-            const [_, afterThink] = resp.split('</think>');
-            resp = afterThink;
-        }
-        return resp;
+        return withoutThinking(resp);
     }
 
     async promptShouldRespondToBot(new_message) {
@@ -644,14 +647,14 @@ export class Prompter {
         messages.push({role: 'user', content: new_message});
         prompt = await this.replaceStrings(prompt, null, null, messages);
         let res = await this.usage.run('classifier', () => this.chat_model.sendRequest([], prompt));
-        return res.trim().toLowerCase() === 'respond';
+        return withoutThinking(res).trim().toLowerCase() === 'respond';
     }
 
     async promptVision(messages, imageBuffer) {
         await this.checkCooldown();
         let prompt = this.profile.image_analysis;
         prompt = await this.replaceStrings(prompt, messages);
-        return await this.usage.run('vision', () => this.vision_model.sendVisionRequest(messages, prompt, imageBuffer));
+        return withoutThinking(await this.usage.run('vision', () => this.vision_model.sendVisionRequest(messages, prompt, imageBuffer)));
     }
 
     async _saveLog(prompt, messages, generation, tag) {

@@ -1,6 +1,6 @@
 // While the bot walks, a helper watches for it standing still, and then opens a door, gate or trapdoor
 // beside it that may be in its way. A door that is already open is not in the way: the helper leaves it
-// open rather than shut it on the bot.
+// open rather than shut it on the bot. Nor is a bot stuck that stands to work a gate, dig or place on its way.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Vec3 from 'vec3';
@@ -43,10 +43,11 @@ function stuckDoorBot(properties) {
 }
 
 // Starts the helper, lets the bot stand still past the time it waits for, and returns what it clicked.
-function standStill(properties) {
+function standStill(properties, pathfinder) {
     const clock = fakeClock();
     try {
         const { bot, activated } = stuckDoorBot(properties);
+        bot.pathfinder = pathfinder;
         startDoorInterval(bot);
         clock.advance(1300);
         clock.tick();
@@ -62,6 +63,13 @@ test('the stuck helper leaves a door that is already open', () => {
 
 test('the stuck helper opens a shut door', () => {
     assert.deepEqual(standStill({ open: false, half: 'lower' }), ['oak_door']);
+});
+
+test('the stuck helper leaves a door beside a walk that is digging or placing alone', () => {
+    // A block can take longer to dig than the helper waits, and the bot stands still for it.
+    for (const busy of ['isBuilding', 'isMining'])
+        assert.deepEqual(standStill({ open: false, half: 'lower' }, { isBuilding: () => false, isMining: () => false, [busy]: () => true }), [], busy);
+    assert.deepEqual(standStill({ open: false, half: 'lower' }, { isBuilding: () => false, isMining: () => false }), ['oak_door']);
 });
 
 test('the stuck helper is not offered to the model as a skill', async () => {

@@ -200,6 +200,18 @@ test('archerInSight and flyersInSight query entities through world queries', () 
     assert.equal(skills.flyersInSight(bot, 40)[0]?.name, 'ghast');
 });
 
+test('every skeleton that carries a bow is an archer', () => {
+    for (const name of ['skeleton', 'stray', 'bogged', 'parched']) {
+        const bot = {
+            entity: { id: 1, position: new Vec3(0, 64, 0), eyeHeight: 1.62, height: 1.8 },
+            entities: { 2: { id: 2, name, type: 'hostile', position: new Vec3(6, 64, 0), height: 1.9, isValid: true } },
+            blockAt: () => ({ name: 'air', boundingBox: 'empty' }),
+        };
+        assert.equal(skills.archerInSight(bot, 16)?.name, name, `${name} shoots`);
+        assert.deepEqual(skills.archersInSight(bot, 16).map(e => e.name), [name], `${name} is fought as an archer`);
+    }
+});
+
 test('armourPoints counts worn armor; packThreat weights walkers and flags shooters', () => {
     const bot = {
         inventory: { slots: [] },
