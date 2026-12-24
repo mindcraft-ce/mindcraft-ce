@@ -14,15 +14,17 @@ import { resolvePolicy } from '../src/agent/fairplay/policy.js';
 import { createPerception } from '../src/agent/perception/perception.js';
 import { goToSurface } from '../src/agent/library/skills.js';
 
-// A bot whose every walk ends where it was sent, or nowhere when `arrives` is false. It records where.
-function walkingBot(world, position, { arrives = true, game = {} } = {}) {
+// A bot whose every walk ends where it was sent, nowhere when `arrives` is false, or `rises` blocks higher in its own
+// column when that is still under the goal. It records where it was sent.
+function walkingBot(world, position, { arrives = true, rises = Infinity, game = {} } = {}) {
     const goals = [];
     const bot = diggingBot(world, {
         position,
         onGoto: (b, goal) => {
             goals.push(new Vec3(goal.x, goal.y, goal.z));
             if (!arrives) return Promise.reject(Object.assign(new Error('No path to the goal!'), { name: 'NoPath' }));
-            b.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5);
+            const from = b.entity.position;
+            b.entity.position = from.y + rises < goal.y ? from.offset(0, rises, 0) : new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5);
             return Promise.resolve();
         },
     });
@@ -91,6 +93,20 @@ test('the climb goes on from each place it reaches, until it is out', async t =>
     // the ground level counts to within two blocks, as a shallow dip does
     assert.ok(bot.entity.position.y >= 19, `out at y=${bot.entity.position.y}`);
     assert.ok(goals.length > 1, `it looked again on the way up (${goals.length} walks)`);
+});
+
+test('a walk that ends higher but short of the surface is gone on with; one that gets no higher is not', async () => {
+    loadGameData();
+    const world = fixtureWorld({ min: [-8, -12, -8], max: [8, 30, 8] });
+    world.fill('stone', [-8, -12, -8], [8, 20, 8]);
+    world.fill('air', [0, -10, 0], [0, 20, 0]); // a shaft thirty deep, open to the sky
+    const { bot } = walkingBot(world, [0.5, -10, 0.5], { rises: 4 });
+    assert.equal(await goToSurface(bot), true, bot.output);
+    assert.match(bot.output, /Reached the surface at y=21/);
+
+    const stuck = walkingBot(world, [0.5, -10, 0.5], { rises: 0 });
+    assert.equal(await goToSurface(stuck.bot), false);
+    assert.match(stuck.bot.output, /Could not reach the surface/);
 });
 
 test('in the Nether the bot goes to the open ground under the roof, not over it', async () => {
