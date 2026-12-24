@@ -7,6 +7,7 @@ import { MessageQueue } from '../message_queue.js';
 import settings from '../settings.js';
 import { getToolDefinitions } from '../commands/tool_registry.js';
 import { responseProblem } from '../user_messages.js';
+import { selfPrompterOf } from '../self_prompting/points.js';
 
 const near = (a,b) => {
     const tokens=s=>new Set(String(s).toLowerCase().split(/\W+/).filter(w=>w.length>2));
@@ -36,9 +37,12 @@ export class AgentSystem {
         const addressed=message.trim().replace(new RegExp(`^${String(this.agent.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}[, ]+`,'i'),'');
         return /^(?:stop|cancel|stop it|cancel that|stop now)[.!\s]*$/i.test(addressed);
     }
-    /** A player's stop: ends the work in hand and what waits behind it. */
+    /** A player's stop: ends the work in hand, what waits behind it and a goal the bot prompts itself with. */
     async stopEverything(source) {
         this.cancelTask();
+        const goal=selfPrompterOf(this.agent);
+        // Not waited for: the goal's loop ends once the turn it is in has seen that it is cancelled.
+        if(!goal.isStopped()) goal.stop(false).catch(error=>console.warn('Goal stop:',error.message));
         await this.halt();
         await this.say(source,'Stopped.');
         return true;
