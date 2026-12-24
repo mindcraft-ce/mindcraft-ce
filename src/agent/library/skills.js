@@ -1979,6 +1979,11 @@ export async function defendSelf(bot, range=9, retreat_health=0, target=null) {
             } catch (err) {/* might error if entity dies, ignore */}
         }
         bot.pvp.attack(enemy);
+        // The combat plugin sets out after a mob it is newly given, and only goes on hitting one it has already. The
+        // walks here took the pathfinder from its chase, so that one is taken up again: a mob knocked back just out of
+        // reach, that doesn't come on by itself, is otherwise stood in front of for good.
+        const { target: chased, followGoal } = bot.pvp;
+        if (chased === enemy && followGoal && bot.pathfinder.goal !== followGoal) bot.pathfinder.setGoal(followGoal, true);
         attacked = true;
         await new Promise(resolve => setTimeout(resolve, 500));
         enemy = nextEnemy();
