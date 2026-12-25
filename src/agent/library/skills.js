@@ -6,6 +6,8 @@ import { opening } from './windows.js';
 import { assertActionOwner, actionContext, onActionCleanup, keepMovements, cancellable, withoutAction } from '../action_context.js';
 import { holdHand } from '../hand.js';
 import { reportSkillProgress, withCraftProgress } from '../skill_progress.js';
+import { ask } from '../framework/index.js';
+import { SMELT_WAY } from './points.js';
 export { reportSkillProgress };
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
@@ -521,6 +523,9 @@ export async function smeltItem(bot, itemName, num=1, furnace_block=null) {
      * await skills.smeltItem(bot, "raw_iron");
      * await skills.smeltItem(bot, "beef");
      **/
+    // A module's way of smelting goes first. A caller that names the furnace gets that one, the stock way.
+    const smeltWay = furnace_block ? null : ask(bot, SMELT_WAY);
+    if (smeltWay) return await smeltWay.smeltItem(bot, itemName, num);
 
     if (!mc.isSmeltable(itemName)) {
         log(bot, `Cannot smelt ${itemName}. Hint: make sure you are smelting the 'raw' item.`);
@@ -690,6 +695,8 @@ export async function clearNearestFurnace(bot, furnace_block=null) {
      * @example
      * await skills.clearNearestFurnace(bot);
      **/
+    const smeltWay = furnace_block ? null : ask(bot, SMELT_WAY);
+    if (smeltWay) return await smeltWay.clearFurnace(bot);
     let furnaceBlock = furnace_block ?? world.getNearestBlock(bot, 'furnace', 32);
     if (!furnaceBlock) {
         log(bot, `No furnace nearby to clear.`);

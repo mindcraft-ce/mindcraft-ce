@@ -271,6 +271,7 @@ THE LIFE: the bot's own moments
 | `src/agent/commands/points.js` | The registry `COMMANDS` |
 | `src/agent/body/points.js` | The pipeline `OPEN_BLOCK`, over `bot.openBlock` |
 | `src/agent/library/world_queries.js` | The slot `WORLD_QUERIES`: every block and entity search of `world.js` |
+| `src/agent/library/points.js` | The slot `SMELT_WAY`: another way to smelt, asked by the smelting skills |
 | `src/agent/perception/points.js` | Slots `SIGHT_RULES`, `PERCEPTION` |
 | `src/agent/memory/points.js` | The slot `WORLD_MEMORY`: world memory's handle |
 | `src/agent/self_prompting/points.js` | The slot `SELF_PROMPTER`: the agent's own goal (`!goal`), asked by the turn, the conversations and the history |
