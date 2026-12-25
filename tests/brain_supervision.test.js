@@ -157,6 +157,22 @@ test('a stale Brain response after cancellation cannot launch work',async t=>{
     const pending=system.handleMessage('Player','Mine');await settle();system.cancelTask();
     release(turn(call('directTask',{objective:'Mine'})));await pending;assert.equal(system.currentDirective,null);assert.equal(system.activeTask,null);
 });
+test('every call of a Brain reply that is not used has a result in the conversation, as providers require',async t=>{
+    const {system,agent}=setup(t);let release,overtaken=false;
+    agent.prompter.handleRequest=()=>new Promise(resolve=>{release=resolve;});
+    const reply=()=>turn(call('directTask',{objective:'Mine'}),call('say',{message:'On it.'}));
+    const open=()=>{
+        const results=system.brain.message_history.filter(m=>m.role==='tool').map(m=>m.content);
+        const calls=system.brain.message_history.flatMap(m=>m.tool_calls??[]);
+        return {calls:calls.length,results};
+    };
+    const stopped=system.handleMessage('Player','Mine');await settle();system.cancelTask();release(reply());await stopped;
+    assert.deepEqual(open(),{calls:2,results:Array(2).fill('Cancelled before execution.')});
+    // Another bot said more while the Brain was answering it, so that answer is dropped for the next one.
+    const dropped=system.handleMessage('OtherBot','Mine',()=>overtaken);await settle();overtaken=true;release(reply());await dropped;
+    assert.deepEqual(open(),{calls:4,results:Array(4).fill('Cancelled before execution.')});
+    assert.equal(system.currentDirective,null);
+});
 test('stop during replacement shutdown cannot launch the queued replacement task',async t=>{
     const {system}=setup(t,[turn(call('directTask',{objective:'Mine iron instead',replace:true}))]);
     let finish,starts=0;
