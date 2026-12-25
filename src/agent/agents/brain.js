@@ -45,6 +45,16 @@ export class BrainAgent {
             if(next>0) this.message_history=this.message_history.slice(next);
         }
     }
+    /**
+     * Notes something that happened in the world. While the calls of the last reply are still being carried out, the
+     * note goes before that reply: a provider may take the results of calls only straight after them.
+     */
+    recordNote(note) {
+        const history=this.message_history;
+        const last=history.findLastIndex(message=>message.role!=='tool');
+        const open=(history[last]?.tool_calls?.length??0)>history.length-1-last;
+        history.splice(open?last:history.length,0,{role:'system',content:note});
+    }
     recordTaskOutcome(result) {this.lastOutcome=JSON.stringify(result);}
     applyGoalCall(call) {
         const a=call.arguments||{};
