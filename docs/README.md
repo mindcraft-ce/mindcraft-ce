@@ -16,6 +16,7 @@ These docs are published at [docs.mindcraft-ce.com/mindcraft-ce/](https://docs.m
 - [The agent system](agent-system.md): native tools, a supervising Brain, task models and decisions.
 - [Fair play](fair-play.md) and [perception](perception.md): limit the bot to what a survival player could see.
 - [World memory](world-memory.md): remember seen blocks, chests, places and changes.
+- [Smelting](smelting.md): load a furnace, leave it working and come back for what is done.
 - [Native vision](native-vision.md), [building with block states](block-state-tools.md) and [walking](walking-tool.md): opt-in observation and building tools.
 - [Cartography](cartography.md) and [prompt caching](prompt-caching.md): optional map routing and request caching.
 - [Online servers, MindServer and Docker](running.md).

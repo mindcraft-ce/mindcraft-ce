@@ -147,6 +147,10 @@ const settings = {
     // when a place has changed. Adds !recall, !places and !namePlace; with fair play on, searches find what it
     // remembers as well as what it sees. It records only what was in view either way. See docs/world-memory.md.
     "world_memory": false,
+    // Smelting: !smeltItem finds a furnace that isn't in use (or places the bot's own), loads it with the fuel it
+    // needs, shuts it and comes back for what is done. Adds !loadFurnace, !collectFurnace and !furnaces, to load a
+    // furnace and do something else meanwhile. Works with fair play on or off. See docs/smelting.md.
+    "smelting": false,
 
     // Modules of your own, by name, set up after the built-in ones in the order listed. Each name is looked for
     // in the extra_modules/ folder at the repository's root (not committed): extra_modules/<name>/index.js or
