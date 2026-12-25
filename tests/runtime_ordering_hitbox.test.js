@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import rootSettings from '../settings.js';
 import { setSettings } from '../src/agent/settings.js';
 import { onTick, startTickPhase } from '../src/utils/tick.js';
-import { installReflexes } from '../src/agent/reflexes.js';
+import { installReflexes } from './helpers/tick_reflexes.js';
 
 function closeBot(bot) {
     try { bot.end(); } catch (err) { /* already closed */ }
@@ -69,7 +69,7 @@ test('initBot applies the server hitbox on login once physics is injected', asyn
     assert.equal(bot.physics.playerHeight, Math.fround(1.8));
 });
 
-test('projectile reflex wrappers wait for inject_allowed when item methods are not present yet', () => {
+test('the hand\'s pipelines wait for inject_allowed when item methods are not present yet', () => {
     const bot = new EventEmitter();
     startTickPhase(bot, 'early');
     startTickPhase(bot, 'late');
@@ -88,7 +88,7 @@ test('projectile reflex wrappers wait for inject_allowed when item methods are n
     assert.deepEqual(calls.slice(0, 3), [['activate', true], ['deactivate'], ['activate', false]]);
 });
 
-test('a consume wrapper installed on inject_allowed still runs the meal', async () => {
+test('the pipeline put on consume at inject_allowed still runs the meal', async () => {
     const bot = new EventEmitter();
     startTickPhase(bot, 'early');
     startTickPhase(bot, 'late');

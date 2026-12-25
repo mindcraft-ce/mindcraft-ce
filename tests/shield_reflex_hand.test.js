@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import { startTickPhase } from '../src/utils/tick.js';
-import { installReflexes } from '../src/agent/reflexes.js';
+import { installReflexes } from './helpers/tick_reflexes.js';
 
 // A bot with a shield in the off hand and an archer, a skeleton unless another is named, drawing on it 10 blocks off.
 function shieldBot(name = 'skeleton') {

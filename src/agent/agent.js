@@ -4,9 +4,6 @@ import { Prompter } from '../models/prompter.js';
 import { initModes } from './modes.js';
 import { initBot } from '../utils/mcdata.js';
 import { escapeSpawnWater } from '../utils/spawn_safety.js';
-import { installReflexes } from './reflexes.js';
-import { isHostile } from './library/mobs.js';
-import * as world from './library/world.js';
 import { containsCommand, commandExists, executeCommand, truncCommandMessage, isAction, unblockableAmong } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
 import { MemoryBank } from './memory_bank.js';
@@ -105,7 +102,6 @@ export class Agent {
 
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
-        installReflexes(this.bot);
         this.bot.on('mining_progress', ({message}) => this.actions.reportProgress(message));
         this.actions.attachSkillProgress(this.bot);
         // The feed owns the chunk events and the seen ledger (see topography/feed.js).
@@ -233,23 +229,6 @@ export class Agent {
             bannedFood: ["rotten_flesh", "spider_eye", "poisonous_potato", "pufferfish", "chicken"]
         });
         this.bot.autoEat.enableAuto();
-
-        // (z1) not in a fight. A meal takes the sword out of the hand and stands the bot still for 1.6 s, and the
-        // auto-eat started one at 14 food with a zombie in its face. It waits until nothing hostile is in reach
-        // and no fight is on; a bot that is starving eats all the same. Entity lookups go through world.js so
-        // fair play applies here too.
-        const eat = this.bot.autoEat?.eat;
-        if (typeof eat === 'function') {
-            this.bot.autoEat.eat = async (...args) => {
-                const bot = this.bot;
-                if (bot.food > 6 && bot.entity) {
-                    if (bot.in_combat || this.actions?.currentActionLabel === 'action:attack'
-                        || this.actions?.currentActionLabel === 'action:attackPlayer') return false;
-                    if (world.getNearbyEntities(bot, 6).some(entity => entity !== bot.entity && isHostile(entity))) return false;
-                }
-                return await eat.apply(this.bot.autoEat, args);
-            };
-        }
 
         if (save_data?.self_prompt) {
             if (init_message) {
