@@ -224,12 +224,18 @@ Provider errors may omit usage. Unknown prices stay unknown.
 `model_pricing` supplies `input_per_million`, `output_per_million` and optional
 `cached_input_per_million` in USD for default role models. Roster entries and
 decisions accept their own `pricing`. Use accurate rates for configured models.
-With a USD cap, an unpriced response blocks subsequent inference rather than
-pretending it was free. Limits are checked before requests; a completed or
-concurrently in-flight request can cross a cap. They are not a billing guarantee.
+A request that was cancelled or failed, or a reply that left its figures out, is
+charged as much as the dearest finished request of its model; one the provider
+turned away (a rate limit, a bad request) or that never reached it (no network)
+ran no model and costs nothing. With a
+USD cap, a response from a model that has never given a price blocks subsequent
+inference rather than pretending it was free. Limits are checked before requests;
+a completed or concurrently in-flight request can cross a cap. They are not a
+billing guarantee.
 Prefer token limits when reliable cost data is unavailable.
 
-Missing token counts also pause further requests when a token cap is enabled.
+Replies without token counts pause further requests the same way when a token cap
+is enabled.
 Unknown daily costs remain flagged across restarts; restarting does not turn
 unpriced usage into zero-cost usage.
 
