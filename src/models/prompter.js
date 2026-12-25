@@ -555,6 +555,8 @@ export class Prompter {
         }
         if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0))
             throw new Error('Request cancelled');
+        // A provider answers a failed request with a failure reply, which describes no picture.
+        if (isFailureReply(result)) throw new Error(result);
         return withoutThinking(result);
     }
 
@@ -654,7 +656,9 @@ export class Prompter {
         await this.checkCooldown();
         let prompt = this.profile.image_analysis;
         prompt = await this.replaceStrings(prompt, messages);
-        return withoutThinking(await this.usage.run('vision', () => this.vision_model.sendVisionRequest(messages, prompt, imageBuffer)));
+        const description = await this.usage.run('vision', () => this.vision_model.sendVisionRequest(messages, prompt, imageBuffer));
+        if (isFailureReply(description)) throw new Error(description);
+        return withoutThinking(description);
     }
 
     async _saveLog(prompt, messages, generation, tag) {
