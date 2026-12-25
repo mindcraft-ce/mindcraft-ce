@@ -252,6 +252,51 @@ test('each player request receives an error reply, while repeated supervision re
     assert.match(said[0][1], /try again shortly/);
     assert.equal(said[0][1], said[1][1]);
 });
+/** A system on a clock of its own whose Brain fails at every request until `up` is set, and then waits. */
+function failingBrain(t) {
+    t.mock.timers.enable({apis:['Date','setTimeout']});t.mock.method(console,'warn',()=>{});
+    const work=setup(t),asked=[],state={up:false};
+    work.agent.prompter.handleRequest=(role,turns)=>{
+        asked.push(turns.at(-1).content);
+        return state.up?Promise.resolve(turn(call('wait'))):Promise.reject(new Error('HTTP 503'));
+    };
+    work.system.onSpawn();
+    const pass=async seconds=>{for(let i=0;i<seconds;i++) {t.mock.timers.tick(1000);work.system.tick();for(let j=0;j<30;j++) await Promise.resolve();}};
+    return {...work,asked,state,pass};
+}
+test('what the Brain could not be told, since its request failed, it is told again until it answers',async t=>{
+    const {system,said,asked,state,pass}=failingBrain(t);
+    system.wake('Player','Task done: {"work_done":true}');await pass(25);
+    assert.equal(asked.length,1);
+    await pass(10);assert.equal(asked.length,2);
+    state.up=true;
+    await pass(65);assert.equal(asked.length,3);
+    assert.match(asked[2],/^Player: \[Supervision event\] .*failed.*Task done/);
+    assert.equal(asked[2].match(/Supervision event/g).length,1);
+    assert.equal(said.length,1,'the player hears of it once');
+    await pass(900);assert.equal(asked.length,3);
+});
+test('a Brain that keeps failing is told again a few times and then no more',async t=>{
+    const {system,said,asked,pass}=failingBrain(t);
+    system.wake('Player','Task done: {"work_done":true}');await pass(3600);
+    assert.equal(asked.length,5);assert.equal(said.length,1);
+});
+test('a stop, or an answer to the player, ends the telling again',async t=>{
+    for(const stop of [true,false]) {
+        const {system,asked,state,pass}=failingBrain(t);
+        system.wake('Player','Task done: {"work_done":true}');await pass(2);
+        state.up=true;
+        await system.handleMessage('Player',stop?'stop':'How is it going?');
+        const before=asked.length;
+        await pass(600);assert.equal(asked.length,before);
+        t.mock.timers.reset();t.mock.restoreAll();
+    }
+});
+test('a timed check that failed is not told again, since the next one asks anyway',async t=>{
+    const {system,asked,pass}=failingBrain(t);
+    system.wake('Player','Periodic status: mining.');await pass(600);
+    assert.equal(asked.length,1);
+});
 test('Brain receives recent conversation restored from memory before it has been summarized', async t => {
     const {system, agent} = setup(t);
     const dir = mkdtempSync(path.join(tmpdir(), 'ce-brain-memory-'));

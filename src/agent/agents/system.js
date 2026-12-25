@@ -14,16 +14,22 @@ const near = (a,b) => {
     const x=tokens(a),y=tokens(b);
     return x.size&&y.size?[...x].filter(w=>y.has(w)).length/Math.max(x.size,y.size)>=0.8:a===b;
 };
+/** How what the Brain is told unasked begins. */
+const SUPERVISION='[Supervision event]';
+// How long after a failed request the Brain is told again what it could not be told, doubled each time, and how often.
+const TELL_AGAIN_MS=30000;
+const TOLD_AGAIN=4;
 export class AgentSystem {
     constructor(agent,{now=Date.now}={}) {
         this.agent=agent;this.now=now;this.queue=new MessageQueue();this.brain=new BrainAgent(agent,this.queue);
         this.rp=new RPAgent(agent);this.task=new TaskAgent(agent,this.queue);agent.taskAgent=this.task;
         this.pending=Promise.resolve();this.activeTask=null;this.generation=0;this.currentDirective=null;this.lastDirective=null;
+        this.missed=null; // an event the Brain could not be told, since its request failed: { source, message, at, times }
         this.ready=false;this.lastCheck=now();this.retasks=0;this.lastFingerprint='';this.lastSaid=null;
     }
     cancelTask() {
         this.generation++;this.task.cancelTask();this.queue.clear();clearTimeout(this.wakeTimer);this.wakeTimer=null;
-        this.agent.prompter?.cancelPending?.();this.pendingWake=null;
+        this.agent.prompter?.cancelPending?.();this.pendingWake=this.missed=null;
         if(this.currentDirective) this.lastDirective={...this.currentDirective,outcome:'stopped'};
         this.currentDirective=null;
     }
@@ -62,7 +68,7 @@ export class AgentSystem {
         const interrupted=()=>generation!==this.generation||shouldInterrupt();
         const operation=this.pending.then(async()=>{
             if(interrupted()) return false;
-            const supervision = message.startsWith('[Supervision event]');
+            const supervision = message.startsWith(SUPERVISION);
             if (!supervision) {
                 this.retasks = 0;
                 // A reply to an earlier request must not silence the current one.
@@ -97,13 +103,18 @@ export class AgentSystem {
             }
             try {
                 const used=await this.assess(source,message,interrupted);
+                this.missed=null;
                 if(typeof onResult==='function') onResult({stalled:false,usedTool:Boolean(used),progressed:Boolean(used),brain:true});
                 return used;
             }
             catch(error) {
                 if(!interrupted()) {
                     console.warn('Brain request failed:',error.stack||error);
-                    await this.reportProblem(source,error);
+                    // A timed check is left out: the next one asks again anyway.
+                    const event=supervision&&!message.startsWith(`${SUPERVISION} Periodic status:`);
+                    if(event) this.missed={source,message:this.missed?.message??message.slice(SUPERVISION.length).trim(),at:this.now(),times:(this.missed?.times??0)+1};
+                    // The player hears of an event that failed the first time only: what follows is the bot's own trying.
+                    if(!event||this.missed.times===1) await this.reportProblem(source,error);
                 }
                 if(typeof onResult==='function') onResult({stalled:false,usedTool:false,progressed:false,failed:true,cancelled:Boolean(interrupted()),brain:true,error:error?.message||String(error)});
                 return false;
@@ -261,14 +272,22 @@ export class AgentSystem {
             if(status==='continue'&&(this.gatedChecks||0)<3) {this.gatedChecks=(this.gatedChecks||0)+1;return;}
             this.gatedChecks=0;
         }
-        await this.handleMessage(event.source,`[Supervision event] ${event.message}`,()=>false,1);
+        await this.handleMessage(event.source,`${SUPERVISION} ${event.message}`,()=>false,1);
     }
     tick() {
+        this.tellAgain();
         if(!this.ready||!this.agent.prompter.use_brain||!this.currentDirective) return;
         const seconds=this.agent.prompter.profile?.brain_check_in_seconds??settings.brain_check_in_seconds??60;
         if(seconds<=0||this.now()-this.lastCheck<seconds*1000) return;
         this.lastCheck=this.now();
         this.wake(this.currentDirective.source,`Periodic status: ${this.agent.actions.currentActionLabel||'awaiting Task response'}. ${this.agent.actions.progress?.message||''}`);
+    }
+    /** Tells the Brain again, after a while, of an event it could not be told: nothing else would wake it. */
+    tellAgain() {
+        const {missed}=this;
+        if(!missed||missed.times>TOLD_AGAIN||this.wakeTimer||this.agent.prompting||this.now()-missed.at<TELL_AGAIN_MS*2**(missed.times-1)) return;
+        missed.at=Infinity; // until it is known how this one went
+        this.wake(missed.source,`The request that told you this failed, so here it is again. ${missed.message}`);
     }
     async reply(source,message,decision,interrupted) {
         const reply=decision.reply||await this.rp.respond(source,message,decision);
