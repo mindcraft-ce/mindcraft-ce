@@ -20,6 +20,7 @@ import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/
 import { isFailureReply } from './failure_replies.js';
 import { selfPrompterOf } from '../agent/self_prompting/points.js';
 import { withoutThinking } from './thinking.js';
+import { askShorterWhenTooLong } from './too_long.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -484,12 +485,15 @@ export class Prompter {
         let abort;
         let text, calls, reasoning;
         const vision = visionSettings(this.profile, settings);
+        // The fresh block (none, or one turn) goes with a conversation that is made shorter too.
+        const freshTurns = requestMessages.slice(messages.length);
         // Kept for the MindServer page, which shows the last conversation request's prompt. Brain/Task/RP
         // requests must not overwrite it.
         if (role === 'conversation') this.last_system_prompt = prompt;
         try {
             [text, calls, reasoning] = await this.usage.run(role, () => Promise.race([
-                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections}),
+                askShorterWhenTooLong(messages, turns => sendToolRequest(model, [...turns, ...freshTurns], prompt, tools, response_format,
+                    {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections})),
                 new Promise((_, reject) => {
                     abort = () => reject(signal.reason);
                     signal.addEventListener('abort', abort, {once:true});
