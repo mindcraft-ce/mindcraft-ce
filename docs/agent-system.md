@@ -125,6 +125,8 @@ description is design context, not an additional implemented layer.
 `max_tool_calls_per_response` (12) bound loops/batches.
 `request_timeout_seconds` (120) bounds native requests. Stopping aborts supported
 provider requests and ignores late replies; consumed usage is not refunded.
+A Brain that could not be told how a task went, because its request failed, is told
+again after 30 seconds, then after 1, 2 and 4 minutes more.
 
 Versioned goals, checklists, RP notes, locations and directive snapshots are
 saved atomically in `bots/<name>/memory.json`. Enable `load_memory` to restore.
