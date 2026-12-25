@@ -96,6 +96,11 @@ cancelled action continuations cannot start work. Repeated unchanged tasks are
 bounded. Completion wakes Brain once; timed checks run only with an active
 directive. `brain_check_in_seconds: 0` disables timed checks.
 
+A death ends the job. Once the bot is back and has stayed alive for a few seconds,
+the Brain is told which job was cut short and decides what comes next. Deaths close
+together are told together. After a player's stop a death asks nothing, over a restart
+too, until someone speaks to the bot again.
+
 ### What a stop ends
 
 Who asks decides how much a stop ends. A model halts the bot; it doesn't throw away what a player asked for.

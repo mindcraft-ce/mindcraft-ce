@@ -300,7 +300,7 @@ export class Agent {
     }
 
     shutUp() {
-        this.agentSystem?.cancelTask();
+        this.agentSystem?.hold();
         this.shut_up = true;
         // A paused goal too, and before the conversations end: their end is what starts a paused goal again.
         if (!selfPrompterOf(this).isStopped()) {
@@ -497,7 +497,8 @@ export class Agent {
      */
     async runUserCommand(source, commandName, run, message = null) {
         this.cancelWaitingAnswer();
-        if (['!stop', '!restart', '!clearChat'].includes(commandName)) this.agentSystem?.cancelTask();
+        if (commandName === '!stop') this.agentSystem?.hold();
+        else if (['!restart', '!clearChat'].includes(commandName)) this.agentSystem?.cancelTask();
         if (commandName === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
         fireAndForget(() => this.routeResponse(source, `*${source} used ${commandName.substring(1)}*`), 'Error routing response');
         // The model does not see a command someone else runs on it unless it is in the recent behaviors log.
@@ -692,10 +693,11 @@ export class Agent {
             // reads these to tell that the bot is dying.
             this.bot.lastDamageTime = 0;
             this.bot.lastDamageTaken = 0;
-            this.agentSystem?.cancelTask();
+            this.agentSystem?.died();
             this.actions.cancelResume();
             this.actions.stop().catch(error => console.error('Error stopping after death:', error));
         });
+        this.bot.on('spawn', () => this.agentSystem?.respawned());
         this.bot.on('kicked', (reason) => {
             if (!this._disconnectHandled) {
                 const { msg } = handleDisconnection(this.name, reason);
