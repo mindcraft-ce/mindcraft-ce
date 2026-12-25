@@ -580,6 +580,7 @@ export class Agent {
         const inGameMessage = message.length > limit && limit > 0
             ? message.substring(0, limit - 3) + '...' : message;
 
+        if (settings.speak) speak(to_translate, this.prompter.profile.speak_model);
         if (settings.only_chat_with.length > 0) {
             for (let username of settings.only_chat_with) {
                 this.bot.whisper(username, inGameMessage);
@@ -587,9 +588,6 @@ export class Agent {
             sendOutputToServer(this.name, message);
         }
         else {
-            if (settings.speak) {
-                speak(to_translate, this.prompter.profile.speak_model);
-            }
             if (settings.chat_ingame) {this.bot.chat(inGameMessage);}
             sendOutputToServer(this.name, message);
         }
