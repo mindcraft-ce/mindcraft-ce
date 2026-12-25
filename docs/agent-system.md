@@ -65,6 +65,10 @@ Repeating the same tool call with the same result, repeating a short call cycle,
 or making several calls without inventory, new-position, or action progress gets
 one warning to the model. Continued stalling ends the loop as blocked instead of
 spending the remaining step/call budget; genuine progress resets the detector.
+A call that fails in the same words is counted apart: the model is warned the second
+time and the work ends as blocked the third. Standing on another block does not
+reset that count. A new item, another action done, or a walk or dig that gains
+ground does.
 A `!goal` self-prompting goal stays active across stalled, failed, or text-only
 attempts: the next self-prompt includes a short note, and every failed or
 non-progressing attempt backs off (2s, 10s, 30s, then 60s). Native mode asks for
