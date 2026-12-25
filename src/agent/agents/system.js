@@ -114,6 +114,8 @@ export class AgentSystem {
     }
     async assess(source,message,interrupted=()=>false,attempt=0,steps=0) {
         const decision=await this.brain.processRequest(source,message);
+        // A reply that is not used stays in the conversation, and a provider refuses one with a call that has no result.
+        if(interrupted()) for(const call of decision?.operations??[]) this.brain.recordToolResult(call,'Cancelled before execution.');
         if(interrupted()||!decision) return false;
         if(decision.operations) {
             let errorText='',terminal=false;
