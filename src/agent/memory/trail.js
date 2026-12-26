@@ -299,6 +299,22 @@ export function createTrail({ scope, now = Date.now, canWalkStraight = () => tru
             return last;
         },
 
+        /**
+         * The ways walked across a square of ground, as lines [x1, z1, x2, z2], one for each pair of linked crumbs
+         * with either end in it. The latest walked come first when there are more than `limit`.
+         */
+        linesWithin(min, max, { limit = Infinity } = {}) {
+            const inside = c => c.x >= min.x && c.x <= max.x && c.z >= min.z && c.z <= max.z;
+            const lines = new Map();
+            for (const crumb of crumbs.values()) for (const { to, lastUsed } of crumb.links) {
+                if (!inside(crumb) && !inside(to)) continue;
+                const key = crumb.id < to.id ? `${crumb.id},${to.id}` : `${to.id},${crumb.id}`;
+                const at = Math.max(lastUsed ?? 0, lines.get(key)?.at ?? 0);
+                lines.set(key, { at, line: [crumb.x, crumb.z, to.x, to.z] });
+            }
+            return [...lines.values()].sort((a, b) => b.at - a.at).slice(0, limit).map(({ line }) => line);
+        },
+
         /** One crumb with its links, as a copy. */
         get(id) {
             const crumb = crumbs.get(id);

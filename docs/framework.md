@@ -5,9 +5,9 @@ a part of the agent that stands by itself, such as self-prompting or the tick re
 agent sets its modules up through a **kernel**, which also tells them when the moments of the bot's life come
 and undoes what they attached. This page is the contract between the two.
 
-Self-prompting (`!goal`), vision (`allow_vision`), the reflexes on the physics tick, world memory, fair play and
-smelting are the modules there are. The rest of the agent is as it was: a part of it becomes a module when something is gained by
-it.
+Self-prompting (`!goal`), vision (`allow_vision`), the reflexes on the physics tick, world memory, fair play, smelting,
+and what the MindServer page can do to a bot and shows of it (`src/agent/page/`, `live_log`) are the modules there are.
+The rest of the agent is as it was: a part of it becomes a module when something is gained by it.
 
 ## At a Glance
 
@@ -91,7 +91,7 @@ own: what it attaches through that one lasts until the lifetime comes again.
 | `firstSpawn` | The bot first stands in the world | Once |
 | `scope` | The bot is in another world or dimension than at the spawn before. Handed the scope's name | Each change |
 | `spawn` | Every spawn, a respawn after a death included | Every time |
-| `end` | Before the process exits | Once |
+| `end` | Before the process exits. Handed `{ reason }`, in words, or null when none was given | Once |
 
 - **At a spawn the order is** `firstSpawn` (the first time), `scope` (when it changed), then `spawn`.
 - **A respawn is not a new scope.** What is built per world or dimension (world memory's files, what the
@@ -282,6 +282,7 @@ THE LIFE: the bot's own moments
 | `src/agent/perception/points.js` | Slots `SIGHT_RULES`, `PERCEPTION` |
 | `src/agent/memory/points.js` | The slot `WORLD_MEMORY`: world memory's handle |
 | `src/agent/self_prompting/points.js` | The slot `SELF_PROMPTER`: the agent's own goal (`!goal`), asked by the turn, the conversations and the history |
+| `src/agent/page/points.js` | The registry `PAGE_REQUESTS`: what the MindServer page may ask of the bot |
 | `src/agent/vision/points.js` | The slot `VISION`: the agent's camera, asked by the look commands and native vision's tools |
 
 Each point's own file says what it is handed, what it answers, and what each band decides.

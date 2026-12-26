@@ -17,6 +17,14 @@ export function normalizeUsage(response={}) {
     return {input:valid(input),output:valid(output),cached:Math.min(valid(input),valid(cached)),
         written:Math.min(Math.max(valid(input)-valid(cached),0),valid(write)),cost:Number.isFinite(u.cost)&&u.cost>=0?u.cost:null};
 }
+/** What can be limited, as in the setting `usage_budget`. */
+export const LIMITS=['usd_per_session','usd_per_day','tokens_per_hour'];
+/** A `usage_budget` setting, once each limit in it is a number or left out. */
+export function checkedBudget(config) {
+    for(const key of LIMITS)
+        if(config?.[key]!=null&&(!Number.isFinite(config[key])||config[key]<0)) throw new Error(`Invalid usage_budget.${key}`);
+    return config||{};
+}
 /**
  * Whether the provider turned a request away before any model ran (a rate limit, a bad request, a wrong key). A tool
  * call that the host could not read (Groq) is refused too, but the model wrote it first.
@@ -48,12 +56,10 @@ class KnownRates {
 export class UsageMeter {
     // agent: the agent whose models are metered, whose modules stand round each request (MODEL_CALL, points.js).
     constructor(config={}, {now=Date.now,file=null,agent=null}={}) {
-        this.config=config||{};this.now=now;this.file=file;this.agent=agent;this.sessionCost=0;this.calls=0;this.events=[];this.byRole={};this.instrumented=new WeakSet();
+        this.config=checkedBudget(config);this.now=now;this.file=file;this.agent=agent;this.sessionCost=0;this.calls=0;this.events=[];this.byRole={};this.instrumented=new WeakSet();
         this.rates=new Map();
         this.day=this.dayKey();this.dayCost=0;
         this.earlierUnpriced=0; // today's replies without a price from before the bot was started, whoever's they were
-        for(const key of ['usd_per_session','usd_per_day','tokens_per_hour'])
-            if(this.config[key]!=null&&(!Number.isFinite(this.config[key])||this.config[key]<0)) throw new Error(`Invalid usage_budget.${key}`);
         this.unsaved=false; // whether the last save failed: that is warned of once, until one works again
         if(file&&existsSync(file)) {
             try {const saved=JSON.parse(readFileSync(file,'utf8'));if(saved.day===this.day) {this.dayCost=saved.dayCost||0;this.earlierUnpriced=saved.dayUnpriced||0;}this.events=(saved.events||[]).filter(e=>now()-e.at<3600000);}

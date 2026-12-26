@@ -23,6 +23,8 @@ import {
 } from './firehose.js';
 import * as sessions from './sessions.js';
 import { historyPage, historyLength } from './bot_history.js';
+import { BotLog, endOf } from './bot_logs.js';
+import { knownSecrets, scrubber } from '../utils/secrets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -417,6 +419,7 @@ class AgentConnection {
         // whether the optional prismarine-viewer actually started for this agent (null until it reports)
         this.viewer_available = null;
         this.viewer_error = null;
+        this.log = new BotLog(); // what it does, line by line (bot_logs.js)
     }
     setSettings(settings) {
         this.settings = settings;
@@ -1179,6 +1182,17 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             });
         });
 
+        // asks a bot something a module of its answers (src/agent/page/points.js): {result} or {error}
+        socket.on('ask-bot', (agentName, name, args, callback) => {
+            if (!requireControl(callback)) return;
+            if (typeof callback !== 'function') return;
+            const agent = agentConnection(agentName);
+            if (!agent?.socket || !agent.in_game) return callback({ error: `${typeof agentName === 'string' ? agentName : 'The bot'} is not in game.` });
+            agent.socket.timeout(10000).emit('ask-bot', name, args ?? {}, (err, res) => {
+                callback(err ? { error: `${agentName} did not answer.` } : res);
+            });
+        });
+
         // an agent's conversation as the model sees it now: {turns: [{role, content}], memory}, and with the option
         // {system_prompt: true} also system_prompt, the one its last conversation request was sent with
         socket.on('get-history', (agentName, options, callback) => {
@@ -1337,6 +1351,26 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             } catch (error) {
                 console.error('Firehose write failed:', error);
             }
+        });
+
+        // a line of a bot's live log, new or changed: kept, and passed on to the pages as it comes
+        socket.on('bot-log', (line) => {
+            if (!curAgentName || !requireAgent(curAgentName)) return;
+            if (agent_connections[curAgentName]?.log.put(line)) emitToControl('bot-log', curAgentName, line);
+        });
+
+        // the live log so far, with the end of what the bot's process has printed (its output.log), or with {since},
+        // the `output_size` of the answer before, what it has printed after that, as much as one answer holds
+        socket.on('get-bot-log', (agentName, options, callback) => {
+            if (typeof options === 'function') [options, callback] = [{}, options];
+            if (!requireControl(callback)) return;
+            const agent = agentConnection(agentName);
+            if (!agent) return callback?.({ error: `Agent '${typeof agentName === 'string' ? agentName : '?'}' not found.` });
+            const { text, size } = endOf(path.join(sessions.dirs.bots, agentName, 'output.log'), undefined, options?.since);
+            callback?.({
+                on: agent.settings?.live_log === true, lines: agent.log.list(),
+                output: scrubber(knownSecrets(rootSettings, agent.settings))(text), output_size: size,
+            });
         });
 
         // the browser viewer is optional: the agent process reports whether it started so the page does not

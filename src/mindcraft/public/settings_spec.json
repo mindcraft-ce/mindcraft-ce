@@ -245,6 +245,16 @@
         "description": "Whether to render bot view for user observation. Does not give bot vision.",
         "default": false
     },
+    "live_log": {
+        "type": "boolean",
+        "description": "Live log: the bot's card shows what it does as it happens: the tools its models call and what came of them, what was said to it and what it said. See docs/mindserver-page.md",
+        "default": true
+    },
+    "pause_before_tools": {
+        "type": "boolean",
+        "description": "Start with the pause before each tool call on: each call waits for you to run, skip or change it on the bot's card, while the page is open. The switch is in the card's Activity section",
+        "default": false
+    },
     "allow_insecure_coding": {
         "type": "boolean",
         "description": "Whether to allow newAction command that let's LLM write/run code on host computer. Despite sandboxxing, it is potentially insecure.",

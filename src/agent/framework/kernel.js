@@ -18,7 +18,7 @@ export const LIFETIMES = Object.freeze({
     firstSpawn: Object.freeze({ repeats: false, about: 'once, when the bot first stands in the world' }),
     scope: Object.freeze({ repeats: true, holds: 'spawn', about: 'each time the bot is in another world or dimension than before' }),
     spawn: Object.freeze({ repeats: true, about: 'every spawn, a respawn after a death included' }),
-    end: Object.freeze({ repeats: false, about: 'before the process exits; waited for, up to a deadline' }),
+    end: Object.freeze({ repeats: false, about: 'before the process exits, told why ({ reason }); waited for, up to a deadline' }),
 });
 
 /** The order of two places (see `placesFrom` in the kernel): number by number, and a place before those under it. */
@@ -563,14 +563,16 @@ export function createKernel({ agent = null, config = {}, profile = {}, onFailur
         entered: lifetime => entered.has(lifetime),
 
         /**
-         * The end: every module's "end" handler is called, in order and at once, and the promises they return are
-         * waited for, up to a deadline. Call it before the process exits. A handler that fails is reported and
-         * does not stop the others. A second call returns the first one's promise.
+         * The end: every module's "end" handler is called, in order and at once, with why the agent is ending
+         * (`{ reason }`), and the promises they return are waited for, up to a deadline. Call it before the process
+         * exits. A handler that fails is reported and does not stop the others. A second call returns the first
+         * one's promise, and the first call's reason is the one told.
          * @param {object} [options]
          * @param {number} [options.deadlineMs]
+         * @param {string|null} [options.reason] - in words: the shutdown message, say. Null when none was given
          * @returns {Promise<{late: string[]}>} the modules that had not finished at the deadline
          */
-        end({ deadlineMs = 3000 } = {}) {
+        end({ deadlineMs = 3000, reason = null } = {}) {
             if (ending) return ending;
             // Set before any handler runs: one that reaches the end again (through the agent's exit) gets this
             // same promise, and nothing is added or entered from here on.
@@ -580,7 +582,7 @@ export function createKernel({ agent = null, config = {}, profile = {}, onFailur
             for (const handler of inOrder(handlers.end)) {
                 const { record } = handler;
                 try {
-                    const result = handler.fn(makeCtx(record, handler.owner, { setup: false, path: handler.place }));
+                    const result = handler.fn(makeCtx(record, handler.owner, { setup: false, path: handler.place }), { reason });
                     if (typeof result?.then !== 'function') continue;
                     const waited = Promise.resolve(result).then(null, error => log.error(`[framework] ${failure(record, 'at "end"', error).message}`))
                         .then(() => pending.delete(waited));

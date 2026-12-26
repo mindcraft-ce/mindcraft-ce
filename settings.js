@@ -135,6 +135,15 @@ const settings = {
     "max_ingame_chat_chars": 1000, // max number of characters allowed in a single in-game chat message (avoids being kicked for spam)
     "render_bot_view": false, // show bot's view in browser at localhost:3000, 3001...
 
+    // Live log: each bot's card on the MindServer page shows what the bot does as it happens: the tools its models
+    // call and what came of them, what the Brain decided, what woke it, what was said to it and what it said. The last
+    // few hundred lines are kept, in memory alone. API keys never show in it. See docs/mindserver-page.md.
+    "live_log": true,
+    // Pause before each tool call: the bot's models wait for you to look at each call on the MindServer page, where you
+    // run it, skip it, change it, or tell the bot something instead. Reflexes go on. It is a switch on the bot's card;
+    // this is how it starts. Calls wait only while the page is open. See docs/mindserver-page.md.
+    "pause_before_tools": false,
+
     // Fair play: the bot knows only what a survival player could see. With it on, block and mob searches
     // find only what is in the bot's line of sight, nothing through walls.
     // "strict" = every rule on; "off" = stock Mindcraft; "custom" = strict, loosened by fair_play_custom.

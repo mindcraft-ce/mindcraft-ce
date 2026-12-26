@@ -64,16 +64,18 @@ class MindServerProxy {
         // conversation.js, full_state.js and the commands pull in runtime modules that
         // read settings at module initialization time. Delay their import chains until
         // after the settings handshake has populated the child-process settings objects.
-        const [{ default: convoManager }, { getFullState }, commands, tools] = await Promise.all([
+        const [{ default: convoManager }, { getFullState }, commands, tools, page] = await Promise.all([
             import('./conversation.js'),
             import('./library/full_state.js'),
             import('./commands/index.js'),
             import('./commands/tool_registry.js'),
+            import('./page/points.js'),
         ]);
         this.convoManager = convoManager;
         this.getFullState = getFullState;
         this.commands = commands;
         this.tools = tools;
+        this.page = page;
 
         this._registerSocketHandlers();
         this.connected = true;
@@ -156,6 +158,9 @@ class MindServerProxy {
                 callback?.({ error: error.message });
             }
         });
+
+        // a request of the page's that a module answers (PAGE_REQUESTS, src/agent/page/points.js)
+        this.socket.on('ask-bot', async (name, args, callback) => { callback?.(await this.page.answerPage(this.agent, name, args)); });
 
         // a command picked in the MindServer page, as {name, params}. answers once it has finished, with what it reported
         this.socket.on('run-command', async (from, command, callback) => {
@@ -290,6 +295,11 @@ class MindServerProxy {
             available: status.available !== false,
             error: typeof status.error === 'string' ? status.error : null,
         });
+    }
+
+    /** Tells the MindServer one line of the bot's live log (src/agent/live_log/), new or changed. */
+    tellLog(line) {
+        this.socket?.emit('bot-log', line);
     }
 
     getSocket() {
