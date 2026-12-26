@@ -20,6 +20,7 @@ export const vision = defineModule({
     // prompt are shaped by, and the browser view of what the bot sees (`render_bot_view`), which is no camera, with
     // the check of its optional packages that it loads by.
     shares: ['vision_settings.js', 'browser_viewer.js', 'viewer_packages.js'],
+    settings: ['allow_vision', 'fair_play', 'fair_play_custom', 'native_vision', 'vision_image_width', 'vision_image_height', 'vision_image_quality'],
     setup,
 });
 

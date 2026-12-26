@@ -41,6 +41,9 @@ export default defineModule({
 | `about` | No | One line on what the module does, for the listing |
 | `enabled(config, profile)` | No | Whether the module runs for this agent. Left out, it always runs |
 | `shares` | No | Files of the module's folder that code outside it may import, besides `index.js` and `points.js` |
+| `settings` | No | The settings (and keys of the profile) the module goes by for as long as it is set up. When one changes while the agent plays, the module is set up afresh: see "Settings That Change" |
+| `follows` | No | The modules whose answer at a slot this one asks for once and keeps. When one of them is set up afresh, so is this one |
+| `onlyWatches` | No | The module has no part in anything the bot does, so a change of its settings is taken up at once, in the middle of an action. Another module's waits for the action to end |
 | `setup(ctx)` | Yes | Attaches the module. Runs once, when the agent starts. What it returns is kept as the module's handle |
 
 The rules:
@@ -293,6 +296,30 @@ In a pipeline the band comes first, and the list orders the modules inside a ban
 
 Modules named in `extra_modules` come after the built-in ones, in the order named.
 
+## Settings That Change
+
+A setting can change while the agent plays. `ctx.config` is always the settings as they are, so what a module reads
+each time it needs it needs nothing more. What it reads once, as it is set up, it names:
+
+```js
+export default defineModule({
+    name: 'fair_play',
+    enabled: (config, profile) => resolvePolicy({ ...config, ...profile }).mode !== 'off',
+    settings: ['fair_play', 'fair_play_custom'],  // read at setup: a change of one sets the module up afresh
+    follows: ['world_memory'],                    // it asks memory's slot once in each world, and goes by the answer
+    setup,
+});
+```
+
+- **`kernel.affectedBy(keys)`** names the modules a change reaches: those that name one of the keys, those whose
+  `enabled` answers otherwise now, and those that follow one of these.
+- **`kernel.renew(names)`** takes those off and sets them up again together, each in its own place in the order, as a
+  start does. The agent ends up as a start with those settings would have it. When one fails, none of them is on, and
+  whoever asked puts the settings back and asks again.
+- **What a module holds goes with it,** as when it is taken off at the end: so it saves what is worth keeping in what
+  it gives `ctx.own`. The others are left alone, and so is a goal under way, since self-prompting names no settings.
+- A module that names nothing is set up afresh only when its `enabled` answers otherwise.
+
 ## Finding the Kernel
 
 Code that is handed only the agent or the bot finds the kernel with `kernelOf(agentOrBot)`
@@ -352,7 +379,7 @@ there that you would run yourself.
 | `src/agent/framework/index.js` | The framework's public face: what modules and hosts import |
 | `src/agent/framework/module.js` | `defineModule`: the manifest and its checks |
 | `src/agent/framework/points.js` | `defineSlot`, `definePipeline`, `defineRegistry`, `Refusal`: the kinds of point modules meet at |
-| `src/agent/framework/kernel.js` | The kernel: setup, lifetimes, slots, pipelines, the end, the listing, `kernelOf`, `ask`, `run` |
+| `src/agent/framework/kernel.js` | The kernel: setup, setting up afresh, lifetimes, slots, pipelines, the end, the listing, `kernelOf`, `ask`, `run` |
 | `src/agent/framework/pipeline.js` | One pipeline's interceptors put together into one function |
 | `src/agent/framework/alone.js` | `runAlone` and `runTogether`: one module, or several together, set up by hand on an agent |
 | `src/agent/framework/scope.js` | Scopes: what is attached for a stretch, undone when it ends |
