@@ -2312,6 +2312,21 @@ export const placementMatches = (actual, expected) => actual === expected ||
     (actual === 'grass_block' && expected === 'dirt') ||
     (actual != null && actual !== expected && actual === wallVariant(expected));
 
+/**
+ * Waits, a second at most, for a bot that is dropping or still sliding: only at rest is it plain which cell it stands in.
+ * `overOpen`: it is right over an open cell, which it may be about to drop into, so that shows a tick from now.
+ */
+async function comeToRest(bot, overOpen) {
+    const moving = ({ velocity, onGround, isInWater }) => Boolean(velocity) && !isInWater
+        && (Math.hypot(velocity.x, velocity.z) > 0.03 || (onGround === false && velocity.y <= 0 && bot.game?.gameMode !== 'creative'));
+    for (const end = Date.now() + 1000; (overOpen || moving(bot.entity)) && Date.now() < end && !bot.interrupt_code;) {
+        overOpen = false;
+        if (bot.waitForTicks) await bot.waitForTicks(1);
+        else await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assertActionOwner(bot);
+}
+
 export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontCheat=false, desiredProperties={}) {
     assertActionOwner(bot);
     /**
@@ -2484,11 +2499,15 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         return false;
     }
 
-    const pos = bot.entity.position;
-    const pos_above = pos.plus(Vec3(0,1,0));
     const dont_move_for = ['torch', 'redstone_torch', 'redstone', 'lever', 'button', 'rail', 'detector_rail', 
         'powered_rail', 'activator_rail', 'tripwire_hook', 'tripwire', 'water_bucket', 'string'];
-    if (!dont_move_for.includes(item_name) && (pos.distanceTo(targetBlock.position) < 1.1 || pos_above.distanceTo(targetBlock.position) < 1.1)) {
+    const inTheWay = !dont_move_for.includes(item_name);
+    const inColumn = ({ x, z }) => Math.floor(x) === target_dest.x && Math.floor(z) === target_dest.z;
+    if (inTheWay) await comeToRest(bot, inColumn(bot.entity.position) && Math.abs(bot.entity.position.y - target_dest.y - 1) < 0.1);
+    const pos = bot.entity.position;
+    const pos_above = pos.plus(Vec3(0,1,0));
+    const standsIn = inColumn(pos) && pos.y < target_dest.y + 1 && pos.y + 1.8 > target_dest.y;
+    if (inTheWay && (standsIn || pos.distanceTo(targetBlock.position) < 1.1 || pos_above.distanceTo(targetBlock.position) < 1.1)) {
         // too close
         // The step back is on foot, and changes nothing on its way. Left to itself the pathfinder also builds with
         // the dirt and cobblestone in the bag and digs through what is in its way: a block nobody asked for beside
