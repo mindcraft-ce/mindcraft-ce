@@ -16,11 +16,12 @@ These docs are published at [docs.mindcraft-ce.com/mindcraft-ce/](https://docs.m
 - [The agent system](agent-system.md): native tools, a supervising Brain, task models and decisions.
 - [Fair play](fair-play.md) and [perception](perception.md): limit the bot to what a survival player could see.
 - [World memory](world-memory.md): remember seen blocks, chests, places and changes.
+- [Smelting](smelting.md): load a furnace, leave it working and come back for what is done.
 - [Native vision](native-vision.md), [building with block states](block-state-tools.md) and [walking](walking-tool.md): opt-in observation and building tools.
 - [Cartography](cartography.md) and [prompt caching](prompt-caching.md): optional map routing and request caching.
 - [Online servers, MindServer and Docker](running.md).
 - [Andy models](andy.md): open models built for Minecraft, to run locally.
-- [The framework](framework.md): for contributors, how a module (self-prompting, vision, world memory, fair play, one of your own) attaches to an agent.
+- [The framework](framework.md): for contributors, how a module (self-prompting, vision, world memory, fair play, smelting, one of your own) attaches to an agent.
 
 > [!TIP]
 > Looking for AI players inside the real game client, with mods? That is [Mindcraft Unleashed](https://docs.mindcraft-ce.com/unleashed/).

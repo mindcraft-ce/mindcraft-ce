@@ -35,6 +35,13 @@ const SOUND_AT_SPOT = ['sound_effect', 'named_sound_effect'];
 const SOUND_OF_ENTITY = 'entity_sound_effect';
 const SOUND_OF_EXPLOSION = 'explosion';
 
+// The blocks that open a furnace window (see furnaceOf).
+const FURNACE_KINDS = new Set(['furnace', 'blast_furnace', 'smoker']);
+
+// The cauldrons (see cauldronOf): a block for each thing one can hold. Water and powder snow fill it in three
+// steps (`level`); lava only ever fills it whole.
+const CAULDRONS = new Map([['cauldron', null], ['water_cauldron', 'water'], ['lava_cauldron', 'lava'], ['powder_snow_cauldron', 'powder_snow']]);
+
 /**
  * The name of the sound a packet carries, or null.
  *
@@ -247,5 +254,37 @@ export const javaEdition = Object.freeze({
         const entity = block.blockEntity ?? null;
         const slots = entity ? shelfSlots((entity.Items ?? []).map(item => ({ slot: item.Slot, name: item.id, count: item.count }))) : null;
         return { facing: props.facing ?? null, powered: props.powered === true || props.powered === 'true', slots };
+    },
+
+    /**
+     * Whether a block is a furnace (or a blast furnace or a smoker), and whether it is lit. A lit furnace
+     * glows and smokes, so a player who can see it knows it is burning. Java says so with the block's `lit`
+     * property.
+     *
+     * @param {object|null} block - a block, as the bot knows it
+     * @returns {{kind: 'furnace'|'blast_furnace'|'smoker', lit: boolean}|null} null for anything else
+     */
+    furnaceOf(block) {
+        if (!block || !FURNACE_KINDS.has(block.name)) return null;
+        let lit;
+        try { lit = block.getProperties?.()?.lit; } catch { lit = undefined; }
+        return { kind: block.name, lit: lit === true || lit === 'true' };
+    },
+
+    /**
+     * What a cauldron holds, and whether it is full: a bucket takes only a full one. Java has a block for
+     * each liquid, and a `level` for water and powder snow; a lava cauldron is always full.
+     * @param {object|null} block - a block, as the bot knows it
+     * @returns {{liquid: 'water'|'lava'|'powder_snow'|null, full: boolean}|null} null for anything but a
+     *   cauldron; `liquid` null for an empty one
+     */
+    cauldronOf(block) {
+        if (!block || !CAULDRONS.has(block.name)) return null;
+        const liquid = CAULDRONS.get(block.name);
+        if (liquid === null) return { liquid: null, full: false };
+        if (liquid === 'lava') return { liquid, full: true };
+        let level;
+        try { level = Number(block.getProperties?.()?.level); } catch { level = NaN; }
+        return { liquid, full: level === 3 };
     },
 });
