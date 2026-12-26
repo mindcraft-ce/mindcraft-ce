@@ -75,10 +75,11 @@ try {
 
 /**
  * Whether a generation ended because it was cancelled (the action was aborted, or a newer command took over). Such
- * a request is over, so it is not made again.
+ * a request is over, so it is not made again. One that took too long also reads "aborted due to timeout", and is a
+ * failed attempt like any other.
  */
 export function isCancelled(error) {
-    return Boolean(error && (
+    return Boolean(error && error.name !== 'TimeoutError' && (
         error.name === 'AbortError' ||
         error.code === 'ABORT_ERR' ||
         error.code === 'cancelled' ||

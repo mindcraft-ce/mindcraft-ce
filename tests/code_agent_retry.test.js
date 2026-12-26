@@ -35,6 +35,13 @@ test('each retry carries what was wrong with the attempt before it', async () =>
     assert.doesNotMatch(agent.asked[2], /503/, 'only the last failure is told');
 });
 
+test('a request that took too long is an attempt that failed, and not a stop', async () => {
+    // What AbortSignal.timeout gives as its reason, which is what the prompter rejects with.
+    const agent = agentReplying(new DOMException('The operation was aborted due to timeout', 'TimeoutError'), reply('const a = 1;'));
+    assert.ok(await new CodeAgent(agent).generateAugment(spec));
+    assert.match(agent.asked[1], /PREVIOUS ATTEMPT FAILED:\n.*timeout/);
+});
+
 test('code that does not parse is told as such', async () => {
     const agent = agentReplying(reply('const = ;'), reply('const a = 1;'));
     assert.ok(await new CodeAgent(agent).generateAugment(spec));
