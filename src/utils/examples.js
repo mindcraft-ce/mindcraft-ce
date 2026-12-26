@@ -15,6 +15,7 @@ export class Examples {
         this.lacks = lacks;
         this.reported = false;
         this.embeddings = {};
+        this.waiting = false; // for room below a usage limit, to rank them by meaning
     }
 
     turnsToText(turns) {
@@ -35,7 +36,12 @@ export class Examples {
 
     async load(examples) {
         this.examples = Array.isArray(examples) ? examples : [];
+        await this.embedAll();
+    }
+
+    async embedAll() {
         this.embeddings = {};
+        this.waiting = false;
         if (!this.model) return; // Early return if no embedding model
 
         if (!(this.select_num > 0) || this.examples.length === 0)
@@ -60,9 +66,11 @@ export class Examples {
                 this.embeddings[turn_text] = embeddings[index];
             });
         } catch (err) {
-            console.warn('Error with embedding model, using word-overlap instead.');
-            this.model = null;
             this.embeddings = {};
+            // A usage limit says nothing of the model: it is asked again once there is room.
+            this.waiting = String(err?.code ?? '').startsWith('budget_');
+            console.warn(this.waiting ? 'The usage limit holds the embedding model back, using word-overlap for now.' : 'Error with embedding model, using word-overlap instead.');
+            if (!this.waiting) this.model = null;
         }
     }
 
@@ -72,7 +80,8 @@ export class Examples {
 
         const turn_text = this.turnsToText(turns);
         let embedding = null;
-        if (this.model) {
+        if (this.waiting) await this.embedAll();
+        if (this.model && !this.waiting) {
             try {
                 const candidate = await this.model.embed(turn_text);
                 if (isValidEmbedding(candidate)) {

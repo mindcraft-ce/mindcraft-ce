@@ -15,13 +15,24 @@ export class SkillLibrary {
         this.skill_signatures = {};
         this.always_show_skills = ['skills.placeBlock', 'skills.wait', 'skills.breakBlockAt'];
         this.always_show_skills_docs = {};
+        this.waiting = false; // for room below a usage limit, to rank the docs by meaning
     }
 
     async initSkillLibrary() {
         const skillDocs = getSkillDocs();
         this.skill_docs = skillDocs;
         this.skill_signatures = getSkillSignatures();
+        await this.embedSkillDocs();
+        this.always_show_skills_docs = {};
+        for (const skillName of this.always_show_skills) {
+            this.always_show_skills_docs[skillName] = this.skill_docs.find(doc => doc.includes(skillName));
+        }
+    }
+
+    async embedSkillDocs() {
+        const skillDocs = this.skill_docs;
         this.skill_docs_embeddings = {};
+        this.waiting = false;
         if (this.embedding_model) {
             try {
                 const func_name_descs = skillDocs.map(docSummary);
@@ -44,14 +55,12 @@ export class SkillLibrary {
                     this.skill_docs_embeddings[doc] = embeddings[index];
                 });
             } catch (error) {
-                console.warn('Error with embedding model, using word-overlap instead.');
-                this.embedding_model = null;
                 this.skill_docs_embeddings = {};
+                // A usage limit says nothing of the model: it is asked again once there is room.
+                this.waiting = String(error?.code ?? '').startsWith('budget_');
+                console.warn(this.waiting ? 'The usage limit holds the embedding model back, using word-overlap for now.' : 'Error with embedding model, using word-overlap instead.');
+                if (!this.waiting) this.embedding_model = null;
             }
-        }
-        this.always_show_skills_docs = {};
-        for (const skillName of this.always_show_skills) {
-            this.always_show_skills_docs[skillName] = this.skill_docs.find(doc => doc.includes(skillName));
         }
     }
 
@@ -74,7 +83,8 @@ export class SkillLibrary {
             skill_doc_similarities = [];
         } else {
             let latest_message_embedding = null;
-            if (this.embedding_model) {
+            if (this.waiting) await this.embedSkillDocs();
+            if (this.embedding_model && !this.waiting) {
                 try {
                     const candidate = await this.embedding_model.embed(message);
                     if (isValidEmbedding(candidate)) {

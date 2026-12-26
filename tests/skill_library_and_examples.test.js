@@ -182,3 +182,28 @@ test('Gemini.embed unwraps ContentEmbedding.values into a numeric vector and rej
     gemini.genAI.models.embedContent = () => Promise.resolve({ embeddings: [{}] });
     await assert.rejects(() => gemini.embed('craft a pickaxe'), /Gemini returned no embedding/);
 });
+
+test('a usage limit at the start puts embeddings off, and does not switch them off', async t => {
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(console, 'log', () => {});
+    let full = true, asked = 0;
+    const vectorFor = text => (/iron/.test(text) ? [1, 0] : [0, 1]);
+    const model = { embed(text) {
+        asked++;
+        return full ? Promise.reject(Object.assign(new Error('Model usage budget reached'), { code: 'budget_exhausted' })) : Promise.resolve(vectorFor(text));
+    } };
+    const turns = text => [{ role: 'user', content: `Sam: ${text}` }];
+    const examples = new Examples(model, 1), library = new SkillLibrary({}, model);
+    await examples.load([turns('dig up the metal, iron'), turns('ore ore ore')]);
+    await library.initSkillLibrary();
+    assert.deepEqual(await examples.getRelevant(turns('iron ore ore')), [turns('ore ore ore')], 'by words for now');
+    assert.match(await library.getRelevantSkillDocs('craft a wooden pickaxe', 5), /skills\.craftRecipe/);
+    full = false;
+    assert.deepEqual(await examples.getRelevant(turns('iron ore ore')), [turns('dig up the metal, iron')], 'by meaning again');
+    await library.getRelevantSkillDocs('iron', 5);
+    assert.equal(Object.keys(library.skill_docs_embeddings).length, library.skill_docs.length);
+    asked = 0;
+    await examples.getRelevant(turns('iron'));
+    await library.getRelevantSkillDocs('iron', 5);
+    assert.equal(asked, 2, 'the texts themselves are asked for once');
+});
