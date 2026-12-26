@@ -1,7 +1,7 @@
 // Who has the bot's hand. The main hand holds one item at a time, and the use button (eat, draw a bow, raise a
 // shield) works on what is held, so something that wants to swap the item or press the button while the bot is
 // busy asks here first: the hit in passing (combat.js) swaps to a weapon only while the hand is free, and the
-// shield reflex (reflexes.js) raises the shield only while no other item is in use.
+// shield reflex (tick_reflexes/reflexes.js) raises the shield only while no other item is in use.
 //
 // The hand is busy:
 //   - while an item is in use: a meal, a drawn bow, a raised shield, or anything else put to use in the main hand
@@ -10,9 +10,10 @@
 //   - while the pathfinder digs or builds with what it holds
 //
 // What is in use is told here by whoever presses the button: holdHand for a use that has a known end (a meal, a
-// bow's draw), and noteItemUse/noteItemRelease from the wrap of activateItem and deactivateItem (reflexes.js) for
-// every use, including code that presses it directly. mineflayer's own bot.usingHeldItem is not enough: it drops
-// at any entity's status packet, while the server keeps the item in use.
+// bow's draw), and noteItemUse/noteItemRelease from the pipelines over activateItem and deactivateItem
+// (body/points.js, where the tick reflexes stand) for every use, including code that presses it directly.
+// mineflayer's own bot.usingHeldItem is not enough: it drops at any entity's status packet, while the server keeps
+// the item in use.
 
 const hands = new WeakMap(); // bot -> { holds: Map(token -> what), using: null | 'main' | 'off', since }
 
@@ -37,14 +38,14 @@ export function holdHand(bot, what) {
     return () => { holds.delete(token); };
 }
 
-/** For the wrap of activateItem: an item was put to use, in the off hand (a shield) or the main hand. */
+/** For the `hand` band of activateItem: an item was put to use, in the off hand (a shield) or the main hand. */
 export function noteItemUse(bot, offHand = false) {
     const hand = handOf(bot);
     hand.using = offHand ? 'off' : 'main';
     hand.since = Date.now();
 }
 
-/** For the wrap of deactivateItem: whatever was in use was let go. */
+/** For the `hand` band of deactivateItem, and whoever ends a use some other way: whatever was in use was let go. */
 export function noteItemRelease(bot) {
     const hand = handOf(bot);
     hand.using = null;

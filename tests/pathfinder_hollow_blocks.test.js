@@ -8,7 +8,7 @@ import { Vec3 } from 'vec3';
 import pf from 'mineflayer-pathfinder';
 import { pathfinderBot } from './helpers/pathfinder_bot.js';
 import { startTickPhase } from '../src/utils/tick.js';
-import { installReflexes } from '../src/agent/reflexes.js';
+import { installReflexes } from './helpers/tick_reflexes.js';
 
 // A stone floor at y 69 with a strip of hoppers across it at x = 2.
 const hopperStrip = (x, y) => y < 69 ? 'stone' : y === 69 ? (x === 2 ? 'hopper' : 'stone') : 'air';

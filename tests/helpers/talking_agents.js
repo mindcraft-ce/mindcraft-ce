@@ -5,6 +5,7 @@
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { EventEmitter } from 'node:events';
 import { mock } from 'node:test';
+import { startTickPhase } from '../../src/utils/tick.js';
 
 /** A tool call as a model writes one. */
 export const call = (name, args = {}) => ({ id: `${name}-call`, name, arguments: args });
@@ -153,6 +154,7 @@ async function runThread() {
                 inventory: { items: () => [] }, game: { dimension: 'overworld' }, entity: { position: { x: 0, y: 64, z: 0 } }, entities: {}, food: 20, output: '',
             }),
         });
+        startTickPhase(agent.bot, 'late'); // as initBot does: the tick reflexes run from it
         agent.self_prompter = new SelfPrompter(agent);
         convoManager.initAgent(agent);
         if (mode !== 'text') agent.agentSystem = new AgentSystem(agent);

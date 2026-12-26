@@ -8,6 +8,7 @@ import { createKernel, followBot, kernelOf, loadExtraModules } from './framework
 import { scopeOf } from './scope/scope.js';
 import selfPrompting from './self_prompting/index.js';
 import vision from './vision/index.js';
+import tickReflexes from './tick_reflexes/index.js';
 import worldMemory from './memory/index.js';
 import fairPlay from './fairplay/index.js';
 
@@ -17,6 +18,8 @@ export const MODULES = Object.freeze([
     selfPrompting,
     // The camera (`allow_vision`), while fair play does not limit sight.
     vision,
+    // What the bot does on every physics tick, whatever else moves it: the shield, the lava guard. Always on.
+    tickReflexes,
     // The bot remembers what it has seen (`world_memory`).
     worldMemory,
     // Every world search answers only from what the bot can see (`fair_play`).

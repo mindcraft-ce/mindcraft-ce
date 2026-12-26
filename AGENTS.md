@@ -6,7 +6,7 @@ Mindcraft CE is a Node.js / Mineflayer Minecraft bot powered by language models.
 
 - `main.js`, `settings.js`: entry point and global settings.
 - `src/agent/`: agent runtime, commands/skills, modes, memory, perception, fair play, brain/task/RP agents, vision and decisions.
-- `src/agent/modules.js`, `src/agent/framework/`: the list of the agent's modules (self-prompting, vision, world memory, fair play) and the kernel they attach through; see `docs/framework.md`.
+- `src/agent/modules.js`, `src/agent/framework/`: the list of the agent's modules (self-prompting, vision, the tick reflexes, world memory, fair play) and the kernel they attach through; see `docs/framework.md`.
 - `src/models/`: provider adapters (`andy`, `openai`, `google`, `anthropic`, `ollama`, `ollama_cloud`, etc.).
 - `profiles/`: bot profiles and default prompts/templates.
 - `docs/`: user and developer documentation; `docs/site-meta.json` holds docs-site metadata.

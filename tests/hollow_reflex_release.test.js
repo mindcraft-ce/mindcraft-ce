@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import { startTickPhase } from '../src/utils/tick.js';
-import { installReflexes, pauseReflex, unpauseReflex } from '../src/agent/reflexes.js';
+import { pauseReflex, unpauseReflex } from '../src/agent/tick_reflexes/index.js';
+import { installReflexes } from './helpers/tick_reflexes.js';
 import { withAction, releaseAction } from '../src/agent/action_context.js';
 
 function botInComposter() {

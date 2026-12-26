@@ -2,29 +2,40 @@
 // does not let go of an edge over a drop, it bats a ghast's fireball back, and it hits a phantom that swoops at
 // it. They run from the one tick loop
 // (src/utils/tick.js), which says how cheap anything here has to be.
+//
+// Each watch is the module's (index.js), through its context: `ctx.own` for a tick handler, `ctx.listen` for the
+// bot's events. What is in the hand is learned where the hand is used, in the bands of the body's pipelines
+// (src/agent/body/points.js), and no method of the bot is replaced.
 import { Vec3 } from 'vec3';
-import { onTick } from '../utils/tick.js';
-import { worldQueries } from './library/world_queries.js';
-import { metadataField } from './library/mobs.js';
-import { onActionCleanup } from './action_context.js';
-import { holdHand, itemInUse, noteItemUse, noteItemRelease } from './hand.js';
+import { onTick } from '../../utils/tick.js';
+import { worldQueries } from '../library/world_queries.js';
+import { getNearbyEntities } from '../library/world.js';
+import { isHostile, metadataField } from '../library/mobs.js';
+import { onActionCleanup } from '../action_context.js';
+import { holdHand, itemInUse, noteItemUse, noteItemRelease } from '../hand.js';
+import { Refusal } from '../framework/index.js';
+import { ACTIVATE_ITEM, CONSUME, DEACTIVATE_ITEM, EAT } from '../body/points.js';
 
 // Every entity and local block lookup goes through the fair-play provider, like the modes and skills do.
 const knownEntities = bot => worldQueries(bot).entities(bot);
 const localBlock = (bot, pos) => (worldQueries(bot).believedAt ?? worldQueries(bot).blockAt)(bot, pos);
 
-const installed = new WeakSet();
-
-/** Starts the reflexes for a bot. Called once, right after initBot. */
-export function installReflexes(bot) {
-    if (installed.has(bot)) return;
-    if (!bot.tick_handlers) throw new Error('installReflexes needs the tick loop from initBot (startTickPhase).');
-    watchFireballs(bot);
-    watchSwoopers(bot);
-    watchProjectiles(bot);
-    watchHazards(bot);
-    watchHollows(bot);
-    installed.add(bot);
+/**
+ * Starts the reflexes for an agent's bot, as the module's setup (index.js). They stop when the module is taken off
+ * the agent.
+ * @param {object} ctx - the module's context
+ * @param {object} bot - from initBot, with the tick loop started
+ */
+export function startReflexes(ctx, bot) {
+    if (!bot.tick_handlers) throw new Error('The tick reflexes need the tick loop from initBot (startTickPhase).');
+    const shield = { raising: false, mine: false, offHand: false };
+    keepHand(ctx, bot, shield);
+    waitWithMeals(ctx, bot);
+    watchFireballs(ctx, bot);
+    watchSwoopers(ctx, bot);
+    watchProjectiles(ctx, bot, shield);
+    watchHazards(ctx, bot);
+    watchHollows(ctx, bot);
 }
 
 // (z1) A reflex belongs to a mode, and is off when the mode is: the ones that answer an enemy (a fireball batted
@@ -72,7 +83,7 @@ function reflexPaused(bot, name) {
 // Nearly always this returns at its first test: one block type looked up a tick.
 const HOLLOW = ['composter', 'cauldron', 'water_cauldron', 'lava_cauldron', 'powder_snow_cauldron', 'hopper'];
 const HOLLOW_SET = new Set(HOLLOW);
-function watchHollows(bot) {
+function watchHollows(ctx, bot) {
     let way_out = null; // { x, z } the cell it is leaving by, while it is getting out
     const cell = new Vec3(0, 0, 0);
     const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -83,7 +94,8 @@ function watchHollows(bot) {
         bot.setControlState('jump', false);
         bot.setControlState('forward', false);
     };
-    onTick(bot, 'hollow blocks', () => {
+    ctx.own(letGo); // taken off the agent half way out, too
+    ctx.own(onTick(bot, 'hollow blocks', () => {
         if (!reflexOn(bot, 'self_preservation') || reflexPaused(bot, 'hollow_blocks')) return letGo();
         const entity = bot.entity;
         if (!entity) return letGo();
@@ -110,7 +122,7 @@ function watchHollows(bot) {
         bot.setControlState('back', false);
         bot.setControlState('jump', true);
         bot.setControlState('forward', true);
-    });
+    }));
 }
 
 // A ghast's fireball that is hit flies off the way the one who hit it is looking: a player bats it back at the
@@ -128,11 +140,11 @@ function watchHollows(bot) {
 //     should go, and looks a tick before it swings: the server takes the look it was last sent.
 //   - A swing the server finds out of reach costs nothing, so the bot swings on every tick from a little before
 //     the fireball can be in reach until it is gone. Being a tick or two wrong about where it is does not matter.
-function watchFireballs(bot) {
+function watchFireballs(ctx, bot) {
     const balls = new Map(); // entity id -> what is known of it
     const REACT = 9.5; // blocks from the eyes, as worked out, at which the bot stops and turns to the ghast
     const SWING = 8.5; // and from which it swings
-    bot.on('entitySpawn', (entity) => {
+    ctx.listen(bot, 'entitySpawn', (entity) => {
         if (entity?.name !== 'fireball' || !bot.entity) return;
         const from = entity.position.clone();
         // who shot it: the ghast nearest to where it appeared
@@ -144,8 +156,8 @@ function watchFireballs(bot) {
         }
         balls.set(entity.id, { entity, from, seen: from.clone(), at: from.clone(), dir: null, speed: 0.1, shooter, looked: 0, swung: false, server: Infinity, done: false, began: 0 });
     });
-    bot.on('entityGone', (entity) => { if (entity) balls.delete(entity.id); });
-    onTick(bot, 'fireballs', () => {
+    ctx.listen(bot, 'entityGone', (entity) => { if (entity) balls.delete(entity.id); });
+    ctx.own(onTick(bot, 'fireballs', () => {
         if (balls.size === 0 || !bot.entity || bot.health <= 0 || !reflexOn(bot, 'self_defense')) return;
         // by id: a provider may hand out another object for the same entity (a stand-in for one just out of view)
         const seen = new Set(knownEntities(bot).map(entity => entity.id));
@@ -205,17 +217,17 @@ function watchFireballs(bot) {
             try { bot.attack(coming.entity); coming.swung = true; } catch (err) { /* gone already */ }
         }
         coming.looked++;
-    });
+    }));
 }
 
 // (y1a) A phantom circles high over the bot and swoops at it. It does its harm by touching the bot, and a phantom
 // that is hurt on its way in breaks off and goes back up: so whatever the bot is doing and whatever it holds, it
 // hits a phantom that comes within reach. With a sword in hand that is also how one is killed without a bow.
 // The server does not ask where the bot is looking for a hit, so nothing is turned and nothing is stopped.
-function watchSwoopers(bot) {
+function watchSwoopers(ctx, bot) {
     let last_hit = 0;
     let count = 0, about = false;
-    onTick(bot, 'phantoms', () => {
+    ctx.own(onTick(bot, 'phantoms', () => {
         if (!bot.entity || bot.health <= 0 || !reflexOn(bot, 'self_defense')) return;
         // whether there is any phantom about is looked up twice a second, the rest only while there is
         if (count++ % 10 === 0) {
@@ -236,6 +248,70 @@ function watchSwoopers(bot) {
         // anyway: weak or not, it turns the phantom away
         if (!nearest || (nearest_distance > 2.2 && now - Math.max(last_hit, bot._last_swing ?? 0) < 650)) return;
         try { bot.attack(nearest); last_hit = bot._last_swing = now; } catch (err) { /* gone already */ }
+    }));
+}
+
+// The hand (src/agent/hand.js). What the server has in use is told to hand.js where the hand is used, and not read
+// from bot.usingHeldItem: mineflayer drops that flag at any entity's status packet and when the item in the main
+// hand changes, while the server keeps the shield up. A meal or a bow started then is ignored by the server, with
+// nothing ever lowering the shield again. So, whoever makes the call (a skill, a reflex, the model's code, the
+// auto-eat):
+//   - an item put to use is noted, and one used in the main hand while the shield is up lowers the shield first
+//   - an item let go of is noted
+//   - mineflayer's consume starts the meal itself, not through bot.activateItem: it lowers the shield, and holds
+//     the hand to the end of the meal
+//   - the auto-eat presses the button itself and waits for the server to say the meal is eaten, which can be later
+//     than a press is taken to last: the whole meal holds the hand, and when it is over so is the press
+// `hand` is the innermost band of each, so what another module refused or stopped never gets here: the hand and the
+// shield stay as they were.
+// `shield` is what the arrow watch below knows of the shield: whether the watch is raising it right now (`raising`),
+// whether it is up because the watch raised it (`mine`), and whether the item in use is the one in the off hand
+// (`offHand`).
+function keepHand(ctx, bot, shield) {
+    // While the shield is up the server ignores another use. So when it may not be let go of, the use is refused:
+    // sent all the same, it would be taken for one under way.
+    const lowerShield = () => {
+        if (!shield.offHand) return;
+        try { bot.deactivateItem(); } catch (err) { if (err instanceof Refusal) throw err; }
+        if (shield.offHand) throw new Refusal('The shield is up and was not let go of', { code: 'shield_up' });
+    };
+    ctx.intercept(ACTIVATE_ITEM, 'hand', (next, offHand = false) => {
+        if (!offHand) lowerShield();
+        shield.offHand = !!offHand;
+        if (!offHand) shield.mine = false;
+        noteItemUse(bot, offHand);
+        const result = next(offHand);
+        if (offHand && shield.raising) shield.mine = true;
+        return result;
+    });
+    ctx.intercept(DEACTIVATE_ITEM, 'hand', next => {
+        shield.mine = false;
+        shield.offHand = false;
+        noteItemRelease(bot);
+        return next();
+    });
+    ctx.intercept(CONSUME, 'hand', async (next, ...args) => {
+        lowerShield();
+        const release = holdHand(bot, 'eat');
+        try { return await next(...args); } finally { release(); }
+    });
+    ctx.intercept(EAT, 'hand', async (next, ...args) => {
+        const release = holdHand(bot, 'eat');
+        try { return await next(...args); } finally { release(); noteItemRelease(bot); }
+    });
+}
+
+// (z1) Not in a fight. A meal takes the sword out of the hand and stands the bot still for 1.6 s, and the auto-eat
+// started one at 14 food with a zombie in its face. It waits until nothing hostile is in reach and no fight is on;
+// a bot that is starving eats all the same. Entity lookups go through world.js so fair play applies here too.
+function waitWithMeals(ctx, bot) {
+    const attacking = () => ['action:attack', 'action:attackPlayer'].includes(ctx.agent?.actions?.currentActionLabel);
+    ctx.intercept(EAT, 'moment', (next, ...args) => {
+        if (bot.food > 6 && bot.entity) {
+            if (bot.in_combat || attacking()) return false;
+            if (getNearbyEntities(bot, 6).some(entity => entity !== bot.entity && isHostile(entity))) return false;
+        }
+        return next(...args);
     });
 }
 
@@ -249,14 +325,12 @@ function watchSwoopers(bot) {
 //     whoever was walking it is held for those ticks. Then it is let go.
 // The shield has to be in the off hand already: putting it there is not a thing to do on a tick. The hand is only
 // taken when nothing else is using an item (a bow being drawn, a meal: hand.js), and anything that wants the main
-// hand while this has the shield up gets it: see the wrap of activateItem. A fight that has raised the shield
-// itself keeps it; this only turns the bot for what is in the air.
+// hand while this has the shield up gets it: see keepHand. A fight that has raised the shield itself keeps it; this
+// only turns the bot for what is in the air.
 const THROWN = new Set(['arrow', 'spectral_arrow', 'trident', 'small_fireball', 'shulker_bullet', 'wither_skull', 'llama_spit']);
 const AIMERS = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'piglin', 'drowned', 'illusioner']);
-function watchProjectiles(bot) {
+function watchProjectiles(ctx, bot, shield) {
     const flying = new Map(); // entity id -> entity
-    let mine = false;       // the shield is up and it was this that raised it
-    let off_hand = false;   // the item in use is the one in the off hand
     let quiet = 0;          // ticks since there was anything to hold it up for
     let count = 0;
     let aimer = null;       // the mob taking aim at the bot, looked for five times a second
@@ -266,64 +340,16 @@ function watchProjectiles(bot) {
     let seen = new Set();
     let look_now = false;
 
-    // What the server has in use is told to hand.js from these wraps, and not read from bot.usingHeldItem:
-    // mineflayer drops that flag at any entity's status packet and when the item in the main hand changes, while
-    // the server keeps the shield up. A meal or a bow started then is ignored by the server, with nothing ever
-    // lowering the shield again.
-    // installReflexes runs before mineflayer injects its plugins on inject_allowed, when activateItem,
-    // deactivateItem, consume and the auto-eat do not exist on the bot yet. Wrap them as soon as they are present:
-    // immediately on a bot that already has them (tests, late installs), otherwise when injection finishes.
-    const methods = { activate: null, deactivate: null, consume: null, autoEat: null };
-    const wrapItemMethods = () => {
-        if (!methods.activate && typeof bot.activateItem === 'function') {
-            const original = methods.activate = bot.activateItem;
-            bot.activateItem = (offHand = false) => {
-                // a bow while the shield is up: the server would ignore it, so the shield comes down first
-                if (!offHand && off_hand && typeof methods.deactivate === 'function') methods.deactivate.call(bot);
-                off_hand = !!offHand;
-                if (!offHand) mine = false;
-                noteItemUse(bot, offHand);
-                return original.call(bot, offHand);
-            };
-        }
-        if (!methods.deactivate && typeof bot.deactivateItem === 'function') {
-            const original = methods.deactivate = bot.deactivateItem;
-            bot.deactivateItem = () => { mine = false; off_hand = false; noteItemRelease(bot); return original.call(bot); };
-        }
-        // mineflayer's consume starts the meal itself, not through bot.activateItem
-        if (!methods.consume && typeof bot.consume === 'function') {
-            const original = methods.consume = bot.consume;
-            bot.consume = async () => {
-                if (off_hand && typeof methods.deactivate === 'function') methods.deactivate.call(bot);
-                off_hand = false; mine = false;
-                const release = holdHand(bot, 'eat');
-                try { return await original.call(bot); } finally { release(); }
-            };
-        }
-        // the auto-eat presses the button itself and waits for the server to say the meal is eaten, which can be
-        // later than a press is taken to last: the whole meal holds the hand, and when it is over so is the press
-        if (!methods.autoEat && typeof bot.autoEat?.eat === 'function') {
-            const original = methods.autoEat = bot.autoEat.eat;
-            bot.autoEat.eat = async (...args) => {
-                const release = holdHand(bot, 'eat');
-                try { return await original.apply(bot.autoEat, args); } finally { release(); noteItemRelease(bot); }
-            };
-        }
-    };
-    wrapItemMethods();
-    if (!methods.activate || !methods.deactivate || !methods.consume || !methods.autoEat)
-        bot.once?.('inject_allowed', wrapItemMethods);
-
     // The server sends a projectile's place only now and then (an arrow's once a second, a fireball's twice) and
     // mineflayer does not move it in between, so where it is has to be worked out: from the speed it was thrown
     // with, or for a fireball, which gathers speed, as the fireball reflex does it
     const GATHERS = new Set(['small_fireball', 'wither_skull']);
-    bot.on('entitySpawn', (entity) => {
+    ctx.listen(bot, 'entitySpawn', (entity) => {
         if (!entity || !THROWN.has(entity.name)) return;
         flying.set(entity.id, { entity, seen: entity.position.clone(), at: entity.position.clone(), dir: null, speed: 0, age: 0, quiet: 0 });
         look_now = true;
     });
-    bot.on('entityGone', (entity) => { if (entity) flying.delete(entity.id); });
+    ctx.listen(bot, 'entityGone', (entity) => { if (entity) flying.delete(entity.id); });
 
     const inSight = (from, to) => {
         const way = to.minus(from);
@@ -350,14 +376,18 @@ function watchProjectiles(bot) {
         return found;
     };
 
-    onTick(bot, 'projectiles', () => {
+    // Whether it is down is noted where the let-go goes out (keepHand): one that was refused leaves it up, and mine.
+    const lower = () => { if (shield.mine) { try { bot.deactivateItem?.(); } catch (err) { /* refused, or nothing held */ } } };
+    // Taken off the agent, it leaves no shield up, and no record of the hand that nobody keeps any more.
+    ctx.own(() => { lower(); noteItemRelease(bot); });
+
+    ctx.own(onTick(bot, 'projectiles', () => {
         if (!bot.entity || bot.health <= 0) return;
-        if (mine && !bot.usingHeldItem) bot.usingHeldItem = true; // mineflayer's flag fell, the shield did not
-        const lower = () => { if (mine) { mine = false; try { bot.deactivateItem?.(); } catch (err) { /* nothing held */ } } };
-        const shield = bot.inventory?.slots?.[45];
-        if (!reflexOn(bot, 'self_defense') || !shield || !shield.name.includes('shield')) { lower(); return; }
+        if (shield.mine && !bot.usingHeldItem) bot.usingHeldItem = true; // mineflayer's flag fell, the shield did not
+        const held = bot.inventory?.slots?.[45];
+        if (!reflexOn(bot, 'self_defense') || !held || !held.name.includes('shield')) { lower(); return; }
         // the bow duel has its own shield and its own facing, between all the archers at once: left to it
-        if (bot.in_duel) { if (mine) lower(); return; }
+        if (bot.in_duel) { if (shield.mine) lower(); return; }
         if (count++ % 4 === 0 || look_now) {
             const known = knownEntities(bot);
             seen = new Set(known.map(entity => entity.id));
@@ -419,13 +449,16 @@ function watchProjectiles(bot) {
         const use = itemInUse(bot);
         const busy_hand = !!use && use !== 'shield';
         if (!coming && !aimer) {
-            if (mine && ++quiet > 8) lower();
+            if (shield.mine && ++quiet > 8) lower();
             return;
         }
         quiet = 0;
         if (busy_hand) return;
         if (!bot.usingHeldItem) {
-            try { bot.activateItem(true); mine = true; } catch (err) { return; }
+            // it is up only once the use has gone out: a module may have stopped it (ACTIVATE_ITEM, `protect`)
+            shield.raising = true;
+            try { bot.activateItem(true); } catch (err) { return; } finally { shield.raising = false; }
+            if (!shield.mine) return;
         }
         const still = !bot.pathfinder?.isMoving?.() && !bot.targetDigBlock && !bot.getControlState?.('forward') && !bot.getControlState?.('back');
         const face = coming ? { position: coming.at } : (still ? aimer : null);
@@ -434,12 +467,12 @@ function watchProjectiles(bot) {
         if (coming && !still) for (const key of ['forward', 'back', 'left', 'right', 'sprint']) bot.setControlState(key, false);
         const dx = face.position.x - bot.entity.position.x, dz = face.position.z - bot.entity.position.z;
         if (dx * dx + dz * dz > 0.04) {
-            try { bot.look(Math.atan2(-dx, -dz), mine ? 0 : bot.entity.pitch, true)?.catch?.(() => {}); } catch (err) { /* gone already */ }
+            try { bot.look(Math.atan2(-dx, -dz), shield.mine ? 0 : bot.entity.pitch, true)?.catch?.(() => {}); } catch (err) { /* gone already */ }
         }
-    });
+    }));
 }
 
-function watchHazards(bot) {
+function watchHazards(ctx, bot) {
     // The lava guard. Whoever moves the bot (a skill by the controls, a current in shallow water, a mob's
     // blow, a path that drifted), it is not carried into a cell that is lava or has lava under it with
     // nothing solid between. Every tick, when the bot's side is within 0.2 of such a cell beside it, its
@@ -532,9 +565,9 @@ function watchHazards(bot) {
         wasSneaking = bot.getControlState?.('sneak');
     };
     // one handler for the two, so that the second does not run in a tick where the first threw, as it always was
-    onTick(bot, 'hazard guards', () => {
+    ctx.own(onTick(bot, 'hazard guards', () => {
         if (!reflexOn(bot, 'self_preservation')) return;
         lavaGuard();
         edgeSneakGuard();
-    }, { quiet: true }); // a chunk not loaded: nothing to guard against
+    }, { quiet: true })); // a chunk not loaded: nothing to guard against
 }
