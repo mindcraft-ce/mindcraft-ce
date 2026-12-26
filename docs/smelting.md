@@ -25,14 +25,16 @@ the stock skill does, and with fair play on only the ones the bot has seen or re
 to use (`smeltItem`'s last argument) gets that furnace, the stock way.
 
 1. **What it makes.** A list of the furnace's recipes, by exact name: sand and red sand make glass, raw
-   metal and ores make ingots, cobblestone makes stone, logs make charcoal, raw meat is cooked, and so on.
+   metal and ores make ingots, cobblestone makes stone, logs make charcoal, raw meat is cooked, metal gear melts down to a nugget, and so on.
    Asked to smelt a product (`glass`), it says what to smelt instead.
 2. **The fuel.** Coal and charcoal first (8 items each), then planks (1.5), then logs, which it first makes
    into planks in its own crafting grid: a log burned smelts 1.5 items, its four planks smelt 6. Sixty glass
    take 8 coal, or 40 planks, or 10 logs. The fuel slot holds one kind at a time, so it can use two: 5 coal,
    and planks for the rest. It never burns what it is smelting or what it is making (no charcoal burned to
    make charcoal), nor Nether wood, which doesn't burn. Coal blocks, blaze rods, dried kelp blocks and lava
-   buckets only when nothing else covers it. Short of fuel, it smelts what the fuel covers and says so.
+   buckets only when nothing else covers it. Fuel already in the furnace counts too: with none in its bag, it
+   looks for a free furnace within 16 blocks that has some. Short of fuel, it smelts what the fuel covers and
+   says so.
    **Lava from a lava farm comes first** (see below).
 3. **The furnace.** One it knows of within 16 blocks; else its own, if it carries one, placed beside it on
    ground it can see; else one it knows of within 64 blocks. A blast furnace (for ores and raw metal) or a
@@ -51,7 +53,7 @@ to use (`smeltItem`'s last argument) gets that furnace, the stock way.
    where.
 
 The result says how many came out, in which furnace, what fuel burned, and why it stopped short if it did.
-The count is what reached the inventory, never what was asked for.
+The count is what the bot took out of the furnaces, never what was asked for.
 
 It stops when:
 
@@ -61,8 +63,11 @@ It stops when:
 | Nothing came out at two looks in a row | Takes its things back out and says the furnace stopped |
 | Much longer than it should take (12 s an item and 30 s more) | Takes its things back out |
 | It ran out of fuel | Takes the rest of its items back out |
+| Its bag is full | Leaves what there is no room for in the furnace, never on the ground, and remembers it |
+| Some of the output went another way (a hopper, another player) | Says how many were gone before it took them |
+| The furnace doesn't take the item | Takes its fuel back out and says so |
 | It was interrupted (`!stop`, a reflex, a new task) | Leaves the furnace working, window shut, and remembers what of its own is in it. A stopped action's result is only "Action cancelled", so nothing more is said; the next `!smeltItem` of that item goes on with it |
-| The furnace never opened (4 s), or is gone | Says so; no window is left open |
+| The furnace never opened (4 s), or is gone | Says so; no window is left open. One it placed for the smelt is picked back up, or it says where it left it |
 
 `!clearFurnace` empties the nearest furnace the bot knows of within 32 blocks: input, fuel, then output.
 
@@ -125,7 +130,7 @@ Sixty glass take ten minutes. A player loads the furnace and goes off to do some
 | Command | What it does |
 |---|---|
 | `!loadFurnace("sand", 100)` | Finds a furnace as `!smeltItem` does, puts in up to a stack and the fuel for it, shuts it and leaves. Says when it will be done, or how far its fuel goes when it had too little. The rest of the 100 go in later |
-| `!collectFurnace` | Goes back to each furnace it left smelting, nearest first: takes out what is done, puts in more of the job (and fuel) when it carries them, and when a job is over takes back the fuel of its own left over, and picks up a furnace it placed for the job if it has a pickaxe |
+| `!collectFurnace` | Goes back to each furnace it left smelting, nearest first: takes out what is done, puts in more of the job (and fuel) when it carries them, and when a job is over takes back the fuel of its own left over, and picks up a furnace it placed for the job if it has a pickaxe. One more than 64 blocks away it doesn't walk to: it says where it is and how far |
 | `!furnaces` | Says what it left smelting where, and when each should be done. Answers at once, from what it remembers |
 
 When a furnace it left should be done (or has smelted what its fuel covered), the next result the model
@@ -144,7 +149,9 @@ dimension, in `bots/<name>/smelting/`, and needs no world memory.
 - **Its own furnace.** A furnace holding only the bot's own job, and no more of it than the bot put in, is
   its own, not "in use". Its own furnace smelting something else is left to that.
 - **A belief, not a fact.** What a furnace holds is known only by opening it. If someone took the bot's sand
-  out, the bot smelts what it carries and forgets the job.
+  out, or uses the furnace now, the bot smelts what it carries and forgets the job.
+- **Out of view isn't gone.** A furnace the bot can't see from where it is, or in a part of the world that isn't
+  loaded, keeps its job: the bot walks over and looks. The job ends when it sees that the furnace isn't there.
 
 ## Fair Play
 
@@ -175,7 +182,7 @@ All of it lives in `src/agent/smelting/`:
 |---|---|
 | `recipes.js` | What a furnace makes of what, by exact name. Pure |
 | `fuel.js` | What burns and how far, the fuel plan in stages, and what to add to the slot now. Pure |
-| `furnace_hands.js` | Opening a furnace with a deadline, reading its slots, putting and taking with a deadline each, closing it. The only file that touches a window |
+| `furnace_hands.js` | Opening a furnace, reading its slots, putting and taking with a deadline each and no more than there is room for, closing it. The only file that touches a window |
 | `shares.js` | How a big smelt is shared between furnaces: by speed, only where each share is worth a furnace and the fuel covers it. Pure |
 | `lava.js` | Lava from a lava farm: the nearest full lava cauldron, an empty bucket for it (from the bag or a furnace's fuel slot), filling it |
 | `jobs.js` | What the bot has left smelting where, per world: one job per furnace, and whether a furnace holds only the bot's own. Pure, with its file |

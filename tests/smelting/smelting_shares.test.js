@@ -43,7 +43,7 @@ function setup(options, { stopAfterMs = Infinity } = {}) {
     let waited = 0;
     const sleep = async ms => { waited += ms; if (waited > stopAfterMs) w.bot.interrupt_code = true; await w.sleep(ms); };
     const make = sleepWith => smeltingSkills({ world: w.world, skills: w.skills, blockAt: w.blockAt, editionOf: () => javaEdition, jobs: () => book,
-        now: w.now, sleep: sleepWith, timing: { hands: { openTimeoutMs: 30, stepTimeoutMs: 30, openSettleMs: 0 } } });
+        now: w.now, sleep: sleepWith, timing: { hands: { stepTimeoutMs: 30, openSettleMs: 0 } } });
     return { ...w, ...make(sleep), book, again: () => { w.bot.interrupt_code = false; return make(w.sleep); }, said: () => w.logs.join('\n') };
 }
 const row = (...xs) => xs.map(x => ({ at: [x, 64, 0] }));

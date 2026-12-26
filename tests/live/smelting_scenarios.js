@@ -12,7 +12,8 @@
 // Scenes: the glass test (16 sand), fuel from logs made into planks, a carried furnace placed and picked
 // back up, a furnace in use left alone for a free one, a furnace cleared, a smelt stopped half way, which
 // leaves the furnace working, and gone on with after; a furnace loaded and left, and collected; lava from a
-// lava cauldron as the fuel; sand shared between a row of three furnaces; and ore taken to a blast furnace and
+// lava cauldron as the fuel; fuel that is only in the furnace; a bag too full for the glass; a stop just as the
+// furnace opens; gear melted down one piece at a time; sand shared between a row of three furnaces; and ore taken to a blast furnace and
 // meat to a smoker over a nearer furnace.
 //
 // By default smelting is on by itself, with fair play and world memory off. --fair=on (or MC_TEST_FAIR=on) runs
@@ -293,6 +294,77 @@ try {
         assert.equal(have.bucket, 1, 'its bucket came back');
         assert.deepEqual(editionOf(bot.registry).cauldronOf(rawBlock(3, 70, 1)), { liquid: null, full: false }, 'the lava came out of the cauldron');
         assert.deepEqual(await holds(3, 70, -1), EMPTY);
+        return { text: result.text.trim() };
+    });
+
+    await step('no fuel in its bag, but some in a furnace: the bot uses that, and leaves the rest of it', async () => {
+        await reset('sand 2');
+        await furnace(2, -1);
+        await furnace(4, 2, { 1: 'coal x3' });
+        await settle();
+        const result = await act('test:smelt', () => skills.smeltItem(bot, 'sand', 2));
+        assert.equal(result.status, 'ok', result.text);
+        assert.equal(counts().glass, 2);
+        assert.equal(counts().coal ?? 0, 0, 'the coal is not the bot\'s');
+        assert.deepEqual(await holds(4, 70, 2), [null, 'coal x2', null]);
+        return { text: result.text.trim() };
+    });
+
+    await step('with room for only a part of the glass, the bot takes that, drops none, and comes back for the rest', async () => {
+        await reset('sand 4', 'coal 1');
+        await furnace(3, 0);
+        await settle();
+        const loaded = await act('test:load', () => smelting.loadFurnace(bot, 'sand', 4));
+        assert.equal(loaded.status, 'ok', loaded.text);
+        await cmd(`give ${NAME} glass 62`);
+        await cmd(`give ${NAME} dirt ${35 * 64}`);
+        await delay(43000);
+        const collect = () => act('test:collect', () => smelting.collectFurnace(bot));
+        const part = await collect();
+        assert.match(part.text, /I took 2 glass\. 2 glass stayed in it until I have room/);
+        const none = await collect();
+        assert.match(none.text, /My bag has no room for what is done/);
+        await delay(500);
+        assert.equal(counts().glass, 64);
+        assert.deepEqual(await holds(3, 70, 0), [null, null, 'glass x2'], 'the rest is in the furnace');
+        // On the floor of the scene, that is: animals far below leave eggs and the like about.
+        const onFloor = Object.values(bot.entities).filter(entity => entity.name === 'item' && entity.position.y > 65);
+        assert.equal(onFloor.length, 0, 'and nothing on the ground');
+        await cmd(`clear ${NAME} dirt`);
+        await delay(500);
+        const rest = await collect();
+        assert.equal(rest.status, 'ok', rest.text);
+        assert.equal(counts().glass, 66);
+        assert.deepEqual(await holds(3, 70, 0), EMPTY);
+        return { text: part.text.trim() };
+    });
+
+    await step('stopped just as the furnace opens, the bot shuts it and plays on', async () => {
+        await reset('sand 4', 'coal 1');
+        await furnace(3, 0);
+        await settle();
+        const running = act('test:smelt', () => skills.smeltItem(bot, 'sand', 4));
+        await new Promise(resolve => { bot.once('windowOpen', resolve); });
+        await agent.actions.stop();
+        const stopped = await running;
+        assert.notEqual(stopped.status, 'ok', stopped.text);
+        await delay(1000);
+        assert.equal(bot.currentWindow ?? null, null, 'no window is left open');
+        const result = await act('test:smelt', () => skills.smeltItem(bot, 'sand', 4));
+        assert.equal(result.status, 'ok', result.text);
+        assert.equal(counts().glass, 4);
+        return { text: result.text.trim() };
+    });
+
+    await step('two iron swords melt down one after the other', async () => {
+        await reset('iron_sword 1', 'iron_sword 1', 'coal 2');
+        await furnace(3, 0, {}, 'blast_furnace');
+        await settle();
+        const result = await act('test:smelt', () => skills.smeltItem(bot, 'iron_sword', 2));
+        assert.equal(result.status, 'ok', result.text);
+        await delay(500);
+        assert.equal(counts().iron_nugget, 2, JSON.stringify(counts()));
+        assert.deepEqual(await holds(3, 70, 0), EMPTY);
         return { text: result.text.trim() };
     });
 

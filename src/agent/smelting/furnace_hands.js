@@ -1,15 +1,17 @@
 // The bot's hands on a furnace: opening it, reading its three slots, putting in and taking out, closing
 // it. The only file in smelting that touches a window.
 //
-// Mineflayer's own furnace calls can wait longer than a furnace is worth, some for ever: one that never opens or
-// never answers (just broken, a server that lags or refuses) would hang the action and the agent with it. So every call here is given a deadline, and a window that turns up after
-// the bot stopped waiting is closed again at once: a window left open makes the next open fail.
+// A furnace is opened as every window is (library/windows.js): the wait ends when the action is stopped, and a
+// window that turns up after the bot stopped waiting is closed again. A put or a take can wait for ever for an
+// answer (the furnace just broken, a server that lags or refuses), so each is given a deadline.
 //
 // Counts are read from the furnace's slots, before and after: what a call says it did isn't taken on
 // trust. What goes in is also counted from what left the bot's hands, because fuel put into a furnace with
 // something to smelt catches at once: the slot then shows one less than went in. The bot's hands are read
 // from the window's own copy of its inventory, not from `bot.inventory`: mineflayer copies that back only when the
 // window closes, so until then it shows what the bot had before.
+import { withoutAction } from '../action_context.js';
+import { opening } from '../library/windows.js';
 import { cleanName } from './recipes.js';
 
 const SLOT = Object.freeze({ input: 0, fuel: 1, output: 2 });
@@ -35,6 +37,18 @@ function carried(bot, window, name) {
     return Array.isArray(items) ? count(items) : null;
 }
 
+/**
+ * How many more of an item the bot has room for, as the open window shows its bag: in stacks of it that aren't
+ * full, and in empty slots. Infinity when the window doesn't show the bag.
+ */
+function roomFor(bot, window, name) {
+    const start = window?.inventoryStart;
+    if (!Number.isInteger(start) || !Array.isArray(window.slots) || window.slots.length <= start) return Infinity;
+    const stackSize = bot.registry?.itemsByName?.[name]?.stackSize ?? 64;
+    return window.slots.slice(start, window.inventoryEnd ?? undefined)
+        .reduce((room, item) => room + (!item ? stackSize : cleanName(item.name) === name ? Math.max(0, stackSize - item.count) : 0), 0);
+}
+
 /** A slot's stack as `{name, count}`, or null when it is empty. */
 function stackIn(window, which) {
     const item = window?.slots?.[SLOT[which]];
@@ -44,22 +58,26 @@ function stackIn(window, which) {
 /**
  * @param {object} bot - the mineflayer bot
  * @param {object} [options]
- * @param {number} [options.openTimeoutMs] - how long a furnace gets to open
  * @param {number} [options.stepTimeoutMs] - how long one put or take gets
  * @param {number} [options.settleMs] - a pause after each put or take, for the server's answer to land
  * @param {number} [options.openSettleMs] - a pause after a furnace opens, before its slots are read
  * @param {(ms: number) => Promise<void>} [options.wait]
  */
-export function furnaceHands(bot, { openTimeoutMs = 4000, stepTimeoutMs = 4000, settleMs = 150, openSettleMs = 400,
+export function furnaceHands(bot, { stepTimeoutMs = 4000, settleMs = 150, openSettleMs = 400,
     wait = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
     const itemId = name => {
         const id = bot.registry?.itemsByName?.[name]?.id;
         if (id === undefined) throw new Error(`there is no item called ${name}`);
         return id;
     };
+    // Outside the action: what a stopped action asks of the bot is refused (guardBotActions), and the window it
+    // had open has to be shut all the same. Never a window opened since: only the one it is given.
     const shut = window => {
-        try { if (window && bot.currentWindow === window) bot.closeWindow(window); }
-        catch { /* already gone */ }
+        if (!window || bot.currentWindow !== window) return;
+        withoutAction(() => {
+            try { Promise.resolve(bot.closeWindow(window)).catch(() => { /* already gone */ }); }
+            catch { /* already gone */ }
+        });
     };
 
     return {
@@ -69,21 +87,21 @@ export function furnaceHands(bot, { openTimeoutMs = 4000, stepTimeoutMs = 4000, 
          * @param {object} block - the furnace, as the bot knows it
          */
         async open(block) {
+            // Stopped, it leaves alone whatever window the next action has open by now.
+            if (bot.interrupt_code) return { problem: 'I was interrupted' };
             // A window some other code left open makes this one never arrive.
-            if (bot.currentWindow) shut(bot.currentWindow);
-            let opening;
-            try {
-                opening = Promise.resolve().then(() => bot.openFurnace(block));
-                const window = await within(opening, openTimeoutMs, 'it did not open');
-                // What a furnace holds can come just after it opens: read at once, a busy furnace may look
-                // empty.
-                if (openSettleMs > 0) await wait(openSettleMs);
-                return { furnace: handle(window) };
-            } catch (error) {
-                // Should it open after all, once the bot has given up on it, it is closed again.
-                opening?.then(late => shut(late), () => {});
-                return { problem: error?.late ? 'it did not open' : (error?.message ?? String(error)) };
+            shut(bot.currentWindow);
+            let window;
+            try { window = await opening(bot, () => bot.openFurnace(block)); }
+            catch (error) {
+                if (bot.interrupt_code) return { problem: 'I was interrupted' };
+                shut(bot.currentWindow); // what opened isn't a furnace's
+                const message = error?.message ?? String(error);
+                return { problem: /windowOpen/.test(message) ? 'it did not open' : message };
             }
+            // What a furnace holds can come just after it opens: read at once, a busy furnace may look empty.
+            if (openSettleMs > 0) await wait(openSettleMs);
+            return { furnace: handle(window) };
         },
     };
 
@@ -129,15 +147,24 @@ export function furnaceHands(bot, { openTimeoutMs = 4000, stepTimeoutMs = 4000, 
                 return moved();
             },
 
+            /** How many more of an item fit in the bot's bag. */
+            room: name => roomFor(bot, window, name),
+
             /**
-             * Takes everything out of one slot into the bot's inventory. Gives `{name, count}` of what came
-             * out, read from the slot, or null when nothing did.
+             * Takes what is in one slot into the bot's inventory, or as much of it as there is room for: the
+             * rest stays in the slot. Gives `{name, count}` of what came out, read from the slot, or null when
+             * nothing did.
              * @param {'input'|'fuel'|'output'} which
              */
             async take(which) {
                 const before = stackIn(window, which);
-                if (!before) return null;
-                try { await step(window[TAKE[which]](), `the ${which} did not come out`); }
+                const room = before ? roomFor(bot, window, before.name) : 0;
+                if (room === 0) return null;
+                // Mineflayer picks the whole stack up and throws what doesn't fit on the ground, one that was done
+                // since the slot was read included. So with less room than a stack it is a shift click, which moves
+                // what fits and leaves the rest.
+                const take = () => (room < 64 ? bot.clickWindow(SLOT[which], 0, 1) : window[TAKE[which]]());
+                try { await step(take(), `the ${which} did not come out`); }
                 catch (error) { console.warn(`[smelting] Taking the furnace's ${which}:`, error?.message ?? error); }
                 const after = stackIn(window, which);
                 const count = before.count - (after?.name === before.name ? after.count : 0);
