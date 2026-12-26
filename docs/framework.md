@@ -5,7 +5,7 @@ a part of the agent that stands by itself, such as self-prompting, which every a
 agent sets its modules up through a **kernel**, which also tells them when the moments of the bot's life come
 and undoes what they attached. This page is the contract between the two.
 
-Self-prompting (`!goal`), vision (`allow_vision`), world memory and fair play are the modules there are. The
+Self-prompting (`!goal`), vision (`allow_vision`), world memory, fair play and smelting are the modules there are. The
 rest of the agent is as it was: a part of it becomes a module when something is gained by it.
 
 ## At a Glance
