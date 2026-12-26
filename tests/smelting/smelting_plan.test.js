@@ -19,6 +19,17 @@ test('names are matched whole: no part of a name makes something smeltable', () 
         assert.equal(productOf(name), null, String(name));
 });
 
+test('resin, dyed terracotta, leaves, and metal gear down to a nugget', () => {
+    assert.equal(productOf('resin_clump'), 'resin_brick');
+    assert.equal(productOf('light_blue_terracotta'), 'light_blue_glazed_terracotta');
+    assert.equal(productOf('oak_leaves'), 'leaf_litter');
+    for (const [gear, nugget] of [['iron_pickaxe', 'iron_nugget'], ['chainmail_boots', 'iron_nugget'], ['golden_horse_armor', 'gold_nugget'], ['copper_spear', 'copper_nugget']])
+        assert.equal(productOf(gear), nugget, gear);
+    assert.equal(productOf('chainmail_pickaxe'), null, 'there is no such thing');
+    assert.equal(productOf('diamond_sword'), null);
+    assert.deepEqual(inputsFor('iron_nugget'), [], 'nobody melts gear for nuggets');
+});
+
 test('what to smelt to make a product', () => {
     assert.deepEqual(inputsFor('glass'), ['sand', 'red_sand']);
     assert.deepEqual(inputsFor('nether_brick'), ['netherrack']);
@@ -68,6 +79,11 @@ test('it never burns what it is smelting, nor what it is making', () => {
     const spare = planFuel({ oak_log: 10, charcoal: 10 }, 8, { input: 'oak_log', product: 'charcoal' });
     assert.deepEqual(spare.crafts, [{ log: 'oak_log', planks: 'oak_planks', times: 2 }]);
     assert.equal(spare.covers, 8);
+});
+
+test('more to smelt than is fueled now: all of it is kept from burning', () => {
+    assert.equal(planFuel({ oak_log: 100 }, 64, { input: 'oak_log', product: 'charcoal', keep: 100 }).covers, 0);
+    assert.deepEqual(planFuel({ oak_log: 111 }, 64, { input: 'oak_log', product: 'charcoal', keep: 100 }).crafts, [{ log: 'oak_log', planks: 'oak_planks', times: 11 }]);
 });
 
 test('a coal block or a lava bucket only when nothing else covers it', () => {

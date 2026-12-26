@@ -78,7 +78,9 @@ const namesWhere = (have, test) => Object.keys(have).filter(test)
  * @param {Object<string, number>|{name: string, count: number}[]} inventory - what the bot carries
  * @param {number} count - items to smelt
  * @param {object} [options]
- * @param {string} [options.input] - what is being smelted: this many of it are not fuel
+ * @param {string} [options.input] - what is being smelted, which is not fuel
+ * @param {number} [options.keep] - how many of the input are to be smelted, now or later, and so not burned
+ *   (`count` unless given)
  * @param {string} [options.product] - what the smelt makes: never burned
  * @param {boolean} [options.craftPlanks] - make logs into planks rather than burn them (default true)
  * @param {boolean} [options.lavaFirst] - burn lava buckets before anything else: they came from a lava farm
@@ -87,11 +89,11 @@ const namesWhere = (have, test) => Object.keys(have).filter(test)
  *   planks first (each time, one log into four planks); and how many items it all smelts, which is less
  *   than `count` when there isn't enough fuel
  */
-export function planFuel(inventory, count, { input = null, product = null, craftPlanks = true, lavaFirst = false } = {}) {
+export function planFuel(inventory, count, { input = null, keep = null, product = null, craftPlanks = true, lavaFirst = false } = {}) {
     const wanted = Number.isFinite(count) && count > 0 ? Math.ceil(count) : 0;
     const have = countsOf(inventory);
     const inputName = cleanName(input), productName = cleanName(product);
-    if (inputName && have[inputName]) have[inputName] = Math.max(0, have[inputName] - wanted);
+    if (inputName && have[inputName]) have[inputName] = Math.max(0, have[inputName] - (keep ?? wanted));
     if (productName) delete have[productName];
 
     const stages = [], crafts = [];

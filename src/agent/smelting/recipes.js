@@ -5,7 +5,11 @@
 // takes anything with "raw" or "log" in it, so `raw_iron_block` passes as something to smelt, while `red_sand`, `clay`
 // and `netherrack` don't.
 
-/** What a furnace makes of each item, other than logs and wood (see productOf). */
+const COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue',
+    'brown', 'green', 'red', 'black'];
+const LEAVES = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'pale_oak', 'mangrove', 'cherry', 'azalea', 'flowering_azalea'];
+
+/** What a furnace makes of each item, other than logs and wood (see productOf) and metal gear (MELTS). */
 export const SMELTS = Object.freeze({
     // Ores and raw metal
     raw_iron: 'iron_ingot', iron_ore: 'iron_ingot', deepslate_iron_ore: 'iron_ingot',
@@ -32,21 +36,32 @@ export const SMELTS = Object.freeze({
     clay_ball: 'brick', clay: 'terracotta',
     netherrack: 'nether_brick',
     wet_sponge: 'sponge',
+    resin_clump: 'resin_brick',
+    ...Object.fromEntries(COLORS.map(color => [`${color}_terracotta`, `${color}_glazed_terracotta`])),
     // Dyes and plants
     cactus: 'green_dye', sea_pickle: 'lime_dye', chorus_fruit: 'popped_chorus_fruit',
+    ...Object.fromEntries(LEAVES.map(tree => [`${tree}_leaves`, 'leaf_litter'])),
     // Food
     beef: 'cooked_beef', porkchop: 'cooked_porkchop', chicken: 'cooked_chicken', mutton: 'cooked_mutton',
     rabbit: 'cooked_rabbit', cod: 'cooked_cod', salmon: 'cooked_salmon', potato: 'baked_potato',
     kelp: 'dried_kelp',
 });
 
-// What smelts twice as fast in a blast furnace (ores and raw metal) and in a smoker (food). A furnace smelts
+// Gear of iron, gold and copper melts down to one nugget. Kept apart from SMELTS, because nobody makes nuggets
+// this way: asked how to get them, inputsFor doesn't offer it.
+const ARMOR = ['helmet', 'chestplate', 'leggings', 'boots'];
+const GEAR = ['pickaxe', 'shovel', 'axe', 'hoe', 'sword', 'spear', ...ARMOR, 'horse_armor', 'nautilus_armor'];
+const MELTS = Object.freeze(Object.fromEntries([['iron', GEAR, 'iron_nugget'], ['chainmail', ARMOR, 'iron_nugget'],
+    ['golden', GEAR, 'gold_nugget'], ['copper', GEAR, 'copper_nugget']]
+    .flatMap(([metal, pieces, nugget]) => pieces.map(piece => [`${metal}_${piece}`, nugget]))));
+
+// What smelts twice as fast in a blast furnace (ores, raw metal and metal gear) and in a smoker (food). A furnace smelts
 // these too, and everything else; the other two smelt nothing else.
 const BLASTS = new Set([
     'raw_iron', 'iron_ore', 'deepslate_iron_ore', 'raw_gold', 'gold_ore', 'deepslate_gold_ore', 'nether_gold_ore',
     'raw_copper', 'copper_ore', 'deepslate_copper_ore', 'coal_ore', 'deepslate_coal_ore', 'diamond_ore', 'deepslate_diamond_ore',
     'emerald_ore', 'deepslate_emerald_ore', 'lapis_ore', 'deepslate_lapis_ore', 'redstone_ore', 'deepslate_redstone_ore',
-    'nether_quartz_ore', 'ancient_debris',
+    'nether_quartz_ore', 'ancient_debris', ...Object.keys(MELTS),
 ]);
 const SMOKES = new Set(['beef', 'porkchop', 'chicken', 'mutton', 'rabbit', 'cod', 'salmon', 'potato', 'kelp']);
 
@@ -114,7 +129,7 @@ export function planksOf(log) {
 export function productOf(item) {
     const n = cleanName(item);
     if (n === null) return null;
-    return Object.hasOwn(SMELTS, n) ? SMELTS[n] : isBurningLog(n) ? 'charcoal' : null;
+    return Object.hasOwn(SMELTS, n) ? SMELTS[n] : Object.hasOwn(MELTS, n) ? MELTS[n] : isBurningLog(n) ? 'charcoal' : null;
 }
 
 /**

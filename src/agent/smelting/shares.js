@@ -41,12 +41,12 @@ export function shareOut(total, weights) {
  */
 function fuelCovers(shares, bag, { input, product, lavaFirst }) {
     const left = countsOf(bag);
+    // As when a furnace is loaded (nextFuel): none of the input is fuel, whichever share it is for.
+    if (input) delete left[input];
     for (const share of shares) {
-        const plan = planFuel(left, share, { input, product, craftPlanks: false, lavaFirst });
+        const plan = planFuel(left, share, { product, craftPlanks: false, lavaFirst });
         if (plan.covers < share) return false;
         for (const stage of plan.stages) left[stage.name] = (left[stage.name] ?? 0) - stage.units;
-        // The input this share takes isn't there for the next one's fuel either (logs made into charcoal).
-        if (input && left[input]) left[input] = Math.max(0, left[input] - share);
     }
     return true;
 }

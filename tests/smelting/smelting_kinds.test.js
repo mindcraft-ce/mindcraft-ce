@@ -13,6 +13,7 @@ test('ores go to a blast furnace, food to a smoker, and everything to a furnace'
     assert.deepEqual(kindsFor('raw_iron'), ['blast_furnace', 'furnace']);
     assert.deepEqual(kindsFor('deepslate_gold_ore'), ['blast_furnace', 'furnace']);
     assert.deepEqual(kindsFor('ancient_debris'), ['blast_furnace', 'furnace']);
+    assert.deepEqual(kindsFor('golden_sword'), ['blast_furnace', 'furnace'], 'metal gear too');
     assert.deepEqual(kindsFor('beef'), ['smoker', 'furnace']);
     assert.deepEqual(kindsFor('kelp'), ['smoker', 'furnace']);
     assert.deepEqual(kindsFor('sand'), ['furnace']);
@@ -27,7 +28,7 @@ function setup(options) {
     const w = fakeFurnaceWorld(options);
     const book = createJobs({ scope: 'test/overworld', now: w.now });
     const smelting = smeltingSkills({ world: w.world, skills: w.skills, blockAt: w.blockAt, editionOf: () => javaEdition, jobs: () => book,
-        now: w.now, sleep: w.sleep, timing: { hands: { openTimeoutMs: 30, stepTimeoutMs: 30, openSettleMs: 0 } } });
+        now: w.now, sleep: w.sleep, timing: { hands: { stepTimeoutMs: 30, openSettleMs: 0 } } });
     return { ...w, ...smelting, book, said: () => w.logs.join('\n') };
 }
 
