@@ -45,7 +45,7 @@ export function noteItemUse(bot, offHand = false) {
     hand.since = Date.now();
 }
 
-/** For the watch on deactivateItem: whatever was in use was let go. */
+/** For the `hand` band of deactivateItem, and whoever ends a use some other way: whatever was in use was let go. */
 export function noteItemRelease(bot) {
     const hand = handOf(bot);
     hand.using = null;

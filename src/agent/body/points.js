@@ -8,7 +8,7 @@
 // its plugins were in for the item it uses.
 import { definePipeline } from '../framework/index.js';
 
-/** A pipeline over one of the bot's methods, there from the first spawn on. */
+/** A pipeline over one of the bot's methods, there from the lifetime `at` on: the first spawn, unless told otherwise. */
 const ofBot = (name, method, about, bands, { at = 'firstSpawn', ...more } = {}) =>
     definePipeline({ name, about, bands, method: { of: agent => agent.bot, name: method, at }, ...more });
 
@@ -29,21 +29,27 @@ export const OPEN_BLOCK = ofBot('open_block', 'openBlock', 'Opens a block that h
 /**
  * `bot.activateItem(offHand)`: the item in the hand put to use (a bow drawn, a shield raised in the off hand, a meal
  * begun). Not async in mineflayer, and it stays a plain call.
- * - `hand`: what the hand is busy with (src/agent/hand.js), noted as the item goes to use. The tick reflexes.
+ * - `protect`: whether it may be used now. Nothing stands here yet.
+ * - `hand`: what the hand is busy with (src/agent/hand.js), noted as the item goes to use. The tick reflexes. It is
+ *   the innermost band, so a use that was refused or stopped is not noted. A raised shield is lowered first for a use
+ *   in the main hand, which is refused when the shield may not be let go of.
  */
-export const ACTIVATE_ITEM = ofBot('activate_item', 'activateItem', 'Uses the held item', ['hand'], { sync: true, at: 'plugins' });
+export const ACTIVATE_ITEM = ofBot('activate_item', 'activateItem', 'Uses the held item', ['protect', 'hand'], { sync: true, at: 'plugins' });
 /**
- * `bot.deactivateItem()`: the item in use let go of (a bow's arrow loosed, a shield lowered). A plain call too. The
- * tick reflexes observe it: however the call ends, the hand is taken to be free.
- * - `protect`: whether it may be let go of now. Nothing stands here yet.
+ * `bot.deactivateItem()`: the item in use let go of (a bow's arrow loosed, a shield lowered). A plain call too.
+ * - `protect`: whether it may be let go of now. Nothing stands here yet. One that keeps the call from going on leaves
+ *   the item in use, on the server and in the hand's record. If it ends a use of the main hand some other way (the
+ *   bot turned to another slot, say), it tells the record so: `noteItemRelease` (src/agent/hand.js).
+ * - `hand`: the hand noted as free, as the let-go goes out. The tick reflexes.
  */
-export const DEACTIVATE_ITEM = ofBot('deactivate_item', 'deactivateItem', 'Lets go of the item in use', ['protect'], { sync: true, at: 'plugins' });
+export const DEACTIVATE_ITEM = ofBot('deactivate_item', 'deactivateItem', 'Lets go of the item in use', ['protect', 'hand'], { sync: true, at: 'plugins' });
 /**
  * `bot.consume()`: the food in hand eaten, to the end of the meal. mineflayer starts it itself, not through
  * `activateItem`.
- * - `hand`: a raised shield lowered first, and the hand held for the meal. The tick reflexes.
+ * - `protect`: whether it may be eaten now. Nothing stands here yet.
+ * - `hand`: a raised shield lowered first, as for `activateItem`, and the hand held for the meal. The tick reflexes.
  */
-export const CONSUME = ofBot('consume', 'consume', 'Eats the food in hand', ['hand'], { at: 'plugins' });
+export const CONSUME = ofBot('consume', 'consume', 'Eats the food in hand', ['protect', 'hand'], { at: 'plugins' });
 /**
  * `bot.autoEat.eat(...)`: a meal the auto-eat plugin starts by itself. One passed up answers `false`.
  * - `moment`: whether now is a time to eat: not in a fight, and not with a hostile in reach. The tick reflexes.

@@ -5,15 +5,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
-import { kernelOf } from '../../src/agent/framework/index.js';
-import { DEACTIVATE_ITEM } from '../../src/agent/body/points.js';
+import { Refusal, kernelOf } from '../../src/agent/framework/index.js';
+import { ACTIVATE_ITEM, CONSUME, DEACTIVATE_ITEM } from '../../src/agent/body/points.js';
 import { guardBotActions, withAction } from '../../src/agent/action_context.js';
 import { itemInUse } from '../../src/agent/hand.js';
 import { startTickPhase } from '../../src/utils/tick.js';
 import { attach } from '../helpers/attach.js';
 import { installReflexes } from '../helpers/tick_reflexes.js';
 
-function handBot() {
+function handBot(overrides = {}) {
     const bot = new EventEmitter();
     const me = { id: 0, name: 'player', type: 'player', position: new Vec3(0, 64, 0), height: 1.8, yaw: 0, pitch: 0, onGround: true, velocity: new Vec3(0, 0, 0) };
     let finish = null;
@@ -24,10 +24,11 @@ function handBot() {
         sent: [], usingHeldItem: false,
         setControlState() {}, getControlState: () => false, look: () => Promise.resolve(), lookAt: () => Promise.resolve(),
         blockAt: () => ({ name: 'air', boundingBox: 'empty' }),
-        activateItem(offHand) { this.sent.push(offHand ? 'use off hand' : 'use main hand'); },
-        deactivateItem() { this.sent.push('let go'); },
+        activateItem(offHand) { this.usingHeldItem = true; this.sent.push(offHand ? 'use off hand' : 'use main hand'); },
+        deactivateItem() { this.usingHeldItem = false; this.sent.push('let go'); },
         consume: meal('consume'),
         autoEat: { eat: meal('eat') },
+        ...overrides,
     });
     startTickPhase(bot, 'early');
     startTickPhase(bot, 'late');
@@ -55,11 +56,48 @@ test('a bow drawn with the shield up lowers the shield first, and whoever watche
     assert.deepEqual(told, ['done']);
 });
 
-test('a let-go that throws still leaves the hand free', () => {
+test('a use another module refuses is not noted, and the raised shield stays up for it', async () => {
     const { bot } = handBot();
-    attach(bot, ctx => ctx.intercept(DEACTIVATE_ITEM, 'protect', () => { throw new Error('not now'); }));
+    let refuse = 'off';
+    const refusal = () => new Refusal('not now', { code: 'test' });
+    attach(bot, ctx => {
+        ctx.intercept(ACTIVATE_ITEM, 'protect', (next, offHand) => { if (refuse === (offHand ? 'off' : 'main')) throw refusal(); return next(offHand); });
+        ctx.intercept(CONSUME, 'protect', () => { throw refusal(); });
+    });
+    assert.throws(() => bot.activateItem(true), error => error.code === 'test');
+    assert.equal(itemInUse(bot), null, 'a shield refused is not up');
+    refuse = 'main';
     bot.activateItem(true);
-    assert.throws(() => bot.deactivateItem(), /not now/);
+    assert.throws(() => bot.activateItem(false), error => error.code === 'test');
+    await assert.rejects(bot.consume(), error => error.code === 'test');
+    assert.deepEqual(bot.sent, ['use off hand'], 'neither the bow nor the meal took it down');
+    assert.equal(itemInUse(bot), 'shield');
+});
+
+test('a let-go that is refused, or quietly stopped, leaves the item in use, and no other use is sent meanwhile', async () => {
+    for (const stop of [() => { throw new Refusal('not now', { code: 'test' }); }, () => undefined]) {
+        const { bot } = handBot();
+        let stopped = true;
+        attach(bot, ctx => ctx.intercept(DEACTIVATE_ITEM, 'protect', next => (stopped ? stop() : next())));
+        bot.activateItem(true);
+        try { bot.deactivateItem(); } catch (error) { assert.equal(error.code, 'test'); }
+        assert.equal(itemInUse(bot), 'shield', 'it is still up on the server');
+        // the server would ignore a draw or a meal now
+        assert.throws(() => bot.activateItem(false), Refusal);
+        await assert.rejects(bot.consume(), Refusal);
+        assert.equal(itemInUse(bot), 'shield');
+        assert.deepEqual(bot.sent, ['use off hand']);
+        stopped = false;
+        bot.activateItem(false);
+        assert.deepEqual(bot.sent, ['use off hand', 'let go', 'use main hand']);
+        assert.equal(itemInUse(bot), 'use');
+    }
+});
+
+test('a let-go that fails on its way out still leaves the hand free', () => {
+    const { bot } = handBot({ deactivateItem() { this.usingHeldItem = false; throw new Error('the connection is gone'); } });
+    bot.activateItem(true);
+    assert.throws(() => bot.deactivateItem(), /connection is gone/);
     assert.equal(itemInUse(bot), null);
 });
 
@@ -121,6 +159,18 @@ test('auto-eat waits for fights and nearby hostiles, holding nothing, but still 
     assert.deepEqual(bot.sent, ['eat', 'eat']);
 });
 
+test('taken off the agent half way out of a composter, the reflexes let go of the keys', () => {
+    const keys = new Map();
+    const { bot, agent } = handBot({
+        setControlState: (key, down) => keys.set(key, down), getControlState: key => !!keys.get(key),
+        blockAt: ({ x, y, z }) => (x === 0 && y === 64 && z === 0 ? { name: 'composter', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }),
+    });
+    bot.emit('physicsTick');
+    assert.ok(keys.get('jump') && keys.get('forward'));
+    kernelOf(agent).remove('tick_reflexes');
+    assert.ok(!keys.get('jump') && !keys.get('forward'));
+});
+
 test('taken off the agent, the reflexes leave nothing on the bot', () => {
     const { bot, agent } = handBot();
     const phantom = { id: 7, name: 'phantom', type: 'hostile', position: new Vec3(0, 64.5, 0.5), height: 0.5 };
@@ -134,5 +184,5 @@ test('taken off the agent, the reflexes leave nothing on the bot', () => {
     assert.equal(hits, 1);
     assert.equal(bot.listenerCount('entitySpawn'), 0);
     bot.activateItem(true);
-    assert.equal(itemInUse(bot), null, 'nobody keeps the record');
+    assert.equal(itemInUse(bot), 'use', 'nobody keeps the record: all there is to go by is mineflayer\'s flag');
 });

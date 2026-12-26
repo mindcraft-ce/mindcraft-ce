@@ -6,6 +6,10 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import { startTickPhase } from '../src/utils/tick.js';
+import { Refusal, kernelOf } from '../src/agent/framework/index.js';
+import { ACTIVATE_ITEM, DEACTIVATE_ITEM } from '../src/agent/body/points.js';
+import { itemInUse } from '../src/agent/hand.js';
+import { attach } from './helpers/attach.js';
 import { installReflexes } from './helpers/tick_reflexes.js';
 
 // A bot with a shield in the off hand and an archer, a skeleton unless another is named, drawing on it 10 blocks off.
@@ -79,4 +83,49 @@ test('the shield stays down while a meal is eaten through consume()', async () =
     await meal;
     ticks(bot, 4);
     assert.deepEqual(bot.uses, ['shield']);
+});
+
+test('a shield another module keeps down is not taken to be up, and is raised once it may be', () => {
+    for (const stop of [() => { throw new Refusal('not now'); }, () => undefined]) {
+        const bot = shieldBot();
+        installReflexes(bot);
+        let stopped = true;
+        attach(bot, ctx => ctx.intercept(ACTIVATE_ITEM, 'protect', (next, offHand) => (stopped ? stop() : next(offHand))));
+        ticks(bot, 8);
+        assert.deepEqual(bot.uses, []);
+        assert.equal(bot.usingHeldItem, false);
+        assert.equal(itemInUse(bot), null, 'the hand is free for a weapon');
+        stopped = false;
+        ticks(bot, 1);
+        assert.deepEqual(bot.uses, ['shield']);
+        assert.equal(itemInUse(bot), 'shield');
+    }
+});
+
+test('a shield the watch may not lower yet is still its own, and comes down once it may', () => {
+    const bot = shieldBot();
+    installReflexes(bot);
+    let stopped = true;
+    attach(bot, ctx => ctx.intercept(DEACTIVATE_ITEM, 'protect', next => { if (stopped) throw new Refusal('not now'); return next(); }));
+    ticks(bot, 4);
+    delete bot.entities[7];
+    ticks(bot, 30);
+    assert.equal(itemInUse(bot), 'shield');
+    assert.deepEqual(bot.uses, ['shield']);
+    stopped = false;
+    ticks(bot, 1);
+    assert.deepEqual(bot.uses, ['shield', 'release']);
+    assert.equal(itemInUse(bot), null);
+});
+
+test('taken off the agent with the shield up, the reflexes lower it', () => {
+    for (const takeOff of [kernel => kernel.remove('tick_reflexes'), kernel => kernel.dispose()]) {
+        const bot = shieldBot();
+        installReflexes(bot);
+        ticks(bot, 4);
+        assert.deepEqual(bot.uses, ['shield']);
+        takeOff(kernelOf(bot));
+        assert.deepEqual(bot.uses, ['shield', 'release']);
+        assert.equal(itemInUse(bot), null);
+    }
 });

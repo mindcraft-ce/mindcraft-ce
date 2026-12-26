@@ -13,6 +13,7 @@ import { getNearbyEntities } from '../library/world.js';
 import { isHostile, metadataField } from '../library/mobs.js';
 import { onActionCleanup } from '../action_context.js';
 import { holdHand, itemInUse, noteItemUse, noteItemRelease } from '../hand.js';
+import { Refusal } from '../framework/index.js';
 import { ACTIVATE_ITEM, CONSUME, DEACTIVATE_ITEM, EAT } from '../body/points.js';
 
 // Every entity and local block lookup goes through the fair-play provider, like the modes and skills do.
@@ -27,7 +28,7 @@ const localBlock = (bot, pos) => (worldQueries(bot).believedAt ?? worldQueries(b
  */
 export function startReflexes(ctx, bot) {
     if (!bot.tick_handlers) throw new Error('The tick reflexes need the tick loop from initBot (startTickPhase).');
-    const shield = { mine: false, offHand: false };
+    const shield = { raising: false, mine: false, offHand: false };
     keepHand(ctx, bot, shield);
     waitWithMeals(ctx, bot);
     watchFireballs(ctx, bot);
@@ -93,6 +94,7 @@ function watchHollows(ctx, bot) {
         bot.setControlState('jump', false);
         bot.setControlState('forward', false);
     };
+    ctx.own(letGo); // taken off the agent half way out, too
     ctx.own(onTick(bot, 'hollow blocks', () => {
         if (!reflexOn(bot, 'self_preservation') || reflexPaused(bot, 'hollow_blocks')) return letGo();
         const entity = bot.entity;
@@ -255,35 +257,41 @@ function watchSwoopers(ctx, bot) {
 // nothing ever lowering the shield again. So, whoever makes the call (a skill, a reflex, the model's code, the
 // auto-eat):
 //   - an item put to use is noted, and one used in the main hand while the shield is up lowers the shield first
-//   - an item let go of is noted, however the call ended
+//   - an item let go of is noted
 //   - mineflayer's consume starts the meal itself, not through bot.activateItem: it lowers the shield, and holds
 //     the hand to the end of the meal
 //   - the auto-eat presses the button itself and waits for the server to say the meal is eaten, which can be later
 //     than a press is taken to last: the whole meal holds the hand, and when it is over so is the press
-// `shield` is what the arrow watch below knows of the shield: whether it is up because the watch raised it (`mine`),
-// and whether the item in use is the one in the off hand (`offHand`).
+// `hand` is the innermost band of each, so what another module refused or stopped never gets here: the hand and the
+// shield stay as they were.
+// `shield` is what the arrow watch below knows of the shield: whether the watch is raising it right now (`raising`),
+// whether it is up because the watch raised it (`mine`), and whether the item in use is the one in the off hand
+// (`offHand`).
 function keepHand(ctx, bot, shield) {
+    // While the shield is up the server ignores another use. So when it may not be let go of, the use is refused:
+    // sent all the same, it would be taken for one under way.
     const lowerShield = () => {
         if (!shield.offHand) return;
-        try { bot.deactivateItem?.(); } catch (err) { /* nothing held */ }
+        try { bot.deactivateItem(); } catch (err) { if (err instanceof Refusal) throw err; }
+        if (shield.offHand) throw new Refusal('The shield is up and was not let go of', { code: 'shield_up' });
     };
     ctx.intercept(ACTIVATE_ITEM, 'hand', (next, offHand = false) => {
-        // a bow while the shield is up: the server would ignore it, so the shield comes down first
         if (!offHand) lowerShield();
         shield.offHand = !!offHand;
         if (!offHand) shield.mine = false;
         noteItemUse(bot, offHand);
-        return next(offHand);
+        const result = next(offHand);
+        if (offHand && shield.raising) shield.mine = true;
+        return result;
     });
-    ctx.observe(DEACTIVATE_ITEM, () => {
+    ctx.intercept(DEACTIVATE_ITEM, 'hand', next => {
         shield.mine = false;
         shield.offHand = false;
         noteItemRelease(bot);
+        return next();
     });
     ctx.intercept(CONSUME, 'hand', async (next, ...args) => {
         lowerShield();
-        shield.offHand = false;
-        shield.mine = false;
         const release = holdHand(bot, 'eat');
         try { return await next(...args); } finally { release(); }
     });
@@ -368,10 +376,14 @@ function watchProjectiles(ctx, bot, shield) {
         return found;
     };
 
+    // Whether it is down is noted where the let-go goes out (keepHand): one that was refused leaves it up, and mine.
+    const lower = () => { if (shield.mine) { try { bot.deactivateItem?.(); } catch (err) { /* refused, or nothing held */ } } };
+    // Taken off the agent, it leaves no shield up, and no record of the hand that nobody keeps any more.
+    ctx.own(() => { lower(); noteItemRelease(bot); });
+
     ctx.own(onTick(bot, 'projectiles', () => {
         if (!bot.entity || bot.health <= 0) return;
         if (shield.mine && !bot.usingHeldItem) bot.usingHeldItem = true; // mineflayer's flag fell, the shield did not
-        const lower = () => { if (shield.mine) { shield.mine = false; try { bot.deactivateItem?.(); } catch (err) { /* nothing held */ } } };
         const held = bot.inventory?.slots?.[45];
         if (!reflexOn(bot, 'self_defense') || !held || !held.name.includes('shield')) { lower(); return; }
         // the bow duel has its own shield and its own facing, between all the archers at once: left to it
@@ -443,7 +455,10 @@ function watchProjectiles(ctx, bot, shield) {
         quiet = 0;
         if (busy_hand) return;
         if (!bot.usingHeldItem) {
-            try { bot.activateItem(true); shield.mine = true; } catch (err) { return; }
+            // it is up only once the use has gone out: a module may have stopped it (ACTIVATE_ITEM, `protect`)
+            shield.raising = true;
+            try { bot.activateItem(true); } catch (err) { return; } finally { shield.raising = false; }
+            if (!shield.mine) return;
         }
         const still = !bot.pathfinder?.isMoving?.() && !bot.targetDigBlock && !bot.getControlState?.('forward') && !bot.getControlState?.('back');
         const face = coming ? { position: coming.at } : (still ? aimer : null);
