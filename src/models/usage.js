@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
+import { callModel } from './model_call.js';
 
 const roles=new AsyncLocalStorage();
 const requests=new AsyncLocalStorage();
@@ -45,8 +46,9 @@ class KnownRates {
     }
 }
 export class UsageMeter {
-    constructor(config={}, {now=Date.now,file=null}={}) {
-        this.config=config||{};this.now=now;this.file=file;this.sessionCost=0;this.calls=0;this.events=[];this.byRole={};this.instrumented=new WeakSet();
+    // agent: the agent whose models are metered, whose modules stand round each request (MODEL_CALL, points.js).
+    constructor(config={}, {now=Date.now,file=null,agent=null}={}) {
+        this.config=config||{};this.now=now;this.file=file;this.agent=agent;this.sessionCost=0;this.calls=0;this.events=[];this.byRole={};this.instrumented=new WeakSet();
         this.rates=new Map();
         this.day=this.dayKey();this.dayCost=0;
         this.earlierUnpriced=0; // today's replies without a price from before the bot was started, whoever's they were
@@ -141,6 +143,12 @@ export class UsageMeter {
     }
     addCost({totals,day},cost) {this.sessionCost+=cost;totals.cost+=cost;if(day===this.day) this.dayCost+=cost;}
     run(role,fn) {return roles.run(role,fn);}
+    // A plain completion or a picture request goes out through MODEL_CALL, as a request of the role it runs under. An
+    // embedding is no question put to a model.
+    send(model,key,send,[turns,system]) {
+        if(key.startsWith('embed')) return send();
+        return callModel(this.agent,{role:roles.getStore()||'text',kind:'text',model,system:system??'',tools:[],messages:Array.isArray(turns)?turns:[]},send);
+    }
     snapshot() {this.refresh();return {calls:this.calls,session_cost_usd:this.sessionCost,day_cost_usd:this.dayCost,
         tokens_last_hour:this.events.reduce((n,e)=>n+e.tokens,0),unmetered_calls:this.events.filter(e=>e.unknownTokens).length,
         unpriced_calls:this.unpricedCalls,roles:structuredClone(this.byRole)};}
@@ -162,7 +170,7 @@ export class UsageMeter {
                 return await requests.run(request,async()=>{
                     const start=meter.now();
                     try {
-                        const result=await original.apply(this,args);
+                        const result=await meter.send(model,key,()=>original.apply(this,args),args);
                         if(!request.recorded) meter.record(result&&typeof result==='object'?result:{},roles.getStore()||'text',pricing,meter.now()-start,{model});
                         return result;
                     } catch(error) {

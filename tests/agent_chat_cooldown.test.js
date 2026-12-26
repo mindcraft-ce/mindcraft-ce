@@ -46,7 +46,7 @@ test('listen_cooldown gathers messages in a row into one prompt and puts each in
     const history = [], calls = [], commands = [];
     agent.history.add = (source, message) => { history.push([source, message]); };
     agent.answerMessage = (source, message) => { calls.push([source, message]); return Promise.resolve(); };
-    agent.handleMessage = (source, message) => { commands.push([source, message]); return Promise.resolve(); };
+    agent.runUserCommand = (source, name, perform, message) => { commands.push([source, message]); return Promise.resolve(); };
     bot.emit('whisper', 'Steve', 'first');
     bot.emit('whisper', 'Steve', 'second');
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -66,7 +66,7 @@ test('a typed command cancels older messages still waiting in listen_cooldown', 
     const history = [], calls = [];
     agent.history.add = (source, message) => { history.push([source, message]); };
     agent.answerMessage = (source, message) => { calls.push(['answer', source, message]); return Promise.resolve(); };
-    agent.handleMessage = (source, message) => { calls.push(['command', source, message]); return Promise.resolve(); };
+    agent.runUserCommand = (source, name, perform, message) => { calls.push(['command', source, message]); return Promise.resolve(); };
     bot.emit('whisper', 'Steve', 'do something');
     await new Promise(resolve => setTimeout(resolve, 10));
     bot.emit('whisper', 'Steve', '!stop');
@@ -84,7 +84,7 @@ test('a slow history write does not hold the answer back, and a later stop cance
         if (message === 'first') return gate.promise;
     };
     agent.answerMessage = (source, message) => { calls.push(['answer', source, message]); return Promise.resolve(); };
-    agent.handleMessage = (source, message) => { calls.push(['command', source, message]); return Promise.resolve(); };
+    agent.runUserCommand = (source, name, perform, message) => { calls.push(['command', source, message]); return Promise.resolve(); };
     bot.emit('whisper', 'Steve', 'first');
     bot.emit('whisper', 'Steve', 'second');
     await new Promise(resolve => setTimeout(resolve, 40));

@@ -1,6 +1,8 @@
 import { withAction, withoutAction, releaseAction } from './action_context.js';
 import { ProgressTracker } from './progress.js';
 import { toolResult } from './tool_result.js';
+import { run } from './framework/index.js';
+import { ACTION } from './action/points.js';
 import { selfPrompterOf } from './self_prompting/points.js';
 
 export class ActionManager {
@@ -103,8 +105,15 @@ export class ActionManager {
      * @param {{timeout?: number, resume?: boolean, cutIn?: boolean}} options - timeout in minutes (0 or less for none);
      *   resume to run it again when the bot is idle; cutIn for a mode ranked above the one a waiting command waits
      *   on, which starts ahead of that command instead of after it.
+     *
+     * Every action runs through the action pipeline, where the agent's modules stand (action/points.js), over the
+     * same base each time, so the pipeline is put together once and not at every action.
      */
-    async runAction(label, fn, {timeout = 10, resume = false, cutIn = false} = {}) {
+    runAction(label, fn, options) {
+        this._actionBase ??= (...args) => this._runAction(...args);
+        return run(this.agent, ACTION, this._actionBase, label, fn, options);
+    }
+    async _runAction(label, fn, {timeout = 10, resume = false, cutIn = false} = {}) {
         if (resume) {
             this.resume_func = fn;
             this.resume_name = label;

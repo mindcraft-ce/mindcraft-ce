@@ -272,8 +272,10 @@ THE LIFE: the bot's own moments
 
 | Where | What is there |
 |---|---|
-| `src/agent/turn/points.js` | The pipeline `RESULT`: the words of a result the model is about to read |
-| `src/agent/commands/points.js` | The registry `COMMANDS` |
+| `src/agent/turn/points.js` | Pipelines `MESSAGE` (a message that came in, which a module may take), `TURN` (the agent answering one, or running a player's command), `REPLY` (words the bot says) and `RESULT` (the words of a result the model is about to read) |
+| `src/agent/commands/points.js` | The registry `COMMANDS`, and the pipeline `TOOL_CALL`: each call the model makes of a tool |
+| `src/agent/action/points.js` | The pipeline `ACTION`: every action the bot takes, a mode's included |
+| `src/models/points.js` | The pipeline `MODEL_CALL`: each request a model is sent |
 | `src/agent/body/points.js` | Pipelines over the bot's own methods: `OPEN_BLOCK`; the item in the hand, `ACTIVATE_ITEM`, `DEACTIVATE_ITEM`, `CONSUME`; and `EAT`, a meal the auto-eat starts |
 | `src/agent/library/world_queries.js` | The slot `WORLD_QUERIES`: every block and entity search of `world.js` |
 | `src/agent/library/points.js` | The slot `SMELT_WAY`: another way to smelt, asked by the smelting skills |
@@ -285,6 +287,16 @@ THE LIFE: the bot's own moments
 Each point's own file says what it is handed, what it answers, and what each band decides.
 `tests/framework/points_catalog.test.js` keeps this table whole: a point that is defined and not listed here
 fails it, and so does one listed that is gone.
+
+### Facts
+
+A part of the agent also tells what happened in it, for whoever listens: `ctx.listen(emitter, name, fn)`. The code that
+tells a fact (`src/utils/facts.js`) goes on as it would with no one listening, and never sees a listener fail.
+
+| Who tells | What it tells |
+|---|---|
+| `agent.agentSystem.events` | `directive`, `interrupt`, `brain_tool`, `tool_end`, `goal` (`src/agent/agents/system.js` says what each holds) |
+| `modeSayingsOf(bot.modes)` (`src/agent/modes.js`) | `said`: what a mode says of what it does |
 
 ## The Order
 
@@ -386,8 +398,10 @@ there that you would run yourself.
 | `src/agent/framework/bot_lifetimes.js` | Reads the lifetimes off a mineflayer bot's events |
 | `src/agent/framework/extra_modules.js` | Loads the modules named in `extra_modules` |
 | `src/agent/body/points.js` | The pipelines over the bot's own methods, and what each band decides |
-| `src/agent/commands/points.js` | The registry of the commands the model has |
-| `src/agent/turn/points.js`, `src/agent/turn/result.js` | The result as the model reads it, and `readByModel`, which runs its pipeline |
+| `src/agent/commands/points.js`, `src/agent/commands/tool_call.js` | The registry of the commands the model has, and the calls it makes of its tools, with `carryOut`, which runs their pipeline |
+| `src/agent/action/points.js` | The pipeline over the agent's action runner |
+| `src/models/points.js`, `src/models/model_call.js` | The requests a model is sent, and `callModel`, which runs their pipeline |
+| `src/agent/turn/points.js`, `src/agent/turn/message.js`, `src/agent/turn/result.js` | A message, the turn at it, the reply and the result as the model reads it, and what runs their pipelines |
 | `src/agent/perception/points.js` | What the bot may know: the rules of sight in force, answered by fair play, and what it perceives, answered by world memory or by fair play |
 | `src/agent/memory/points.js` | World memory's handle, for the modules that ask what the bot remembers |
 | `src/agent/self_prompting/points.js` | The agent's self-prompter, for whatever asks whether it has a goal, and `NO_SELF_PROMPTING`, the answer for an agent without the module |

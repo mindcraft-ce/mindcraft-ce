@@ -15,6 +15,7 @@ import { getToolDefinitions, needsGeneratedCode } from '../agent/commands/tool_r
 import { responseFormatSchema } from './_response_format.js';
 import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
+import { callModel } from './model_call.js';
 import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_layout.js';
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
 import { isFailureReply } from './failure_replies.js';
@@ -211,7 +212,7 @@ export class Prompter {
         this.cancelEpoch = 0;
         this.roleEpochs = new Map();
         this.usage = new UsageMeter(this.profile.usage_budget ?? settings.usage_budget,
-            {file:`./bots/${this.profile.name}/usage.json`});
+            {file:`./bots/${this.profile.name}/usage.json`, agent});
         for (const model of [this.chat_model,this.brain_model,this.task_model,this.rp_model]) {
             this.usage.instrument(model, this.profile.model_pricing ?? settings.model_pricing);
         }
@@ -501,7 +502,8 @@ export class Prompter {
         // requests must not overwrite it.
         if (role === 'conversation') this.last_system_prompt = prompt;
         try {
-            [text, calls, reasoning] = await this.usage.run(role, () => Promise.race([
+            const request = { role, kind: 'tools', model, system: prompt, tools, messages };
+            [text, calls, reasoning] = await callModel(this.agent, request, () => this.usage.run(role, () => Promise.race([
                 askShorterWhenTooLong(messages, turns => sendToolRequest(model, [...turns, ...freshTurns], prompt, tools, response_format,
                     {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections})),
                 new Promise((_, reject) => {
@@ -509,7 +511,7 @@ export class Prompter {
                     signal.addEventListener('abort', abort, {once:true});
                     if (signal.aborted) abort();
                 }),
-            ]));
+            ])));
         } finally {
             signal.removeEventListener('abort', abort);
             this.pendingControllers.delete(controller);

@@ -18,7 +18,8 @@ export const brainTools=[
 ];
 
 export class BrainAgent {
-    constructor(agent,queue) {this.agent=agent;this.messageQueue=queue;this.goals=new Goals();this.message_history=[];this.active_goal=null;}
+    // events: where the goals tell of their changes (the agent system's, system.js).
+    constructor(agent,queue,{events=null}={}) {this.agent=agent;this.messageQueue=queue;this.goals=new Goals({events});this.message_history=[];this.active_goal=null;}
     async processRequest(source,message) {
         const task=this.agent.agentSystem?.currentDirective;
         this.message_history.push({role:'user',content:`${source}: ${message}\nGoals:\n${this.goals.listFormattedGoals()}\nCurrent task: ${task?.objective||'none'}\nRecent outcome: ${this.lastOutcome||'none'}`});

@@ -6,6 +6,7 @@ import convoManager from './conversation.js';
 import { actOnCombat, TRAVEL } from './combat.js';
 import { worldQueries } from './library/world_queries.js';
 import { selfPrompterOf } from './self_prompting/points.js';
+import { Facts } from '../utils/facts.js';
 
 // What modes say goes to game chat at most once every 2 seconds, and the same line at most once every
 // 30 seconds. Modes update every 300 ms and a reflex that keeps failing fires again on each update, while
@@ -17,8 +18,24 @@ const narrationByAgent = new WeakMap();
 // Decision-relevant local block probes go through world.js's provider, so fair play's sight rules apply.
 const localBlock = (bot, pos) => worldQueries(bot).believedAt(bot, pos);
 
+// What the modes say, told as `said` ({ message }) facts (src/utils/facts.js) to whoever listens, in the order said.
+// Held here and not on the modes, which the model's code can reach.
+const sayings = new WeakMap();
+
+/**
+ * Where an agent's modes tell what they say.
+ * @param {object} modes - the agent's modes (`bot.modes`)
+ * @returns {Facts}
+ */
+export function modeSayingsOf(modes) {
+    let facts = sayings.get(modes);
+    if (!facts) sayings.set(modes, facts = new Facts());
+    return facts;
+}
+
 export function say(agent, message) {
     agent.bot.modes.behavior_log += message + '\n';
+    modeSayingsOf(agent.bot.modes).tell('said', { message });
     agent.bot._last_say = message;
     if (agent.shut_up || !settings.narrate_behavior) return;
     const now = Date.now();
