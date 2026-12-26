@@ -8,6 +8,9 @@
 import { defineModule, runAlone } from '../framework/index.js';
 import { startReflexes } from './reflexes.js';
 
+// For an action: a reflex paused while it runs, as it pauses a mode.
+export { pauseReflex, unpauseReflex } from './reflexes.js';
+
 export const tickReflexes = defineModule({
     name: 'tick_reflexes',
     about: 'The reflexes on the physics tick: fireballs, phantoms, the shield, lava, edges, hollow blocks',
