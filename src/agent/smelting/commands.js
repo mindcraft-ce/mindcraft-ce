@@ -2,18 +2,16 @@
 // and asking what is smelting where. `!smeltItem` and `!clearFurnace` are the stock commands, and
 // reach the same module through the skills they call.
 //
-// Each command finds the bot's smelting through the SMELT_WAY slot (library/points.js), so it always uses the
-// way set up for the bot it is run for.
-import { ask } from '../framework/index.js';
-import { SMELT_WAY } from '../library/points.js';
+// They work on the module's own smelting, not on what answers the SMELT_WAY slot: that promises only the two
+// stock skills, so another module may answer it with those alone.
 import { asAction } from '../action/as_action.js';
 import { withLines } from '../turn/result.js';
 
-const OFF = 'Smelting is off (set smelting to true in settings.js).';
-
-/** The commands, as `{action, command}` for the COMMANDS registry. */
-export function smeltingCommands() {
-    const way = agent => ask(agent.bot, SMELT_WAY);
+/**
+ * The commands, as `{action, command}` for the COMMANDS registry.
+ * @param {object} way - the bot's smelting (smelt.js): `loadFurnace`, `collectFurnace` and `furnacesText`
+ */
+export function smeltingCommands(way) {
     return [
         { action: true, command: {
             name: '!loadFurnace',
@@ -24,25 +22,19 @@ export function smeltingCommands() {
                 'item_name': { type: 'ItemName', description: 'The name of the input item to smelt.' },
                 'num': { type: 'int', description: 'How many to smelt in all.', domain: [1, Number.MAX_SAFE_INTEGER] },
             },
-            perform: asAction('loadFurnace', async (agent, itemName, num) => {
-                if (!way(agent)) return OFF;
-                return await way(agent).loadFurnace(agent.bot, itemName, num);
-            }),
+            perform: asAction('loadFurnace', (agent, itemName, num) => way.loadFurnace(agent.bot, itemName, num)),
         } },
         { action: true, command: {
             name: '!collectFurnace',
             description: 'Go back to the furnaces you left smelting, take out what is done, and put in more of what was to be smelted.',
             params: {},
-            perform: asAction('collectFurnace', async agent => {
-                if (!way(agent)) return OFF;
-                return await way(agent).collectFurnace(agent.bot);
-            }),
+            perform: asAction('collectFurnace', agent => way.collectFurnace(agent.bot)),
         } },
         { action: false, command: {
             name: '!furnaces',
             description: 'List what you left smelting in furnaces, and when each should be done.',
             params: {},
-            perform: agent => (way(agent) ? way(agent).furnacesText(agent.bot) : OFF),
+            perform: agent => way.furnacesText(agent.bot),
         } },
     ];
 }

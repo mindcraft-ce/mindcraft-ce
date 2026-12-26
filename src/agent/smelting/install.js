@@ -84,7 +84,7 @@ function setup(ctx) {
     });
     ctx.provide(SMELT_WAY, way);
 
-    const commands = smeltingCommands();
+    const commands = smeltingCommands(way);
     for (const { command, action } of commands) ctx.register(COMMANDS, command, { action });
 
     // A furnace left working should be done by now: said once, on the next result the model reads, as a
