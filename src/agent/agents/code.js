@@ -73,10 +73,31 @@ try {
     log.warn('Could not load code_agent.xml:', e.message);
 }
 
+/**
+ * Whether a generation ended because it was cancelled (the action was aborted, or a newer command took over). Such
+ * a request is over, so it is not made again. One that took too long also reads "aborted due to timeout", and is a
+ * failed attempt like any other.
+ */
+export function isCancelled(error) {
+    return Boolean(error && error.name !== 'TimeoutError' && (
+        error.name === 'AbortError' ||
+        error.code === 'ABORT_ERR' ||
+        error.code === 'cancelled' ||
+        /request cancelled|operation cancelled|aborted/i.test(error.message || '')
+    ));
+}
+
+/** A request for code, with what went wrong with the attempt before it, when there was one. */
+export function withLastError(request, lastError) {
+    return lastError ? `${request}\n\nPREVIOUS ATTEMPT FAILED:\n${lastError}\nPlease fix and try again.` : request;
+}
+
 export class CodeAgent {
     constructor(agent) {
         this.agent = agent;
         this.maxAttempts = 3;
+        // What was wrong with the last attempt: told to the model at the next one, and to whoever asked for the tool.
+        this.lastError = null;
     }
 
     async generateAugment(spec) {
@@ -84,6 +105,7 @@ export class CodeAgent {
         validateAugmentSpec(spec);
         const { augment_name, description, parameters, task_context } = spec;
         log.info(`Generating augment: ${augment_name}`);
+        this.lastError = null;
 
         for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
             if (this.agent.bot.interrupt_code) {
@@ -95,24 +117,25 @@ export class CodeAgent {
 
             let response;
             try {
-                const messages = await this._buildMessages(spec);
+                const messages = await this._buildMessages(spec, this.lastError);
                 const model = this.agent.prompter.code_model || this.agent.prompter.chat_model;
                 const [generation] = await this.agent.prompter.requestTools(
                     messages.slice(1), messages[0].content, [], codeAgentResponseFormat, model
                 );
                 response = this._parseResponse(generation);
             } catch (error) {
-                if (error?.code === 'cancelled' || error?.name === 'AbortError'
-                    || /request cancelled|operation cancelled|aborted/i.test(error?.message || '')) {
+                if (isCancelled(error)) {
                     log.info('Generation cancelled.');
                     return null;
                 }
                 log.error(`LLM call failed (attempt ${attempt}):`, error.message);
+                this.lastError = `LLM call failed: ${error.message}`;
                 continue;
             }
 
             if (!response?.is_complete || !response.function_body) {
                 log.warn(`Incomplete response: ${response?.error_analysis || 'unknown'}`);
+                this.lastError = response?.error_analysis || 'Code generation incomplete';
                 continue;
             }
 
@@ -126,6 +149,7 @@ export class CodeAgent {
                 return tool;
             } catch (error) {
                 log.error(`Registering failed (attempt ${attempt}):`, error.message);
+                this.lastError = `The code does not run: ${error.message}`;
                 continue;
             }
         }
@@ -134,8 +158,8 @@ export class CodeAgent {
         return null;
     }
 
-    async _buildMessages(spec) {
-        const { augment_name, description, parameters, task_context, _lastError } = spec;
+    async _buildMessages(spec, lastError = null) {
+        const { augment_name, description, parameters, task_context } = spec;
 
         let systemPrompt = this.agent.prompter?.profile?.code_agent || codeAgentPromptTemplate;
 
@@ -150,16 +174,13 @@ export class CodeAgent {
             `  - ${p.name} (${p.type})${p.required ? ' [required]' : ''}: ${p.description}`
         ).join('\n');
 
-        let userContent = `Generate an augment tool function body for:\n\n` +
+        const userContent = `Generate an augment tool function body for:\n\n` +
             `Name: ${augment_name}\nDescription: ${description}\n` +
             `Parameters:\n${paramDescriptions}\n\nTask context: ${task_context}`;
 
-        if (_lastError)
-            userContent += `\n\nPREVIOUS ATTEMPT FAILED:\n${_lastError}\nPlease fix and try again.`;
-
         return [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: userContent }
+            { role: 'user', content: withLastError(userContent, lastError) }
         ];
     }
 

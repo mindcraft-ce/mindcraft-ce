@@ -1,5 +1,5 @@
 import { executorCodeAgentResponseFormat } from './responseFormat.js';
-import { listAugments } from './code.js';
+import { isCancelled, listAugments, withLastError } from './code.js';
 import { createLogger } from '../../utils/logger.js';
 import settings from '../settings.js';
 import { visionSettings } from '../vision/vision_settings.js';
@@ -7,18 +7,6 @@ import { guardLoops } from '../loop_guard.js';
 import { codeRunnerFor, hostError } from '../coder.js';
 
 const log = createLogger('ExecutorAgent');
-
-// A generation that was cancelled (the action was aborted, or a newer command took over)
-// is terminal for this request: retrying it only burns the remaining attempts on a call
-// that is already dead. Recognise the cancellation shapes the prompter can reject with.
-function isCancelled(error) {
-    return Boolean(error && (
-        error.name === 'AbortError' ||
-        error.code === 'ABORT_ERR' ||
-        error.code === 'cancelled' ||
-        /request cancelled|operation cancelled|aborted/i.test(error.message || '')
-    ));
-}
 
 export class ExecutorCodeAgent {
     constructor(agent) {
@@ -104,12 +92,10 @@ export class ExecutorCodeAgent {
         let userContent = `Execute this task:\n${task}`;
         if (context)
             userContent += `\n\nContext: ${context}`;
-        if (lastError)
-            userContent += `\n\nPREVIOUS ATTEMPT FAILED:\n${lastError}\nPlease fix and try again.`;
 
         return [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: userContent }
+            { role: 'user', content: withLastError(userContent, lastError) }
         ];
     }
 
