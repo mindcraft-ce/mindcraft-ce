@@ -26,6 +26,7 @@ import { pushPositionIfMoved } from './topography/service.js';
 import { Feed } from './topography/feed.js';
 import { listModules, startModules, endModules, endModulesNow } from './modules.js';
 import { readByModel } from './turn/result.js';
+import { nameAtStart } from '../utils/names.js';
 
 /** The chat command that applies a profile's skin, or null when the profile doesn't set one. */
 export function skinCommand(profile) {
@@ -703,7 +704,8 @@ export class Agent {
             }
         });
         this.bot.on('messagestr', async (message, _, jsonMsg) => {
-            if (jsonMsg.translate && jsonMsg.translate.startsWith('death') && message.startsWith(this.name)) {
+            if (jsonMsg.translate && jsonMsg.translate.startsWith('death')
+                && nameAtStart(message, [this.name, ...Object.keys(this.bot.players ?? {})]) === this.name) {
                 console.log('Agent died: ', message);
                 let death_pos = this.bot.entity.position;
                 this.memory_bank.rememberPlace('last_death_position', death_pos.x, death_pos.y, death_pos.z);
