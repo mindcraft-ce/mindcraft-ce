@@ -101,3 +101,19 @@ test('the pipeline put on consume at inject_allowed still runs the meal', async 
     assert.equal(await bot.consume(), true);
     assert.equal(consumed, 1);
 });
+
+test('the auto-eat plugin\'s meals go through their pipeline from inject_allowed on', async () => {
+    const bot = new EventEmitter();
+    startTickPhase(bot, 'early');
+    startTickPhase(bot, 'late');
+    installReflexes(bot);
+    let meals = 0;
+    bot.autoEat = { eat: () => { meals++; return Promise.resolve(true); } };
+    bot.emit('inject_allowed');
+    Object.assign(bot, { food: 14, in_combat: true, entity: { position: { x: 0, y: 64, z: 0 } }, entities: {} });
+    assert.equal(await bot.autoEat.eat(), false, 'no meal in a fight');
+    assert.equal(meals, 0);
+    bot.food = 5;
+    assert.equal(await bot.autoEat.eat(), true, 'but for a starving bot');
+    assert.equal(meals, 1);
+});
