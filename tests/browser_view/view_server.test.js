@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { Server } from 'node:net';
 import path from 'node:path';
 import { io } from 'socket.io-client';
 import { Vec3 } from 'vec3';
@@ -131,6 +132,17 @@ test('nothing a page sends reaches the bot\'s side', options, async t => {
     socket.emit('mouseClick', { origin: { x: 0, y: 0, z: 0 }, direction: { x: 0, y: -1, z: 0 }, button: 0 });
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(socket.connected, true); // an error there would end the test's process
+});
+
+test('it listens where the MindServer does: on this computer alone, unless another address is named', options, async t => {
+    const saved = process.env.MINDCRAFT_BIND_HOST;
+    t.after(() => { if (saved === undefined) delete process.env.MINDCRAFT_BIND_HOST; else process.env.MINDCRAFT_BIND_HOST = saved; });
+    const listen = t.mock.method(Server.prototype, 'listen');
+    for (const [named, host] of [[undefined, '127.0.0.1'], ['0.0.0.0', '0.0.0.0']]) {
+        if (named) process.env.MINDCRAFT_BIND_HOST = named; else delete process.env.MINDCRAFT_BIND_HOST;
+        await open(t, fakeBot());
+        assert.equal(listen.mock.calls.at(-1).arguments[1], host);
+    }
 });
 
 test('a port that is taken is an error, not the end of the agent', options, async t => {

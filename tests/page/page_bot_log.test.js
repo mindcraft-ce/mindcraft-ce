@@ -49,3 +49,14 @@ test('a bot\'s process can\'t read the log of a page\'s, and only the newest lin
     assert.equal(log.put({ id: 'big', type: 'said', text: 'x'.repeat(30000) }), false);
     assert.deepEqual(endOf(path.join(tempDir('no-log-'), 'none')), { text: '', size: 0 });
 });
+
+test('a key that was replaced, and a login in an address, stay out of the output', async t => {
+    const server = await pageServer(t);
+    await server.bot('Andy', { decisions: { api_key: 'sk-before-0123456789' } });
+    const page = await server.page();
+    const { settings } = await page.ask('get-settings', 'Andy');
+    assert.equal((await page.ask('set-agent-settings', 'Andy', { ...settings, decisions: { api_key: 'sk-after-0123456789' } }, { restart: true })).error, undefined);
+    mkdirSync(path.join(server.dir, 'Andy'), { recursive: true });
+    writeFileSync(path.join(server.dir, 'Andy', 'output.log'), 'sk-before-0123456789\nsk-after-0123456789\nhttp://me:hunter2@host/v1\n');
+    assert.equal((await page.ask('get-bot-log', 'Andy')).output, '[secret]\n[secret]\nhttp://[secret]@host/v1\n');
+});

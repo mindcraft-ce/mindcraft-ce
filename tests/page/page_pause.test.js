@@ -135,3 +135,36 @@ test('a call that waited is off the card once its bot is out of the game', () =>
     assert.deepEqual(drawn.filter(([n]) => n === 'Andy').at(-1), ['Andy', null]);
     assert.deepEqual(drawn.filter(([n]) => n === 'Bea').at(-1), ['Bea', 'on']);
 });
+
+test('a call that is changed keeps the secrets the page was not shown, and none is sent as the word it was shown as', async t => {
+    const key = 'sk-hidden-0123456789';
+    const { agent, state, answer, waiting } = paused(t, native(call('searchWiki', { query: `about ${key}`, more: { list: [key, 'plain'], pin: 1 } }, 'a'), call('searchWiki', { query: key }, 'b')),
+        { pause_before_tools: true, decisions: { api_key: key } });
+    const { getCommand } = await import('../../src/agent/commands/index.js');
+    const given = [];
+    t.mock.method(getCommand('!searchWiki'), 'perform', (_agent, ...args) => { given.push(args); return Promise.resolve('Found.'); });
+    const { TOOL_CALL } = await import('../../src/agent/commands/points.js');
+    const { attach } = await import('../helpers/attach.js');
+    const carried = [];
+    attach(agent, ctx => ctx.intercept(TOOL_CALL, 'record', (_next, held) => { carried.push(held.arguments); return 'Done.'; }));
+    state();
+    const turn = agent.handleMessage('Steve', 'look');
+    const first = await waiting();
+    assert.deepEqual(first.arguments, { query: 'about [secret]', more: { list: ['[secret]', 'plain'], pin: 1 } });
+    assert.match((await answer({ id: first.id, do: 'run', arguments: { ...first.arguments, query: 'all about [secret]' } })).error, /not shown/);
+    assert.equal(state().waiting[0].id, first.id, 'it still waits');
+    await answer({ id: first.id, do: 'run', arguments: { ...first.arguments, more: { list: ['[secret]', 'plain'], pin: 2 } } });
+    await answer({ id: (await waiting()).id, do: 'run', arguments: { query: '[secret]' } });
+    await turn;
+    assert.deepEqual(carried, [{ query: `about ${key}`, more: { list: [key, 'plain'], pin: 2 } }, { query: key }]);
+});
+
+test('a login in an address is hidden from the page too', async t => {
+    const { agent, state, answer, waiting } = paused(t, native(call('searchWiki', { query: 'http://me:hunter2@host/x' })));
+    state();
+    const turn = agent.handleMessage('Steve', 'look');
+    const held = await waiting();
+    assert.equal(held.arguments.query, 'http://[secret]@host/x');
+    await answer({ id: held.id, do: 'skip' });
+    await turn;
+});

@@ -89,7 +89,8 @@ at the top of the card:
 
 - **Run** carries it out.
 - **Skip** doesn't, and tells the bot not to try it again.
-- **Change…** lets you edit what the call is given before it runs. The bot is told what you changed.
+- **Change…** lets you edit what the call is given before it runs. The bot is told what you changed. A key or password
+  in it is shown as `[secret]`: leave that value as it is and the call keeps the real one, or write the whole value anew.
 - **Tell it…** gives the bot your words in place of a result: "not that hill, the one behind the house".
 
 After a skip or your words, the bot reads them and decides what to do instead.

@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import { createWriteStream, mkdirSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { logoutAgent, startAgentWatchdog } from '../mindcraft/mindserver.js';
+import { getBindHost, logoutAgent, startAgentWatchdog } from '../mindcraft/mindserver.js';
 import { dirs } from '../mindcraft/sessions.js';
 import { SERVER_AWAY } from './exit_codes.js';
 
@@ -128,6 +128,9 @@ export class AgentProcess {
 
         const agentEnv = { ...process.env, MINDCRAFT_AGENT_TOKEN: this.process_token };
         delete agentEnv.MINDCRAFT_CONTROL_TOKEN;
+        // What the agent serves itself, its browser view, is to be reached from where the MindServer is and no further.
+        const host = getBindHost();
+        if (host) agentEnv.MINDCRAFT_BIND_HOST = host;
         const agentProcess = this.spawnProcess(process.execPath, args, {
             stdio: ['inherit', 'pipe', 'pipe'],
             env: agentEnv,

@@ -5,6 +5,8 @@
 // still eats, fights and gets out of the water while a call is looked at. Three things let go of a waiting call: its
 // work being stopped or replaced, the pause being switched off, and nobody having the page open any more. A page asks
 // for the bot's state every second, so a while without that means that nobody is there to answer.
+import { isDeepStrictEqual } from 'node:util';
+import { SECRET } from '../../utils/secrets.js';
 import { TOOL_CALL } from '../commands/points.js';
 import { scrubberFor } from '../live_secrets.js';
 import { asToolResult, toolResult } from '../tool_result.js';
@@ -17,6 +19,30 @@ const LOOK_MS = 250;
 
 // Calls that do nothing a person would want to weigh: the Brain saying it has nothing to do, and the bot being told to stop.
 const FREE = new Set(['wait', 'stop']);
+
+const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const mapped = (value, fn) => (Array.isArray(value) ? value.map((inner, i) => fn(inner, i))
+    : Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, fn(inner, name)])));
+
+/** What a call is given, as the page may show it: each text and number in it without what must not be seen. */
+function withoutSecrets(value, scrub) {
+    if (value && typeof value === 'object') return mapped(value, inner => withoutSecrets(inner, scrub));
+    if (typeof value !== 'string' && typeof value !== 'number') return value;
+    const text = scrub(String(value));
+    return text === String(value) ? value : text;
+}
+
+/**
+ * What the page sent back of what it was shown, with every value that was left alone as the call had it, its secrets
+ * included. Throws for a changed one that still has the word a secret is shown as.
+ */
+function asMeant(edited, given, scrub) {
+    if (isDeepStrictEqual(edited, withoutSecrets(given, scrub))) return given;
+    if (isObject(edited)) return mapped(edited, (inner, name) => asMeant(inner, isObject(given) && Object.hasOwn(given, name) ? given[name] : undefined, scrub));
+    if (Array.isArray(edited)) return mapped(edited, (inner, i) => asMeant(inner, Array.isArray(given) && given.length === edited.length ? given[i] : undefined, scrub));
+    if (typeof edited === 'string' && edited.includes(SECRET)) throw new Error(`${SECRET} stands for something that is not shown here. Leave that value as it was, or write all of it.`);
+    return edited;
+}
 
 /**
  * @param {object} ctx - the module's context. Its options: `now`
@@ -59,7 +85,7 @@ export function pauseBeforeTools(ctx) {
 
     const state = () => {
         seenAt = now();
-        return { on, waiting: [...waiting].map(([id, { call, by, at }]) => ({ id, by, at, name: call.name, arguments: JSON.parse(scrub(JSON.stringify(call.arguments ?? {}))) })) };
+        return { on, waiting: [...waiting].map(([id, { call, by, at }]) => ({ id, by, at, name: call.name, arguments: withoutSecrets(call.arguments ?? {}, scrub) })) };
     };
     ctx.register(PAGE_REQUESTS, {
         name: 'tool_pause', state,
@@ -76,7 +102,9 @@ export function pauseBeforeTools(ctx) {
             if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Error('What a call is given is an object of names and values.');
             const said = String(words ?? '').trim().slice(0, 2000);
             if (what === 'tell' && !said) throw new Error('Say something to tell it.');
-            held.settle({ do: what, ...(what === 'run' && args ? { arguments: args } : {}), words: said });
+            const given = held.call.arguments ?? {};
+            const meant = what === 'run' && args ? asMeant(args, given, scrub) : given;
+            held.settle({ do: what, ...(meant === given ? {} : { arguments: meant }), words: said });
             return state();
         },
     });

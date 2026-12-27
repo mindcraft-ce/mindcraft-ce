@@ -2,7 +2,8 @@
 // what changes in it.
 //
 // prismarine-viewer's WorldView keeps track of which chunks and mobs a page has. It is handed the world as drawn
-// blocks (drawn_world.js), and nothing comes back: a page can look, and do nothing to the bot.
+// blocks (drawn_world.js), and nothing comes back: a page can look, and do nothing to the bot. It asks nobody who they
+// are, so it listens where the MindServer does: on this computer alone, unless MINDCRAFT_BIND_HOST says otherwise.
 import { EventEmitter, once } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { createServer } from 'node:http';
@@ -13,6 +14,7 @@ import { createGzip } from 'node:zlib';
 import express from 'express';
 import { Server } from 'socket.io';
 import { WorldView } from 'prismarine-viewer/viewer/lib/worldView.js';
+import { resolveMindServerBindHost } from '../../mindcraft/security.js';
 import { LIBRARY_FILES } from './assets.js';
 import { drawnWorldOf } from './drawn_world.js';
 import { mobModelOf } from './mob_models.js';
@@ -43,7 +45,7 @@ export async function startViewServer(bot, { port, code, assets }) {
     app.use(express.static(LIBRARY_FILES, { index: false }));
 
     const http = createServer(app);
-    http.listen(port);
+    http.listen(port, resolveMindServerBindHost());
     await once(http, 'listening'); // throws when the port is taken
     const pages = new Server(http);
     const drawn = forgiving(drawnWorldOf(bot));

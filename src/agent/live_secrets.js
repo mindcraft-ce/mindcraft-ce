@@ -1,5 +1,6 @@
-// Takes an agent's keys out of text a module shows, those included that a change of its settings brings while it plays.
-import { knownSecrets, scrubber } from '../utils/secrets.js';
+// Takes an agent's keys, and the logins in addresses, out of text a module shows. The keys that a change of its settings
+// brings while it plays are among them.
+import { knownSecrets, scrubber, withoutSecretFields } from '../utils/secrets.js';
 
 /**
  * @param {object} ctx - the module's context
@@ -14,5 +15,5 @@ export function scrubberFor(ctx) {
     };
     learn();
     if (ctx.agent.liveSettings) ctx.listen(ctx.agent.liveSettings.events, 'changed', learn);
-    return text => scrub(text);
+    return text => withoutSecretFields(scrub(text));
 }
