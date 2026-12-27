@@ -1426,13 +1426,14 @@
         }
 
         // The world a session is saved with is the MindServer's to work out: the first agent's server, again on every
-        // save and autosave. So the dialog shows it, as it is now, and has nothing to edit that the next save would undo
+        // save and autosave. So the dialog shows it, as it is now, and has nothing to edit that the next save would undo.
+        // It is saved as it was set, so a server that is searched for is shown as that, not as the one found
         async function openSaveDialog() {
-            const first = currentAgents[0] ? (await askSettings(currentAgents[0].name)).found : null;
+            const first = currentAgents[0] ? (await askSettings(currentAgents[0].name)).settings : null;
             if (saveDialog.open) return; // clicked again while the first was asked for
             byId('saveName').value = sessionState.name ?? '';
             byId('saveWorld').textContent = first
-                ? [`${first.host ?? '?'}:${first.port ?? '?'}`, first.minecraft_version, first.auth].filter(Boolean).join(' · ')
+                ? [first.port === -1 ? `${first.host ?? '?'}, port searched for` : `${first.host ?? '?'}:${first.port ?? '?'}`, first.minecraft_version, first.auth].filter(Boolean).join(' · ')
                 : 'unknown';
             byId('saveStatus').textContent = '';
             byId('saveStatus').classList.remove('error');
@@ -2170,13 +2171,12 @@
         // ---- settings forms ----
         fetch('settings_spec.json').then(r => r.json()).then(spec => { settingsSpec = spec; });
 
-        // an agent's settings as the MindServer has them now, as they were set, and `found`, the
-        // same with the server they were found to mean: {settings, found} or {error}. Asked for each time they are
-        // needed and not kept, since the MindServer changes them too (a mode the agent switched, a server it found)
-        // and a loaded session brings other agents under the same names
+        // an agent's settings as the MindServer has them now, as they were set: {settings} or {error}. Asked for each
+        // time they are needed and not kept, since the MindServer changes them too (a mode the agent switched) and a
+        // loaded session brings other agents under the same names
         function askSettings(name) {
             return new Promise(resolve => socket.emit('get-settings', name, res => resolve(res?.settings
-                ? { settings: { ...res.settings, ...res.entered }, found: res.settings } : { error: res?.error || 'No answer.' })));
+                ? { settings: { ...res.settings, ...res.entered } } : { error: res?.error || 'No answer.' })));
         }
         // what a form shows for a setting: its value, or its default
         function settingValue(values, key) { return values?.[key] ?? settingsSpec[key]?.default; }
