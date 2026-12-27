@@ -43,7 +43,7 @@ const UPDATES = [
         // Asked of the server as the bot logs in (src/utils/mcdata.js), 0 being mineflayer's own.
         keys: ['bot_view_distance'],
         update: agent => {
-            const viewDistance = settings.bot_view_distance || 'far';
+            const viewDistance = (settings.bot_view_distance ?? 8) || 'far';
             if (agent.joined) agent.bot.setSettings({ viewDistance });
             else if (agent.bot.settings) agent.bot.settings.viewDistance = viewDistance;
         },
@@ -54,6 +54,9 @@ const UPDATES = [
 // What a prompter works out as it is made, besides what is in the profile.
 const PROMPTER_KEYS = ['base_profile', 'prompt_format', 'use_rp_agent', 'brain_model', 'task_model', 'rp_model',
     'model_selection', 'model_pricing', 'num_examples'];
+
+// What says which models are asked, and what they cost.
+const MODEL_KEYS = ['model', 'brain_model', 'task_model', 'rp_model', 'code_model', 'vision_model', 'embedding', 'model_selection', 'model_pricing'];
 
 /** The settings an agent keeps something of, which this file takes up again. */
 export const HANDLED = new Set([...UPDATES.flatMap(({ keys }) => keys), ...PROMPTER_KEYS]);
@@ -125,10 +128,12 @@ export class LiveSettings {
             // the action it waited for may have been stopped because the agent is leaving, its modules with it
             if (agent._exiting) throw new Error(`${agent.name} is leaving`);
             signal.throwIfAborted();
+            const models = MODEL_KEYS.map(valueOf);
             const takeBack = this._change(next, fresh, touches(['modes']));
             this._renewModules(modules, takeBack, touches(['base_profile', 'modes']));
             for (const { update } of updates) update?.(agent);
-            if (fresh) agent.prompter.usage.leaveUnpriced();
+            if (!isDeepStrictEqual(models, MODEL_KEYS.map(valueOf))) agent.prompter.usage.leaveUnpriced();
+            if (fresh) agent.prompter.keepProfile();
             this.given = structuredClone(next.profile);
         };
         if (kernelOf(agent).onlyWatch(modules)) takeUp();

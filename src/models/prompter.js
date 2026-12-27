@@ -276,12 +276,14 @@ export class Prompter {
 
         this.skill_libary = new SkillLibrary(agent, this.embedding_model);
         mkdirSync(`./bots/${name}`, { recursive: true });
-        writeFileSync(`./bots/${name}/last_profile.json`, JSON.stringify(this.profile, null, 4), (err) => {
-            if (err) {
-                throw new Error('Failed to save profile:', err);
-            }
-            console.log("Copy profile saved.");
-        });
+        // One that is to take another's place writes it once it has (src/agent/live_settings.js).
+        if (!usage) this.keepProfile();
+    }
+
+    /** Writes down the profile in use, for whoever wants to look at it. A disk that takes no more keeps no bot from playing. */
+    keepProfile() {
+        try { writeFileSync(`./bots/${this.profile.name}/last_profile.json`, JSON.stringify(this.profile, null, 4)); }
+        catch (error) { console.warn('Failed to save profile:', error.message); }
     }
 
     getName() {

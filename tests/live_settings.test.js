@@ -117,6 +117,28 @@ test('replies without a price stop a limit in USD no longer once the prices are 
     end();
 });
 
+test('replies without a price go on stopping a limit in USD after a change that is not of the models', async () => {
+    const { agent, change, end } = await playing({ usage_budget: { usd_per_session: 1 } });
+    const { usage } = agent.prompter;
+    usage.record({ usage: { prompt_tokens: 10 } });
+    await change({ num_examples: 2 }, { conversing: 'You are $NAME.' });
+    assert.throws(() => usage.assertAvailable());
+    await change({}, { model: 'ollama/second' });
+    assert.doesNotThrow(() => usage.assertAvailable());
+    end();
+});
+
+test('last_profile.json has the profile in use, never one that was refused', async t => {
+    const { agent, change, end } = await playing();
+    const kept = () => JSON.parse(readFileSync('bots/Andy/last_profile.json', 'utf8')).conversing;
+    await change({}, { conversing: 'First.' });
+    assert.equal(kept(), 'First.');
+    t.mock.method(agent.liveSettings, '_renewModules', () => { throw new Error('no such map'); });
+    await assert.rejects(change({}, { conversing: 'Second.' }), /no such map/);
+    assert.equal(kept(), 'First.');
+    end();
+});
+
 test('a prompt or an override taken out of the profile gives way to what stands behind it', async () => {
     const { agent, change, end } = await playing({}, { conversing: 'Mine.', use_rp_agent: !committed.use_rp_agent });
     await change({}, { conversing: undefined, use_rp_agent: undefined });
@@ -165,6 +187,8 @@ test('the server is asked for another view distance, at once or as the bot joins
     agent.joined = true;
     await change({ bot_view_distance: 0 });
     assert.deepEqual(asked, [{ viewDistance: 'far' }]);
+    await change({ bot_view_distance: null });
+    assert.deepEqual(asked[1], { viewDistance: 8 }, 'left empty, it is what a bot that starts with none gets');
     end();
 });
 
