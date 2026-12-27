@@ -30,10 +30,10 @@ export const GROUND_Y = -60;
  * Starts the script's server and says how to join it and build on it.
  * @param {object} [options]
  * @param {number} [options.port] - the port the server listens on
- * @returns {Promise<object>} the stage: `edition`; `settings`, to lay over the repo's own before a bot is made;
+ * @returns {Promise<object>} the stage: `edition`; `nether`, what the console calls that dimension; `settings`, to lay over the repo's own before a bot is made;
  *   `cmd(line)`, which types a line into the server's console and gives the server a moment; `join(bot)`;
  *   `block(name, states)`; `keepLoaded`, `letGo`, `clearEntities`, `freezeDay`, `noSpawning`, `noRandomTicks`,
- *   `summonStill`, `door`, `bed`, `sign`, `doubleChest`, `putInSlot`, `contents`, `blast`, `isBlock`, `fillsFit` and `stop`
+ *   `summonStill`, `summon`, `door`, `bed`, `sign`, `doubleChest`, `putInSlot`, `contents`, `blast`, `isBlock`, `isThere`, `fillsFit` and `stop`
  */
 export async function openStage({ port = 55950 } = {}) {
     const stage = STAGES[EDITION];
@@ -62,8 +62,11 @@ const printedItems = text => {
 async function javaStage(port) {
     const server = await vanillaFixture(port);
     const cmd = server.command;
+    // Newer servers call their game rules by other names than older ones. A server refuses the name it doesn't know.
+    const rule = async (name, before, value) => { for (const each of [name, before]) await cmd(`gamerule ${each} ${value}`); };
     return {
         edition: 'java',
+        nether: 'minecraft:the_nether',
         settings: { host: '127.0.0.1', port, minecraft_version: GAME_VERSION, auth: 'offline' },
         cmd,
         /** A block with states, written for this edition's console: `block('ladder', { facing: 'west' })`. */
@@ -85,13 +88,15 @@ async function javaStage(port) {
         /** Removes everything that isn't a player: dropped items, mobs. */
         async clearEntities() { await cmd('kill @e[type=!player]'); },
         /** Holds the world at noon. */
-        async freezeDay() { await cmd('gamerule advance_time false'); await cmd('time set noon'); },
+        async freezeDay() { await rule('advance_time', 'doDaylightCycle', false); await cmd('time set noon'); },
         /** Stops the world making mobs of its own. */
-        async noSpawning() { await cmd('gamerule spawn_mobs false'); },
+        async noSpawning() { await rule('spawn_mobs', 'doMobSpawning', false); },
         /** Stops plants growing and everything else the world does to a block now and then. */
-        async noRandomTicks() { await cmd('gamerule random_tick_speed 0'); },
+        async noRandomTicks() { await rule('random_tick_speed', 'randomTickSpeed', 0); },
         /** Summons a mob that stays where it is put and does nothing at all. */
         async summonStill(kind, x, y, z) { await cmd(`summon ${kind} ${x} ${y} ${z} {NoAI:1b,PersistenceRequired:1b}`); },
+        /** Summons a mob that does as its kind does, and stays in the world. */
+        async summon(kind, x, y, z) { await cmd(`summon ${kind} ${x} ${y} ${z} {PersistenceRequired:1b}`); },
         /** Sets a wooden door in a cell and the one over it, shut, across the way east and west. */
         async door(x, y, z) {
             await cmd(`setblock ${x} ${y} ${z} oak_door[half=lower,facing=east]`);
@@ -140,6 +145,13 @@ async function javaStage(port) {
             const mark = server.log.length;
             await cmd(`execute if block ${x} ${y} ${z} minecraft:${name}`);
             await waitFor(() => /Test (passed|failed)/.test(server.log.slice(mark)), 5000, () => `no answer about the block at ${x}, ${y}, ${z}`);
+            return /Test passed/.test(server.log.slice(mark));
+        },
+        /** Whether the world has a mob of that kind, asked of the server. */
+        async isThere(kind) {
+            const mark = server.log.length;
+            await cmd(`execute if entity @e[type=${kind}]`);
+            await waitFor(() => /Test (passed|failed)/.test(server.log.slice(mark)), 5000, () => `no answer about a ${kind}`);
             return /Test passed/.test(server.log.slice(mark));
         },
         /** Throws if the server refused a `fill` for being too big. */
