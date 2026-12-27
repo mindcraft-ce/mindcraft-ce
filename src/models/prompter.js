@@ -120,7 +120,8 @@ function newActionPromptFromMessage(message) {
 }
 
 export class Prompter {
-    constructor(agent, profile) {
+    // `usage` is the meter its models are counted by, for a prompter that takes another's place (renew_prompter.js).
+    constructor(agent, profile, { usage = null } = {}) {
         this.agent = agent;
         this.profile = profile;
         // The NPC system that acted on this block was removed; say so rather than quietly drop its goals.
@@ -175,6 +176,7 @@ export class Prompter {
 
         this.convo_examples = null;
         this.coding_examples = null;
+        this.num_examples = settings.num_examples;
         
         let name = this.profile.name;
         this.cooldown = this.profile.cooldown ? this.profile.cooldown : 0;
@@ -211,7 +213,7 @@ export class Prompter {
         this.pendingControllers = new Set();
         this.cancelEpoch = 0;
         this.roleEpochs = new Map();
-        this.usage = new UsageMeter(this.profile.usage_budget ?? settings.usage_budget,
+        this.usage = usage ?? new UsageMeter(this.profile.usage_budget ?? settings.usage_budget,
             {file:`./bots/${this.profile.name}/usage.json`, agent});
         for (const model of [this.chat_model,this.brain_model,this.task_model,this.rp_model]) {
             this.usage.instrument(model, this.profile.model_pricing ?? settings.model_pricing);
@@ -302,8 +304,8 @@ export class Prompter {
 
     async initExamples() {
         try {
-            this.convo_examples = new Examples(this.embedding_model, settings.num_examples, example => this.missingCommand(example));
-            this.coding_examples = new Examples(this.embedding_model, settings.num_examples);
+            this.convo_examples = new Examples(this.embedding_model, this.num_examples, example => this.missingCommand(example));
+            this.coding_examples = new Examples(this.embedding_model, this.num_examples);
             
             // Wait for both examples to load before proceeding
             await Promise.all([

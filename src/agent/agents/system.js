@@ -169,7 +169,7 @@ export class AgentSystem {
         if(interrupted()) for(const call of decision?.operations??[]) this.brain.recordToolResult(call,'Cancelled before execution.');
         if(interrupted()||!decision) return false;
         if(decision.operations) {
-            let errorText='',terminal=false;
+            let errorText='',terminal=false,turnedDown=false;
             for(const call of decision.operations) {
                 if(interrupted()) {this.toolResult(call,'Cancelled before execution.');continue;}
                 if(errorText) {this.toolResult(call,'NOT executed: an earlier supervision tool failed. Reassess its error first.');continue;}
@@ -179,8 +179,10 @@ export class AgentSystem {
                     if(typeof result==='object'&&result) result=toolResultText(result);
                     // stopTask alone does not end the turn: a Brain that stops the work and then waits to be told it
                     // stopped has not yet given the job that takes its place.
-                    // A call that was turned down has not ended it either.
-                    if(made&&['directTask','injectNote','say','wait'].includes(call.name)) terminal=true;
+                    // A call that was turned down does not end it either, whatever else the reply held: the Brain has yet
+                    // to read why.
+                    if(!made) turnedDown=true;
+                    else if(['directTask','injectNote','say','wait'].includes(call.name)) terminal=true;
                 } catch(error) {result=`Error: ${error.message}`;errorText=result;}
                 this.toolResult(call,result);
             }
@@ -190,7 +192,7 @@ export class AgentSystem {
                 console.warn('Brain could not proceed:',errorText);
                 await this.say(source,"I couldn't work out how to do that. Could you give me a smaller next step?");
             }
-            if(!errorText&&!terminal&&!interrupted()) {
+            if(!errorText&&(!terminal||turnedDown)&&!interrupted()) {
                 if(steps+1<(settings.agent_max_steps??50))
                     return await this.assess(source,'Continue from these supervision-tool results. Assign concrete work, answer the player, or wait if no work remains.',interrupted,attempt,steps+1);
                 await this.say(source,"I'm having trouble finishing this. Could you give me a smaller next step?");

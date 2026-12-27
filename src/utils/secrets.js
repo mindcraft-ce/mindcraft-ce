@@ -1,4 +1,4 @@
-// Keeps keys and passwords out of what is written down or shown: a run's trace, the page's live log, a bot's output.
+// Keeps keys and passwords out of what is shown of a bot: its live log and its output on the page.
 import { readFileSync } from 'node:fs';
 
 /** What a secret is written as. */
@@ -33,8 +33,7 @@ const SECRET_FIELD = /key|token|secret|password|authorization/i;
 const ADDRESS_LOGIN = /\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@"']+@/gi;
 
 /**
- * A copy of a settings or profile object with every credential field's value replaced, at any depth. A
- * snapshot is for knowing how a run was set up; what its keys were is nobody's business.
+ * A copy of a value, such as a settings or profile object, with every credential field's value replaced, at any depth.
  * @param {*} value
  */
 export function withoutSecretFields(value) {
@@ -53,7 +52,7 @@ export function withoutSecretFields(value) {
 }
 
 /**
- * Every value that must never be written down or shown: what keys.json holds, what the environment holds under a
+ * Every value that must never be shown: what keys.json holds, what the environment holds under a
  * name that says it is a credential, and what the settings or a profile hold under one.
  * @param {...object} configs - settings and profiles
  * @returns {string[]}

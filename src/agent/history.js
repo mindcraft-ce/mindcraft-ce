@@ -22,6 +22,11 @@ export class History {
         // Natural language memory as a summary of recent messages + previous memory
         this.memory = '';
 
+        this.takeSettings();
+    }
+
+    /** How much is kept, as the settings have it now. */
+    takeSettings() {
         // Maximum number of messages to keep in context before saving chunk to memory
         this.max_messages = settings.max_messages ?? 15;
 

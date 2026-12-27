@@ -89,6 +89,16 @@ export class UsageMeter {
             (c.tokens_per_hour!=null&&this.events.reduce((n,e)=>n+e.tokens,0)>=c.tokens_per_hour);
         if(exceeded) throw Object.assign(new Error('Model usage budget reached; raise the configured limit or wait for its window to reset.'),{code:'budget_exhausted'});
     }
+    /** Takes a whole `usage_budget` setting while the bot runs. */
+    setBudget(config) {this.config=checkedBudget(config);}
+    /**
+     * Leaves behind what earlier models never gave a price for, once the models or their prices are others: no reply to
+     * come can settle it. As a restart does, it clears the run's limit and keeps the day's.
+     */
+    leaveUnpriced() {
+        this.earlierUnpriced=this.dayUnpriced;
+        for(const rates of this.rates.values()) rates.unpriced={run:0,day:0};
+    }
     // `model`: whose request it was (its role, when left out). `error`: what it failed with, when it gave no reply.
     record(response,role='text',pricing=null,latencyMs=0,{model=role,error=null}={}) {
         this.refresh();

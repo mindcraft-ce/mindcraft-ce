@@ -15,8 +15,11 @@ import Vec3 from 'vec3';
 import settings from "../../../settings.js";
 
 
-const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_place_delay;
-const useDelay = blockPlaceDelay > 0;
+// The pause before each block placed or broken by command (`block_place_delay`), as the setting is now.
+async function placeDelay() {
+    const ms = settings.block_place_delay ?? 0;
+    if (ms > 0) await new Promise(resolve => setTimeout(resolve, ms));
+}
 
 
 // below this health, out of 20, the bot gets away from mobs instead of fighting them
@@ -2334,7 +2337,7 @@ export async function breakBlockAt(bot, x, y, z) {
             return false;
         }
         if (modeIsOn(bot, 'cheat')) {
-            if (useDelay) { await new Promise(resolve => setTimeout(resolve, blockPlaceDelay)); }
+            await placeDelay();
             let msg = '/setblock ' + Math.floor(x) + ' ' + Math.floor(y) + ' ' + Math.floor(z) + ' air';
             bot.chat(msg);
             log(bot, `Used /setblock to break block at ${x}, ${y}, ${z}.`);
@@ -2452,15 +2455,15 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         if (blockType.includes('stairs')) {
             blockType += `[facing=${face}]`;
         }
-        if (useDelay) { await new Promise(resolve => setTimeout(resolve, blockPlaceDelay)); }
+        await placeDelay();
         let msg = '/setblock ' + Math.floor(x) + ' ' + Math.floor(y) + ' ' + Math.floor(z) + ' ' + blockType;
         bot.chat(msg);
         if (blockType.endsWith('_door')) {
-            if (useDelay) { await new Promise(resolve => setTimeout(resolve, blockPlaceDelay)); }
+            await placeDelay();
             bot.chat('/setblock ' + Math.floor(x) + ' ' + Math.floor(y+1) + ' ' + Math.floor(z) + ' ' + blockType + '[half=upper]');
         }
         if (blockType.endsWith('_bed')) {
-            if (useDelay) { await new Promise(resolve => setTimeout(resolve, blockPlaceDelay)); }
+            await placeDelay();
             bot.chat('/setblock ' + Math.floor(x) + ' ' + Math.floor(y) + ' ' + Math.floor(z-1) + ' ' + blockType + '[part=head]');
         }
         log(bot, `Used /setblock to place ${blockType} at ${target_dest}.`);

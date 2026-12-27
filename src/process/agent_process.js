@@ -80,6 +80,8 @@ export class AgentProcess {
         this.pipeOutput = pipeOutput;
         this.startWatchdog = startAgentWatchdog;
         this.logoutAgent = logoutAgent;
+        // Asked before an automatic restart: a promise to wait for, or null when there is nothing to.
+        this.beforeRestart = null;
         this.restartRequested = false;
         // undefined means no restart message was set: a restart uses the default wording. null/'' means an
         // intentional empty first message, which must start without -m instead of falling back to the default.
@@ -159,8 +161,13 @@ export class AgentProcess {
             this.restartTimer = setTimeout(() => {
                 this.restartTimer = null;
                 // A manual stop/restart may have superseded this timer while the agent was down.
-                if (this.stopping || this.restartRequested || this.running) return;
-                this._restart(true);
+                const superseded = () => this.stopping || this.restartRequested || this.running;
+                if (superseded()) return;
+                // what must be found first is waited for. Not found, it is tried all the same
+                const finding = this.beforeRestart?.();
+                if (!finding) return this._restart(true);
+                finding.catch(error => console.warn(`Before restarting ${this.name}: ${error.message}`))
+                    .then(() => { if (!superseded()) this._restart(true); });
             }, delay);
             this.restartTimer.unref?.();
         };
