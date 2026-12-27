@@ -12,7 +12,6 @@ import { selfPrompterOf } from './self_prompting/points.js';
 import convoManager from './conversation.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
 import { keepChatPiecesPlain } from '../utils/text.js';
-import { addBrowserViewer } from './vision/browser_viewer.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
 import { isFailureReply } from '../models/failure_replies.js';
@@ -165,7 +164,6 @@ export class Agent {
                 await this.spawnSettled;
                 // From here on the session's history is worth saving if the connection drops.
                 this.spawned = true;
-                addBrowserViewer(this.bot, count_id);
 
                 // wait for a bit so stats are not undefined
                 await new Promise((resolve) => setTimeout(resolve, 1000));

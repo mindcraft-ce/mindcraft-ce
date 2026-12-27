@@ -4,6 +4,7 @@
 // numbers from its minStateId to its maxStateId. So a table with one entry per block state can be a typed
 // array indexed by state number: the fastest lookup there is, which matters because sight asks one for
 // every cell a ray crosses.
+import blockFactory from 'prismarine-block';
 
 /**
  * One small whole number (0 to 255) per block state, every entry 0 to start with. Sight keeps its yes/no
@@ -93,6 +94,18 @@ function tableSize(registry) {
     return size;
 }
 
+const oldBlocks = new WeakMap(); // registry -> prismarine-block's Block for it
+/**
+ * The properties of a block state before Java 1.13, whose game data doesn't list them: a state was a block and a
+ * number of its own meaning for each, which prismarine-block knows. Every value a string.
+ */
+function propsOfDataValue(registry, { name }, stateId) {
+    if (!oldBlocks.has(registry)) oldBlocks.set(registry, blockFactory(registry));
+    const props = Object.fromEntries(Object.entries(oldBlocks.get(registry).fromStateId(stateId, 0).getProperties()).map(([key, value]) => [key, String(value)]));
+    // The server doesn't say how a stair turns its corner there, and prismarine-block gives them all the same one.
+    return name.endsWith('_stairs') ? { ...props, shape: 'straight' } : props;
+}
+
 export const javaEdition = Object.freeze({
     name: 'java',
 
@@ -154,6 +167,20 @@ export const javaEdition = Object.freeze({
             rest = Math.floor(rest / property.num_values);
         }
         return props;
+    },
+
+    /**
+     * A block state for what draws the world with the game's block models: the block's name and its properties, every
+     * value a string. An edition that names its blocks another way gives the Java block that looks like this one.
+     *
+     * @param {object} registry - the bot's game data
+     * @param {number} stateId
+     * @returns {{name: string, props: Object<string, string>}|null} null for a number no state has
+     */
+    drawnState(registry, stateId) {
+        const block = registry.blocksByStateId[stateId];
+        if (!block) return null;
+        return { name: block.name, props: javaEdition.propsOfState(registry, stateId) ?? propsOfDataValue(registry, block, stateId) };
     },
 
     /** An empty table with one entry per block state of this game data (see StateTable). */

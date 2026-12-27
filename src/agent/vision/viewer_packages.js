@@ -3,8 +3,8 @@
 // put it in; anything else (a native build made for another Node, an error in the code loaded) is a load
 // failure, with its own message.
 
-export const VIEWER_PACKAGE_NAMES = Object.freeze(['prismarine-viewer', 'three', 'canvas', 'node-canvas-webgl']);
-export const VIEWER_PACKAGES = 'prismarine-viewer, three, canvas and node-canvas-webgl';
+export const VIEWER_PACKAGE_NAMES = Object.freeze(['prismarine-viewer', 'three', 'canvas', 'node-canvas-webgl', 'esbuild', 'events', 'fflate']);
+export const VIEWER_PACKAGES = `${VIEWER_PACKAGE_NAMES.slice(0, -1).join(', ')} and ${VIEWER_PACKAGE_NAMES.at(-1)}`;
 
 // The codes Node gives a module it can't find: `require` and `import`.
 const NOT_FOUND = new Set(['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND']);

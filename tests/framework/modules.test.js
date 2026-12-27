@@ -14,12 +14,12 @@ import { startTickPhase } from '../../src/utils/tick.js';
 
 const quiet = { log() {}, warn() {}, error() {} };
 /** Settings with every module off. */
-const ALL_OFF = { fair_play: 'off', world_memory: false, smelting: false, allow_vision: false, live_log: false };
+const ALL_OFF = { fair_play: 'off', world_memory: false, smelting: false, allow_vision: false, render_bot_view: false, live_log: false };
 /** The modules every agent has, with those between them that a test turns on, in the order of the list. */
 const always = (...names) => MODULES.map(module => module.name).filter(name => ['self_prompting', 'tick_reflexes', 'page_controls', ...names].includes(name));
 
 test('the modules are listed in the order they are set up in', () => {
-    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'vision', 'tick_reflexes', 'world_memory', 'fair_play', 'smelting', 'page_controls', 'live_log']);
+    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'vision', 'tick_reflexes', 'world_memory', 'fair_play', 'smelting', 'page_controls', 'render_bot_view', 'live_log']);
     for (const module of MODULES) assert.ok(Object.isFrozen(module) && module.about, `${module.name} is a checked manifest that says what it does`);
 });
 

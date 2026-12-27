@@ -68,7 +68,7 @@ test('a module names every setting it reads as it is set up, and follows every m
 
 /** Changes of settings, each from the settings before it: a name for each, and what it sets. */
 const CHANGES = [
-    ...['world_memory', 'live_log'].flatMap(key => [[`${key} off`, { [key]: false }], [`${key} on`, { [key]: true }]]),
+    ...['world_memory', 'render_bot_view', 'live_log'].flatMap(key => [[`${key} off`, { [key]: false }], [`${key} on`, { [key]: true }]]),
     ['the camera on', { allow_vision: true }],
     ['fair play on', { fair_play: 'strict' }],
     ['fair play loosened', { fair_play: 'custom', fair_play_custom: { ores_through_walls: true } }],

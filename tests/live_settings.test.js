@@ -239,6 +239,19 @@ test('a change that waits can be called off, and the next one is taken up as eve
     end();
 });
 
+test('the browser view, which only watches, is switched in the middle of an action', async () => {
+    const { agent, change, end } = await playing();
+    let finish;
+    const action = agent.actions.runAction('action:dig', () => new Promise(resolve => { finish = resolve; }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await change({ render_bot_view: true });
+    assert.equal(settings.render_bot_view, true);
+    await change({ render_bot_view: false });
+    finish();
+    assert.equal((await action).status, 'ok');
+    end();
+});
+
 test('an agent that is leaving takes nothing up, and its process leaves the change for the next start', async () => {
     const { agent, change, end } = await playing();
     const killed = [];

@@ -181,6 +181,25 @@ test('Java keeps a double chest\'s pairing in the state, so there is nothing mor
     assert.equal(javaEdition.otherHalfOf({ position: { x: 0, y: 64, z: 0 }, entity: { pairx: 1 } }), null);
 });
 
+test('a Java block state is drawn as itself: its name and every property', () => {
+    const registry = minecraftData(GAME_VERSION);
+    const stairs = javaEdition.stateOfProps(registry, 'oak_stairs', { facing: 'west', half: 'top', shape: 'inner_left' });
+    assert.deepEqual(javaEdition.drawnState(registry, stairs),
+        { name: 'oak_stairs', props: { facing: 'west', half: 'top', shape: 'inner_left', waterlogged: 'false' } });
+    assert.deepEqual(javaEdition.drawnState(registry, registry.blocksByName.stone.defaultState), { name: 'stone', props: {} });
+    assert.equal(javaEdition.drawnState(registry, 1e9), null, 'a number no state has');
+});
+
+test('a block state of a Java version that numbers states by block and data value is drawn with its properties too', () => {
+    const registry = registryFactory('1.12.2');
+    const drawn = (name, data) => javaEdition.drawnState(registry, (registry.blocksByName[name].id << 4) | data);
+    assert.deepEqual(drawn('log', 4), { name: 'log', props: { axis: 'x' } });
+    assert.equal(drawn('water', 5).props.level, '5');
+    // Those versions don't send how a stair turns its corner: the client works it out.
+    assert.deepEqual(drawn('oak_stairs', 7).props, { facing: 'north', half: 'top', shape: 'straight' });
+    assert.deepEqual(drawn('stone', 0), { name: 'stone', props: {} });
+});
+
 test('Java\'s signs read their own text, which the seam passes on side by side', () => {
     assert.deepEqual(javaEdition.signSidesOf({ getSignText: () => ['Wheat\nfarm', ''] }), ['Wheat\nfarm', '']);
     assert.deepEqual(javaEdition.signSidesOf({ name: 'stone' }), [], 'a block with no text');
