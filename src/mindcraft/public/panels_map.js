@@ -92,16 +92,15 @@ function drawMap(n) {
         try { layer(pen, { n, picture, at, dpr }); } catch (error) { console.warn('A layer of the map failed:', error); }
         pen.restore();
     }
-    // the places it knows: a ring for one it was only told of
+    // the places it knows
     pen.font = `${11 * dpr}px system-ui, sans-serif`;
     pen.textBaseline = 'middle';
     for (const place of picture.places) {
         const [x, y] = at(place.x, place.z);
         pen.beginPath(); pen.arc(x, y, 4 * dpr, 0, 2 * Math.PI);
         pen.lineWidth = 2 * dpr; pen.strokeStyle = '#141517';
-        if (!place.told) { pen.fillStyle = '#e0a54f'; pen.fill(); }
+        pen.fillStyle = '#e0a54f'; pen.fill();
         pen.stroke();
-        if (place.told) { pen.lineWidth = dpr; pen.strokeStyle = '#e0a54f'; pen.stroke(); }
         if (!place.name) continue;
         const wide = pen.measureText(place.name).width, right = x + 8 * dpr + wide < side;
         pen.textAlign = right ? 'left' : 'right';

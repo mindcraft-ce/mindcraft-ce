@@ -42,7 +42,7 @@ Comparison with upstream Mindcraft on `develop` (upstream develops independently
 | Mapping | Not included | Optional [Cartography](docs/cartography.md) map service with terrain prompts, map commands and long-range routing |
 | Prompt caching | Not included | Stable prompt layout and Claude prompt caching ([prompt caching](docs/prompt-caching.md)) |
 | Minecraft support | Up to v1.21.11 | Default `26.1.2`; older versions via `minecraft_version` or `"auto"` |
-| MindServer | Web UI with sessions, bot history and firehose | Adds `MINDCRAFT_BIND_HOST` and `MINDCRAFT_CONTROL_TOKEN` auth for non-loopback access ([MindServer access](#mindserver-access)) |
+| MindServer | Web UI with sessions, bot history and firehose | Adds a page per bot with its map, goals, costs and live activity, settings that change while it plays, and `MINDCRAFT_BIND_HOST` and `MINDCRAFT_CONTROL_TOKEN` auth for non-loopback access ([the page](docs/mindserver-page.md), [access](#mindserver-access)) |
 
 > [!Note]
 > MineCollab and its task runner were removed from both projects after release v0.1.4 ([MineCollab](#minecollab)). Native vision screenshots need a server version supported by the bundled viewer (up to 1.21.4); building tools work independently. See [docs/native-vision.md](docs/native-vision.md) for limits.

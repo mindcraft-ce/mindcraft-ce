@@ -6,8 +6,8 @@ agent sets its modules up through a **kernel**, which also tells them when the m
 and undoes what they attached. This page is the contract between the two.
 
 Self-prompting (`!goal`), vision (`allow_vision`), the reflexes on the physics tick, world memory, fair play, smelting,
-and what the MindServer page can do to a bot and shows of it (`src/agent/page/`, `live_log`) are the modules there are.
-The rest of the agent is as it was: a part of it becomes a module when something is gained by it.
+and what the MindServer page can do to a bot and shows of it (`src/agent/page/`, `render_bot_view`, `live_log`) are the
+modules there are. The rest of the agent is as it was: a part of it becomes a module when something is gained by it.
 
 ## At a Glance
 
@@ -332,6 +332,9 @@ export default defineModule({
 - **What a module holds goes with it,** as when it is taken off at the end: so it saves what is worth keeping in what
   it gives `ctx.own`. The others are left alone, and so is a goal under way, since self-prompting names no settings.
 - A module that names nothing is set up afresh only when its `enabled` answers otherwise.
+
+A built-in module's setting also says in `src/mindcraft/public/settings_spec.json` when a change of it is taken up
+(`applies`), and has a place in the page's forms, in `src/mindcraft/public/settings_sections.js`.
 
 ## Finding the Kernel
 

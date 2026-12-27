@@ -70,7 +70,7 @@ export async function fromAbove(memory, here, { radius = DEFAULT_RADIUS, top = n
 
     const inside = p => p.x >= x0 && p.x <= x0 + size && p.z >= z0 && p.z <= z0 + size;
     const places = memory.places.near(here, { maxDistance: 2 * radius, limit: MAX_PLACES })
-        .map(({ name, kind, spot, min, max, told }) => ({ name: name ?? null, kind, told: Boolean(told),
+        .map(({ name, kind, spot, min, max }) => ({ name: name ?? null, kind,
             x: spot?.x ?? (min.x + max.x) / 2, z: spot?.z ?? (min.z + max.z) / 2 })).filter(inside);
     return { x: x0, z: z0, size, names, blocks: blocks.toString('base64'), heights: heights.toString('base64'), seen,
         trail: memory.trail.linesWithin({ x: x0, z: z0 }, { x: x0 + size, z: z0 + size }, { limit: MAX_LINES }), places };

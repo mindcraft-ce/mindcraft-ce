@@ -39,6 +39,18 @@ MindServer accepts connections from its own page only, so that other websites op
 
 A refused connection is logged once, with both addresses.
 
+[The MindServer page](mindserver-page.md) says what the page shows of each bot and what you can do from it, or from a terminal.
+
+### Changing settings while a bot plays
+
+The gear on a bot's card opens its settings, [in sections](mindserver-page.md#a-bots-settings). **Apply** hands a change to the bot as it plays: it stays in the world, and goes on with what it is doing. A feature that is switched on or off, fair play included, waits for the action under way to end, for a minute at most. **Discard changes** calls off one that is still waiting.
+
+A few settings need a restart, and are marked with a circling arrow: the server and how the bot joins it (`host`, `port`, `auth`, `minecraft_version`, `world_id`), what drives it (`use_function_calling`, `use_brain_agent`) and `extra_modules`. When you change one, the button reads **Apply and restart**. **Restart later** takes up the rest now and keeps these for the bot's next restart; its restart button turns amber until then.
+
+`init_message`, `load_memory`, `spawn_timeout` and `pause_before_tools` (how the pause's switch on the card starts) are only read as a bot starts. A change with a mistake in it, such as a rule or a model that doesn't exist, is turned down with the reason, and the bot plays on as it was.
+
+Changes made here last as long as MindServer runs, or as the session you save them in. `settings.js` and the profile files are not rewritten.
+
 ## Docker
 
 If you enable `allow_insecure_coding`, run Mindcraft CE in a container to limit what generated code can reach. This is strongly recommended before connecting to remote servers, though it is not a complete guarantee.

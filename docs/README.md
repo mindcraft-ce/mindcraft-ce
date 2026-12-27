@@ -19,9 +19,10 @@ These docs are published at [docs.mindcraft-ce.com/mindcraft-ce/](https://docs.m
 - [Smelting](smelting.md): load a furnace, leave it working and come back for what is done.
 - [Native vision](native-vision.md), [building with block states](block-state-tools.md) and [walking](walking-tool.md): opt-in observation and building tools.
 - [Cartography](cartography.md) and [prompt caching](prompt-caching.md): optional map routing and request caching.
-- [Online servers, MindServer and Docker](running.md).
+- [The browser view](browser-view.md): a page that shows you what the bot sees.
+- [Online servers, MindServer and Docker](running.md), and [the MindServer page](mindserver-page.md): what it shows of each bot, and what you can do from it.
 - [Andy models](andy.md): open models built for Minecraft, to run locally.
-- [The framework](framework.md): for contributors, how a module (self-prompting, vision, the tick reflexes, world memory, fair play, smelting, the live log, one of your own) attaches to an agent.
+- [The framework](framework.md): for contributors, how a module (self-prompting, vision, the tick reflexes, world memory, fair play, smelting, the browser view, the live log, one of your own) attaches to an agent.
 
 > [!TIP]
 > Looking for AI players inside the real game client, with mods? That is [Mindcraft Unleashed](https://docs.mindcraft-ce.com/unleashed/).
