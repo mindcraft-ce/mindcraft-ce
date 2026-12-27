@@ -9,14 +9,13 @@
 import { defineModule } from '../framework/index.js';
 import { MODEL_CALL } from '../../models/points.js';
 import { withoutThinking } from '../../models/thinking.js';
-import { withoutSecretFields } from '../../utils/secrets.js';
 import { chatText } from '../agents/structured.js';
 import { ACTION } from '../action/points.js';
 import { TOOL_CALL } from '../commands/points.js';
 import { scrubberFor } from '../live_secrets.js';
 import { serverProxy } from '../mindserver_proxy.js';
-import { modeSayingsOf } from '../modes.js';
-import { asToolResult } from '../tool_result.js';
+import { modeSayingsOf, turnOfMode } from '../modes.js';
+import { asToolResult, toolResult } from '../tool_result.js';
 import { originOf } from '../turn/origin.js';
 import { MESSAGE, REPLY, TURN } from '../turn/points.js';
 
@@ -76,10 +75,9 @@ export class Lines {
 
 function setup(ctx) {
     const { agent } = ctx;
-    const scrub = scrubberFor(ctx);
     const lines = new Lines({
         send: ctx.options.send ?? (line => serverProxy.tellLog(line)),
-        clean: text => withoutSecretFields(scrub(text)),
+        clean: scrubberFor(ctx),
     });
     lines.add('start', { text: agent.joined ? 'The live log was switched on.' : 'The bot started.' });
     watchTools(ctx, lines);
@@ -90,6 +88,9 @@ function setup(ctx) {
     ctx.at('end', (_ctx, { reason = null } = {}) => { lines.add('end', { text: lines.text(reason || 'The bot stopped.') }); });
     return { lines };
 }
+
+/** The result of a tool of the Brain's, which says that it failed by throwing: its words may hold any. */
+const brainResult = result => (result === false ? toolResult('cancelled', 'The work was stopped.') : typeof result === 'object' && result ? result : toolResult('ok', result));
 
 // Each call of the model's: a line as it begins, and the same line with its result.
 function watchTools(ctx, lines) {
@@ -104,7 +105,7 @@ function watchTools(ctx, lines) {
         };
         try {
             const result = await next(call, how);
-            ended(how.by === 'brain' ? String(result) : result);
+            ended(how.by === 'brain' ? brainResult(result) : result);
             return result;
         } catch (error) {
             ended({ status: 'failed', text: error?.message ?? String(error) });
@@ -120,7 +121,7 @@ function watchTools(ctx, lines) {
     const events = agent.agentSystem?.events;
     if (!events) return;
     ctx.listen(events, 'tool_end', ({ call, result }) => ended(call, result.status, result.text, 'task'));
-    ctx.listen(events, 'brain_tool', ({ call, result }) => ended(call, asToolResult(result).status, result, 'brain'));
+    ctx.listen(events, 'brain_tool', ({ call, result, status }) => ended(call, status, result, 'brain'));
 }
 
 /** What woke the Brain, when nobody spoke to it, from the turn it is asked with; or null. */
@@ -174,13 +175,12 @@ function watchWords(ctx, lines) {
     });
     const modes = agent.bot?.modes;
     if (!modes || typeof modes !== 'object') return;
-    // What a mode does unasked: what it says of it, or its name when it acted and said nothing.
-    let said = false;
-    ctx.listen(modeSayingsOf(modes), 'said', ({ message }) => { said = true; lines.add('mode', { text: lines.text(message) }); });
-    ctx.observe(ACTION, ({ args: [label], outcome }) => {
-        if (typeof label !== 'string' || !label.startsWith('mode:') || outcome !== 'done') return;
-        if (!said) lines.add('mode', { text: label.slice(5).replaceAll('_', ' ') });
-        said = false;
+    // What a mode does unasked: what it says of it, or its name when it acted and said nothing in the same turn.
+    ctx.listen(modeSayingsOf(modes), 'said', ({ message }) => lines.add('mode', { text: lines.text(message) }));
+    ctx.intercept(ACTION, 'guard', async (next, label, ...rest) => {
+        const result = await next(label, ...rest);
+        if (typeof label === 'string' && label.startsWith('mode:') && !turnOfMode()?.spoke) lines.add('mode', { text: label.slice(5).replaceAll('_', ' ') });
+        return result;
     });
 }
 

@@ -23,3 +23,14 @@ test('what was said, thought and woken say who, and nobody\'s words are markup',
     assert.equal(read({ type: 'job', status: 'done', text: 'Get wood' }), 'job done Get wood');
     assert.doesNotMatch(lineHTML('Andy', { id: 'x"y', at: 0, type: 'heard', from: '<i>', text: '<b>' }), /<i>|<b>\s*<\/span>|"x"y"/);
 });
+
+test('a page that was cut off asks again for the logs that are open', () => {
+    const on = {}, asked = [];
+    const botLines = { Andy: new Map(), Bea: new Map() };
+    const nothing = () => {};
+    const { startPanels } = panels(['startPanels'], { botLines, socket: { on: (name, fn) => { on[name] = fn; } }, loadLog: n => asked.push(n),
+        isPanelOpen: (n, key) => n === 'Andy' && key === 'log', onPanelState: nothing, onBotLine: nothing, startMaps: nothing, startRoutes: nothing, startSetup: nothing });
+    startPanels();
+    on.connect();
+    assert.deepEqual(asked, ['Andy']);
+});

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as skills from './library/skills.js';
 import * as world from './library/world.js';
 import * as mc from '../utils/mcdata.js';
@@ -33,7 +34,16 @@ export function modeSayingsOf(modes) {
     return facts;
 }
 
+// The turn a mode is having: its `update`, and the action that starts in it, to its end.
+const turns = new AsyncLocalStorage();
+/** Runs `fn` as a turn of a mode's. */
+export const inTurnOf = (mode, fn) => turns.run({ mode, spoke: false }, fn);
+/** The mode's turn that the code running now is part of, as `{ mode, spoke }` (whether it said something in it), or null. */
+export const turnOfMode = () => turns.getStore() ?? null;
+
 export function say(agent, message) {
+    const turn = turnOfMode();
+    if (turn) turn.spoke = true;
     agent.bot.modes.behavior_log += message + '\n';
     modeSayingsOf(agent.bot.modes).tell('said', { message });
     agent.bot._last_say = message;
@@ -652,7 +662,7 @@ class ModeController {
             if (mode.on && !mode.paused && !mode.active && (_agent.isIdle() || interruptible)) {
                 // a mode that throws is passed over this time: the ones after it still run
                 try {
-                    await mode.update(_agent);
+                    await inTurnOf(mode.name, () => mode.update(_agent));
                 } catch (err) {
                     console.error(`Error in mode ${mode.name}:`, err);
                 }

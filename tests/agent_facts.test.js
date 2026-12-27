@@ -63,8 +63,8 @@ test('a directive the Brain hands the Task is told when it starts and when it en
     assert.equal(directives[1].previous.objective, 'Check status');
     assert.equal(directives[1].current, null);
     assert.equal(directives[1].last.outcome, 'done', 'how it ended is known when its end is told');
-    const brainTools = told.filter(([name]) => name === 'brain_tool').map(([, fact]) => [fact.call.name, typeof fact.result]);
-    assert.deepEqual(brainTools, [['directTask', 'string']]);
+    const brainTools = told.filter(([name]) => name === 'brain_tool').map(([, fact]) => [fact.call.name, typeof fact.result, fact.status]);
+    assert.deepEqual(brainTools, [['directTask', 'string', 'ok']]);
     const toolEnds = told.filter(([name]) => name === 'tool_end').map(([, fact]) => fact);
     assert.ok(toolEnds.some(fact => fact.call.name === 'stats' && fact.result), 'the Task\'s tool is told with its result');
     assert.equal(told.some(([name]) => name === 'interrupt'), false);

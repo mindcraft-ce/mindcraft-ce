@@ -8,7 +8,7 @@ import { MessageQueue } from '../message_queue.js';
 import settings from '../settings.js';
 import { getToolDefinitions } from '../commands/tool_registry.js';
 import { carryOut } from '../commands/tool_call.js';
-import { toolResultText } from '../tool_result.js';
+import { asToolResult, toolResultText } from '../tool_result.js';
 import { Facts } from '../../utils/facts.js';
 import { responseProblem } from '../user_messages.js';
 import { selfPrompterOf } from '../self_prompting/points.js';
@@ -25,9 +25,9 @@ const TELL_AGAIN_MS=30000;
 const TOLD_AGAIN=4;
 // What the agent system tells of its work (`events`, src/utils/facts.js), each where it happens, for whoever listens:
 // `directive` ({ previous, current, last }) whenever the directive being worked on changes; `interrupt` ({ what }) when
-// work is stopped from outside the Brain; `brain_tool` ({ call, result }) when a Brain tool's result goes back to the
-// Brain; `goal` ({ op, name, target, error }) from the goals; and `tool_end` ({ call, result }) from the Task, when a
-// tool's result goes into its conversation.
+// work is stopped from outside the Brain; `brain_tool` ({ call, result, status }) when a Brain tool's result goes back to
+// the Brain, with how it went (src/agent/tool_result.js); `goal` ({ op, name, target, error }) from the goals; and
+// `tool_end` ({ call, result }) from the Task, when a tool's result goes into its conversation.
 export class AgentSystem {
     constructor(agent,{now=Date.now}={}) {
         this.events=new Facts();
@@ -69,8 +69,8 @@ export class AgentSystem {
         this.currentDirective=next??null;
         if(previous?.id!==this.currentDirective?.id) this.events.tell('directive',{previous,current:this.currentDirective,last:this.lastDirective});
     }
-    /** Hands the Brain the result of one of its tools. */
-    toolResult(call,result) {this.brain.recordToolResult(call,result);this.events.tell('brain_tool',{call,result:String(result)});}
+    /** Hands the Brain the result of one of its tools. The words alone don't say how it went, so whoever listens is told. */
+    toolResult(call,result,status='ok') {this.brain.recordToolResult(call,result);this.events.tell('brain_tool',{call,result:String(result),status});}
     /** Halts the bot, and drops the action it would take up again by itself when idle, such as an endless follow. */
     async halt() {
         this.agent.actions?.cancelResume?.();
@@ -171,20 +171,21 @@ export class AgentSystem {
         if(decision.operations) {
             let errorText='',terminal=false,turnedDown=false;
             for(const call of decision.operations) {
-                if(interrupted()) {this.toolResult(call,'Cancelled before execution.');continue;}
-                if(errorText) {this.toolResult(call,'NOT executed: an earlier supervision tool failed. Reassess its error first.');continue;}
-                let result,made=false;
+                if(interrupted()) {this.toolResult(call,'Cancelled before execution.','cancelled');continue;}
+                if(errorText) {this.toolResult(call,'NOT executed: an earlier supervision tool failed. Reassess its error first.','blocked');continue;}
+                let result,status='ok',made=false;
                 try {
                     result=await carryOut(this.agent,call,{by:'brain',stopped:()=>Boolean(interrupted()),perform:call=>{made=true;return this.apply(call,source,interrupted);}});
-                    if(typeof result==='object'&&result) result=toolResultText(result);
+                    if(typeof result==='object'&&result) {status=asToolResult(result).status;result=toolResultText(result);}
+                    else if(result===false) status='cancelled'; // stopped on the way to a new job
                     // stopTask alone does not end the turn: a Brain that stops the work and then waits to be told it
                     // stopped has not yet given the job that takes its place.
                     // A call that was turned down does not end it either, whatever else the reply held: the Brain has yet
                     // to read why.
                     if(!made) turnedDown=true;
                     else if(['directTask','injectNote','say','wait'].includes(call.name)) terminal=true;
-                } catch(error) {result=`Error: ${error.message}`;errorText=result;}
-                this.toolResult(call,result);
+                } catch(error) {result=`Error: ${error.message}`;errorText=result;status='failed';}
+                this.toolResult(call,result,status);
             }
             await this.agent.history?.save();
             if(errorText&&!this.currentDirective&&!interrupted()) {
