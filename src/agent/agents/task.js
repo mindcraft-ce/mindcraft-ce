@@ -131,8 +131,9 @@ export class TaskAgent {
                                 await narrator.beforeTool(call);
                                 selfPrompterOf(this.agent).handleUserPromptedCmd(this.source==='system'||this.source===this.agent.name,isToolAction(this.agent,call.name));
                                 console.log(`[TaskAgent] Calling tool ${call.name}`,call.arguments);
+                                const answer=await executeTool(this.agent,call.name,call.arguments,{ownJob:true});
                                 usedTool=true;
-                                return await executeTool(this.agent,call.name,call.arguments,{ownJob:true});
+                                return answer;
                             }}));
                         }
                     } catch(error) {result=toolResult('failed',error.message,error.code||'error');}

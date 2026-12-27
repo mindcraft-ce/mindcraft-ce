@@ -27,3 +27,15 @@ test('the page asks through the MindServer, and a bot can\'t ask for it', async 
     assert.match((await page.ask('ask-bot', 'Nobody', 'add', {})).error, /not in game/);
     assert.match((await bot.ask('ask-bot', 'Andy', 'add', {})).error, /Unauthorized/);
 });
+
+test('a request that can\'t say what it has to show leaves the others on the card, and is told of once', t => {
+    const warned = t.mock.method(console, 'warn', () => {});
+    const agent = { bot: {}, name: 'Andy' };
+    attach(agent, ctx => {
+        ctx.register(PAGE_REQUESTS, { name: 'broken', answer() {}, state() { throw new Error('no map yet'); } });
+        ctx.register(PAGE_REQUESTS, { name: 'mood', answer() {}, state: () => 'well' });
+    });
+    for (let i = 0; i < 2; i++) assert.deepEqual(pageStateOf(agent), { broken: null, mood: 'well' });
+    assert.equal(warned.mock.callCount(), 1);
+    assert.match(warned.mock.calls[0].arguments.join(' '), /broken.*no map yet/);
+});

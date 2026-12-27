@@ -47,8 +47,8 @@ export function defineModule(manifest) {
     for (const key of ['settings', 'follows'])
         if (manifest[key] !== undefined && (!Array.isArray(manifest[key]) || manifest[key].some(each => typeof each !== 'string')))
             throw new TypeError(`module "${name}": ${key} is a list of names`);
-    const frozen = Object.freeze({ ...manifest });
-    for (const key of ['shares', 'settings', 'follows']) if (frozen[key]) Object.freeze(frozen[key]);
+    const lists = ['shares', 'settings', 'follows'].filter(key => manifest[key]).map(key => [key, Object.freeze([...manifest[key]])]);
+    const frozen = Object.freeze({ ...manifest, ...Object.fromEntries(lists) });
     checked.add(frozen);
     return frozen;
 }

@@ -26,8 +26,18 @@ export const PAGE_REQUESTS = defineRegistry({
 
 const requestsOf = agent => added.get(kernelOf(agent)) ?? new Map();
 
+/** What one request has to show now, or null. One that throws shows nothing, and is told of once: the rest of the card goes on. */
+function shownBy(agent, name, request) {
+    try { return request.state?.(agent) ?? null; }
+    catch (error) {
+        if (!request.failed) console.warn(`The page can't show ${name}:`, error?.message ?? error);
+        request.failed = true;
+        return null;
+    }
+}
+
 /** The requests this agent answers, by name, each with what it has to show now (null when nothing). */
-export const pageStateOf = agent => Object.fromEntries([...requestsOf(agent)].map(([name, { state }]) => [name, state?.(agent) ?? null]));
+export const pageStateOf = agent => Object.fromEntries([...requestsOf(agent)].map(([name, request]) => [name, shownBy(agent, name, request)]));
 
 /**
  * Answers one request of the page's.
