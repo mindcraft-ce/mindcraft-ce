@@ -85,3 +85,22 @@ test('settings that start a stopped agent go through agent_control', async () =>
     assert.deepEqual(calls, [['setRestartMessage', 'ctl_a', 'Start here.'], ['startAgent', 'ctl_a']]);
     assert.equal(process.initial_options.init_message, 'Start here.');
 });
+
+test('a restart starts an agent whose process is gone, and asks one that is connected to restart', async t => {
+    calls.length = 0;
+    assert.deepEqual(await ask('restart-agent', 'ctl_a'), { success: true });
+    assert.deepEqual(calls, [['startAgent', 'ctl_a']]);
+
+    const agent = connect(`http://127.0.0.1:${server.address().port}`, {
+        transports: ['websocket'], reconnection: false, forceNew: true, auth: { agentToken: 'control-token-ctl_a' },
+    });
+    t.after(() => agent.close());
+    await once(agent, 'connect');
+    agent.emit('connect-agent-process', 'ctl_a');
+    await new Promise(resolve => agent.emit('get-settings', 'ctl_a', resolve)); // answered once it is taken as connected
+    calls.length = 0;
+    const asked = once(agent, 'restart-agent');
+    assert.deepEqual(await ask('restart-agent', 'ctl_a'), { success: true });
+    await asked;
+    assert.deepEqual(calls, []);
+});
