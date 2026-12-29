@@ -43,6 +43,16 @@ The default profile can use the [Andy API](https://docs.mindcraft-ce.com/andy/) 
 
 For the open Andy models to run locally, see [Andy models](andy.md).
 
+## OpenAI
+
+`"params": { "reasoning_effort": "low" }` sets how much a model reasons before it answers. OpenAI's other way to write it,
+`"reasoning": { "effort": "low" }`, does the same.
+
+Requests go to OpenAI's responses endpoint, with native tools too. `max_tokens` and `verbosity` in `params` are sent under
+the names it has for them. It refuses some others that chat completions takes, such as `presence_penalty` and `seed`. With a
+`url` of your own, and on Azure, the bot uses chat completions and sends `params` as they are. There, OpenAI's models from
+GPT-5.4 on take native tools only with `"reasoning_effort": "none"`.
+
 ## DeepSeek
 
 DeepSeek's own API. With no model named the bot asks for `deepseek-flash`; `deepseek-v4-pro` is its larger one. Both

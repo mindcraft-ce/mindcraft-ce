@@ -106,7 +106,8 @@ export class UsageMeter {
         }
         const targets=[[model,'send'],[model,'sendToolRequest'],[model.openai?.chat?.completions,'create'],[model.groq?.chat?.completions,'create'],
             [model.client?.chat?.completions,'create'],[model.vllm?.chat?.completions,'create'],
-            [model.anthropic?.messages,'create'],[model.genAI?.models,'generateContent'],[model.huggingface,'chatCompletion']];
+            [model.anthropic?.messages,'create'],[model.genAI?.models,'generateContent'],[model.huggingface,'chatCompletion'],
+            [model.openai?.responses,'create']];
         for(const [target,key] of targets) {
             const original=target?.[key];if(typeof original!=='function') continue;
             const meter=this;
