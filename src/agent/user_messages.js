@@ -64,6 +64,13 @@ export function problemMessage(result = {}, call) {
     return "I couldn't finish that step.";
 }
 
+/** What a bot says when its work ended for getting nowhere (ToolStallGuard). */
+export function stallMessage(stallKind) {
+    return stallKind === 'no_progress'
+        ? "I'm not making progress with this approach. Could you give me a smaller next step?"
+        : "I'm stuck repeating the same step without making progress. Could you give me a smaller next step?";
+}
+
 export function responseProblem(error) {
     return String(error?.code || '').startsWith('budget_') ? problemMessage(error)
         : "I'm having trouble working out the next step. Please try again shortly.";

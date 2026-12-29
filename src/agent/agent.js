@@ -20,6 +20,9 @@ import settings from './settings.js';
 import { isFailureReply } from '../models/failure_replies.js';
 import { speak } from './speak.js';
 import { AgentSystem } from './agents/system.js';
+import { ToolStallGuard } from './agents/tool_stall_guard.js';
+import { asToolResult, toolResult } from './tool_result.js';
+import { stallMessage } from './user_messages.js';
 import { DecisionService } from './decisions.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
 import { pushPositionIfMoved } from './topography/service.js';
@@ -396,7 +399,16 @@ export class Agent {
         const turn = ++this.legacyTurns;
         const ended = () => checkInterrupt() || turn < this.legacyStoppedBefore;
         let just_stopped = false;
-        for (let i=0; i<max_responses; i++) {
+        // An answer whose commands get nowhere ends, however many max_commands allows, as one on native tools does.
+        const stallGuard = new ToolStallGuard(this);
+        let stallKind = null, progressed = false;
+        const watch = async (command_name, command, result) => {
+            const verdict = stallGuard.record({ name: command_name.substring(1), arguments: { command } }, result);
+            progressed ||= verdict.progressed;
+            stallKind = verdict.stallKind;
+            if (verdict.warning && !stallKind) await this.history.add('system', verdict.warning);
+        };
+        for (let i=0; i<max_responses && !stallKind; i++) {
             if (ended()) break;
             let history = this.history.getHistory();
             this.prompting = (this.prompting ?? 0) + 1;
@@ -421,10 +433,13 @@ export class Agent {
                 res = truncCommandMessage(res, this); // everything after the command is ignored
                 await this.history.add(this.name, res);
                 if (ended()) break;
+                const command = res.substring(res.indexOf(command_name));
                 
                 if (!commandExists(command_name, this)) {
-                    await this.history.add('system', `Command ${command_name} does not exist.`);
+                    const missing = `Command ${command_name} does not exist.`;
+                    await this.history.add('system', missing);
                     console.warn('Agent hallucinated command:', command_name)
+                    await watch(command_name, command, toolResult('failed', missing));
                     continue;
                 }
 
@@ -462,8 +477,11 @@ export class Agent {
                 console.log('Agent executed:', command_name, 'and got:', execute_res);
                 used_command = true;
 
-                if (execute_res)
+                if (execute_res) {
                     await this.history.add('system', readByModel(this, execute_res));
+                    // The guard goes by the command's own words: a note added once would make a repeat look new.
+                    await watch(command_name, command, asToolResult(execute_res));
+                }
                 else {
                     // One with nothing to report can have changed what is saved all the same: !stfu ends the goal.
                     fireAndForget(() => this.history.save(), 'Failed to save history');
@@ -483,7 +501,17 @@ export class Agent {
             fireAndForget(() => this.history.save(), 'Failed to save history');
         }
 
-        if (typeof onResult === 'function') onResult({stalled:false,usedTool:used_command,progressed:used_command});
+        // Whoever asked is told that it ended; of what the bot does by itself nothing is said. Another bot would answer,
+        // so to one it is said in open chat instead, for people to see.
+        if (stallKind && !self_prompt && !ended()) {
+            const words = stallMessage(stallKind);
+            await this.history.add(this.name, words);
+            if (this.botListening(source)) fireAndForget(() => this.openChat(words), 'Error sending chat');
+            else fireAndForget(() => this.routeResponse(source, words), 'Error routing response');
+            fireAndForget(() => this.history.save(), 'Failed to save history');
+        }
+        if (typeof onResult === 'function')
+            onResult(stallKind ? {stalled:true,stallKind,usedTool:used_command,progressed} : {stalled:false,usedTool:used_command,progressed:used_command});
         return used_command;
     }
 
