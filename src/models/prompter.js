@@ -290,7 +290,7 @@ export class Prompter {
     /** The first command an example chat shows that the agent can't use, or null: the example would teach the model to call it. */
     missingCommand(example) {
         for (const turn of example ?? []) {
-            const command = turn?.role === 'assistant' && typeof turn.content === 'string' ? containsCommand(turn.content) : null;
+            const command = turn?.role === 'assistant' && typeof turn.content === 'string' ? containsCommand(turn.content, this.agent) : null;
             if (command && (!commandExists(command, this.agent) || isCommandHidden(this.agent, command) || needsGeneratedCode(command)))
                 return command;
         }

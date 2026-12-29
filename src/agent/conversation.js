@@ -367,7 +367,7 @@ const talkOverActions = ['stay', 'followPlayer', 'mode:']; // all mode actions
 const fastDelay = 200;
 const longDelay = 5000;
 async function _scheduleProcessInMessage(sender, received, convo, generation) {
-    let otherAgentBusy = containsCommand(received.message);
+    let otherAgentBusy = containsCommand(received.message, agent);
 
     const scheduleResponse = (delay) => {
         if (convo.responseGeneration !== generation || convo.ignore_until_start)
