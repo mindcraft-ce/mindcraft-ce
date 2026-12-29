@@ -231,7 +231,11 @@ export async function craftRecipe(bot, itemName, num=1) {
         }
     }
     if (!recipes || recipes.length === 0) {
-        log(bot, `You do not have the resources to craft a ${itemName}. It requires: ${Object.entries(mc.getItemCraftingRecipes(itemName)[0][0]).map(([key, value]) => `${key}: ${value}`).join(', ')}.`);
+        const carried = world.getInventoryCounts(bot);
+        const [needs] = mc.closestRecipe(itemName, carried);
+        const missing = Object.entries(needs).map(([name, count]) => [name, count - (carried[name] || 0)]).filter(([, short]) => short > 0);
+        log(bot, `You do not have the resources to craft a ${itemName}. It requires: ${Object.entries(needs).map(([key, value]) => `${key}: ${value}`).join(', ')}.`
+            + (missing.length ? ` You are missing: ${missing.map(([name, short]) => `${short} ${name}`).join(', ')}.` : ''));
         if (placedTable) {
             await collectBlock(bot, 'crafting_table', 1);
         }
