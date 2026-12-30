@@ -1918,25 +1918,33 @@ export async function attackEntity(bot, entity, kill=true) {
     }
 
     let seen = inView() === true;
-    bot.pvp.attack(entity);
-    for (let now = inView(); now !== null; now = inView()) {
-        seen = now;
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        if (bot.interrupt_code) {
-            await bot.pvp.stop();
-            return false;
+    // A fallen mob lies there about a second before the server takes it away. The bot saw it die if it had it in view at
+    // any moment of that, wherever it was looking at either end.
+    let seen_dead = false;
+    const watch = setInterval(() => { seen_dead ||= entityDead(bot, entity) && inView() === true; }, 100);
+    try {
+        bot.pvp.attack(entity);
+        for (let now = inView(); now !== null; now = inView()) {
+            seen = now;
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            if (bot.interrupt_code) {
+                await bot.pvp.stop();
+                return false;
+            }
+            // The fight may have begun on a stand-in, for a mob the bot had its back to. In view, it is about the mob
+            // itself: a stand-in stays where it is, and the bot stood over that spot, swinging, the mob a few blocks off.
+            const known = asKnown();
+            if (inView() && bot.pvp.target && bot.pvp.target !== known) bot.pvp.attack(known);
         }
-        // The fight may have begun on a stand-in, for a mob the bot had its back to. In view, it is about the mob
-        // itself: a stand-in stays where it is, and the bot stood over that spot, swinging, the mob a few blocks off.
-        const known = asKnown();
-        if (inView() && bot.pvp.target && bot.pvp.target !== known) bot.pvp.attack(known);
+    } finally {
+        clearInterval(watch);
     }
     // The fight ends here either way, so the bot doesn't go on chasing a mob it can't see.
     await bot.pvp.stop();
     const name = entity.username || entity.name; // a player by name, not as "player"
     // Killed: it died while the bot was watching (see entityDead). Gone while out of view, or taken away by the
     // server without dying (despawned, out of tracking range), it may well be alive.
-    if (!seen || !entityDead(bot, entity)) {
+    if (!seen_dead && !(seen && entityDead(bot, entity))) {
         log(bot, `Lost sight of ${name}; it may still be alive.`);
         return false;
     }
