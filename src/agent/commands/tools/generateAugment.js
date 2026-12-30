@@ -41,7 +41,7 @@ class GenerateAugmentTool extends BaseTool {
             const tool = await codeAgent.generateAugment(spec);
             return tool
                 ? `Augment "${name}" has been generated and registered. You can now use it as a tool.`
-                : `Failed to generate augment "${name}".`;
+                : `Failed to generate augment "${name}".${codeAgent.lastError ? ` Last error: ${codeAgent.lastError}` : ''}`;
         } catch (error) {
             return `Augment generation error: ${error.message}`;
         }
