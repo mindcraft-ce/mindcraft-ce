@@ -1065,8 +1065,12 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 return;
             }
             console.log(`Restarting agent: ${agentName}`);
-            // an agent that is not connected has no socket: asking for it took the whole MindServer down
-            agent.socket?.emit('restart-agent');
+            // a connected agent ends its process, which starts it again. One that is not connected is started here
+            if (agent.socket) agent.socket.emit('restart-agent');
+            else {
+                agent.stopped = false;
+                agent_control.startAgent(agentName);
+            }
             callback?.({ success: true });
         });
 
