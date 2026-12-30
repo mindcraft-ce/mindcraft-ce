@@ -70,6 +70,19 @@ test('a reply\'s length and an answer in a set form are asked for by the endpoin
     assert.equal('tools' in responses[0], false);
 });
 
+test('without tools the model\'s thoughts are not asked for, which one that does not reason would refuse', async () => {
+    const { model, responses } = openai([], undefined, 'gpt-4o-mini');
+    await sendToolRequest(model, ASKED, 'system');
+    assert.equal('include' in responses[0], false);
+    assert.equal(responses[0].store, false);
+});
+
+test('a reply that can\'t be used can be asked for again, and a lone tab in conversation is silence', async () => {
+    const cut = { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [says('I w')] };
+    await assert.rejects(sendToolRequest(openai([cut]).model, ASKED, 'system', TOOLS), { name: 'BadReply' });
+    assert.deepEqual(await sendToolRequest(openai([[says('\t')]]).model, ASKED, 'system', TOOLS, null, { role: 'conversation' }), ['', []]);
+});
+
 test('what the model thought before a call goes back with the result', async () => {
     const { model, responses } = openai([[THOUGHT, says('Here.'), CALL], [says('Placed.')]]);
     const [text, calls] = await sendToolRequest(model, ASKED, 'system', TOOLS);

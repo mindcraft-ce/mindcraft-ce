@@ -1,6 +1,8 @@
 // Native tools on OpenAI's own API. They go through its responses endpoint, where every model takes tools and reasons
 // too: from GPT-5.4 on, chat completions takes tools only from a model that doesn't reason.
 
+import { cutOffReply } from './bad_reply.js';
+
 const OPENAI = /^https:\/\/(?:[a-z]+\.)?api\.openai\.com\//;
 
 /**
@@ -39,8 +41,9 @@ export function responsesRequest(model, params, history, systemMessage, tools = 
     const { text, ...rest } = responsesParams(params);
     const format = responseFormat && { type: 'json_schema', name: responseFormat.json_schema.name, schema: responseFormat.json_schema.schema, strict: false };
     return {
-        // Nothing is kept there from one request to the next, so what the model thought comes along, encrypted.
-        store: false, include: ['reasoning.encrypted_content'],
+        // Nothing is kept there from one request to the next, so what the model thought comes along, encrypted. Only tool
+        // calls send it back, and without tools a model that doesn't reason (gpt-4o-mini) refuses to be asked for it.
+        store: false, ...(tools.length ? { include: ['reasoning.encrypted_content'] } : {}),
         ...rest, model, ...(systemMessage ? { instructions: systemMessage } : {}), input: history.flatMap(itemsOf),
         ...(text || format ? { text: { ...text, ...(format ? { format } : {}) } } : {}),
         // Left out, `strict` would be true, and every tool's optional arguments required.
@@ -53,7 +56,7 @@ export function readResponse(response) {
     const { output, status, incomplete_details: incomplete, error } = response ?? {};
     if (error || status === 'failed') throw new Error(`Provider returned no completion: ${error?.message ?? status}`);
     if (!Array.isArray(output)) throw new Error('Provider returned no completion');
-    if (incomplete?.reason === 'max_output_tokens') throw new Error('Tool response was truncated; increase the output token limit');
+    if (incomplete?.reason === 'max_output_tokens') throw cutOffReply();
     if (incomplete) throw new Error(`Provider blocked completion: ${incomplete.reason}`);
     const parts = output.filter(item => item.type === 'message').flatMap(item => item.content);
     const declined = parts.find(part => part.type === 'refusal');

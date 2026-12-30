@@ -211,7 +211,7 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
     }
     if (usesResponses(provider)) {
         const request = responsesRequest(model, params, history, systemMessage, tools, responseFormat);
-        return normalizeToolResponse(...readResponse(await provider.openai.responses.create(request, {signal})));
+        return read(...readResponse(await provider.openai.responses.create(request, {signal})));
     }
     // DeepSeek, thinking, refuses a request with tools whose assistant turns don't all say what it thought there. One
     // kept without that (the bot's own history keeps a turn's text alone) says it was nothing.
