@@ -19,6 +19,14 @@ const controls = [
     functionTool('requestTools','Request additional available tools for this directive.',{names:{type:'array',items:{type:'string'}},reason:{type:'string'}},['names']),
 ];
 
+// Walks to one place: what the same reply asks for after one was meant to be done there. A bed is slept in, so what
+// comes after goToBed is not for beside it.
+const GOES_THERE=/^(?:goTo(?!Bed)|walkTo)/;
+// Actions that are the same wherever the bot stands, and those that are walks themselves.
+const ANYWHERE=/^(?:stop|stfu|restart|clearChat|setMode|goal|endGoal|startConversation|endConversation|equip|consume|goTo\w+|walkTo\w+|moveAway|followPlayer|searchFor\w+)$/;
+// Whether a call is of use only where the walk before it was to end. One with coordinates goes to a place of its own.
+const forThatPlace=call=>!ANYWHERE.test(call.name)&&(call.arguments?.x??call.arguments?.x1)===undefined;
+
 export class TaskAgent {
     constructor(agent, messageQueue) {
         this.agent=agent;this.messageQueue=messageQueue;this.is_running=false;this.cancelJob=false;
@@ -83,10 +91,12 @@ export class TaskAgent {
                 let handoff=null;
                 let batchExecuted=0;
                 let loopWarning=null,stalled=false,stallKind=null;
+                let strandedBy=null; // the walk of this reply that did not get there
                 for(const call of calls) {
                     if(this.cancelJob||shouldInterrupt()) break;
                     const control=!conversation&&controls.find(t=>t.function.name===call.name);
                     let result;
+                    let held=false; // not carried out, since the walk before it did not get there
                     try {
                         if(executed>=callLimit||batchExecuted>=batchLimit) {
                             result=toolResult('blocked','This call was NOT executed because the tool-call budget was reached.','tool_budget');
@@ -94,8 +104,11 @@ export class TaskAgent {
                             continue;
                         }
                         if(control) validateArguments(control,call.arguments);
-                        executed++;batchExecuted++;
-                        if(!conversation&&call.name==='taskDone') {
+                        held=Boolean(strandedBy&&!control&&isToolAction(this.agent,call.name)&&forThatPlace(call));
+                        if(!held) {executed++;batchExecuted++;}
+                        if(held) {
+                            result=toolResult('blocked',`This call was NOT executed: ${strandedBy} did not get there, so you are not where it was to be done. Make it again if it still makes sense from here.`,'not_there');
+                        } else if(!conversation&&call.name==='taskDone') {
                             handoff={work_done:true,chat_response:call.arguments.summary||visible};
                             result=toolResult('ok','Task completion handed to Brain.');
                         } else if(!conversation&&call.name==='taskBlocked') {
@@ -117,6 +130,7 @@ export class TaskAgent {
                         }
                     } catch(error) {result=toolResult('failed',error.message,error.code||'error');}
                     if(this.cancelJob||shouldInterrupt()) break;
+                    if(GOES_THERE.test(call.name)) strandedBy=['failed','blocked','cancelled'].includes(result.status)?call.name:null;
                     const currentModel = conversation ? this.agent.prompter.chat_model : (this.model || this.agent.prompter.task_model || this.agent.prompter.chat_model);
                     if (visionSettings(this.agent.prompter.profile, settings).nativeVision && result.attachments?.length && !supportsToolImages(currentModel)) {
                         const vision = this.agent.prompter.vision_model;
@@ -141,7 +155,7 @@ export class TaskAgent {
                     if(!snapshot) result=readByModel(this.agent,result);
                     const content=toolResultText(result);
                     const recordedContent=snapshot ? ownContent : content;
-                    if(!control) {
+                    if(!control&&!held) {
                         const verdict=stallGuard.record(call,result,ownContent);
                         if(verdict.progressed) {attemptProgressed=true;loopWarning=null;}
                         if(verdict.warning&&!loopWarning) loopWarning=verdict.warning;
@@ -152,7 +166,7 @@ export class TaskAgent {
                     await this.agent.history?.add('system',`${call.name}: ${recordedContent}`);
                     if(this.cancelJob||shouldInterrupt()) break;
                     this.lastResults.push({name:call.name,...result,...(snapshot ? {text:recordedContent} : {})});this.lastResults=this.lastResults.slice(-8);
-                    if(!control) await narrator.afterTool(result,call);
+                    if(!control&&!held) await narrator.afterTool(result,call);
                     if(handoff||stalled) break;
                 }
                 if(loopWarning&&!stalled&&!handoff) history.push({role:'user',content:loopWarning});

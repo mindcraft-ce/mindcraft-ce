@@ -30,6 +30,13 @@ for right-click interactions only, rejects pickaxes on every target, and reports
 progress only for verified interactions (buckets, farming, shears, feeding).
 Text, summary, code, vision and embedding interfaces retain their contracts.
 
+Several calls in one reply are carried out in order, and one that fails does not stop
+the next. The exception is a walk to a place (`goToPlayer`, `goToCoordinates` and the
+like) that did not get there: what the same reply was to do there is answered "NOT
+executed". Questions, other walks, actions at coordinates of their own and those that
+are the same anywhere (`equip`, `setMode`) still go on, and so does the rest once a
+later walk gets there.
+
 Native mode uses `profiles/defaults/tools/*.xml`. With legacy commands,
 `prompt_format: "xml"` selects `profiles/defaults/commands/*.xml`; `"auto"`
 retains JSON prompts. The old `use_xml_prompts` flag still works. Explicit
