@@ -14,7 +14,11 @@ export class Goals {
     setPriority(name,priority) {const goal=this.getGoal(name);if(goal) goal.priority=priority;}
     removeGoal(name) {this.goals=this.goals.filter(g=>g.name!==name&&g.id!==name);}
     listGoals() {return this.goals;}
-    getGoal(name) {return this.goals.find(g=>g.name===name||g.id===name);}
+    /** The goal with this id or name. A name can be given again once its goal is done: then the open one is meant, or else the latest. */
+    getGoal(name) {
+        const named=this.goals.filter(g=>g.name===name);
+        return this.goals.find(g=>g.id===name)??named.findLast(g=>g.status!=='completed')??named.at(-1);
+    }
     complete(name,bot) {
         const goal=this.getGoal(name);
         if(!goal) throw new Error(`Unknown goal: ${name}`);

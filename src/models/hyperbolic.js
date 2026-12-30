@@ -4,8 +4,9 @@ import { thinkingUnfinished } from './thinking.js';
 
 export class Hyperbolic {
     static prefix = 'hyperbolic';
-    constructor(modelName, apiUrl) {
+    constructor(modelName, apiUrl, params) {
         this.modelName = modelName || "deepseek-ai/DeepSeek-V3";
+        this.params = params;
         this.apiUrl = apiUrl || "https://api.hyperbolic.xyz/v1/chat/completions";
 
         // Retrieve the Hyperbolic API key from keys.js
@@ -34,6 +35,7 @@ export class Hyperbolic {
             max_tokens: 8192,
             temperature: 0.7,
             top_p: 0.9,
+            ...(this.params || {}),
             stream: false
         };
 

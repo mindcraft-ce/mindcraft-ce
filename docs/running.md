@@ -15,6 +15,12 @@ Mindcraft CE connects with the account the Minecraft launcher is using. Switch t
 > [!IMPORTANT]
 > The profile's `name` must exactly match the bot account's Minecraft name.
 
+## When the server is away
+
+A bot whose Minecraft server stops, or isn't up yet when you start Mindcraft CE, goes on trying to join it: five times in the first half minute, then after 30 seconds, and less and less often down to every 5 minutes. After an hour it gives up and says so in the log; start it again once the server is up. Stop the bot to end the wait sooner.
+
+A bot that crashes, is banned or not on the whitelist, or has another version than the server is given up on after five tries.
+
 ## MindServer
 
 MindServer is the web UI and control server for running bots. It binds to `127.0.0.1` by default. To reach it from another address, set `MINDCRAFT_BIND_HOST` and also `MINDCRAFT_CONTROL_TOKEN`, which is required for any non-loopback address.
@@ -22,6 +28,16 @@ MindServer is the web UI and control server for running bots. It binds to `127.0
 With a token set, open `http://localhost:8080/?token=<your-token>` once; MindServer stores an HttpOnly cookie and redirects to `/`. Automatic UI startup supplies the token for you. Socket.IO control clients supply `auth: { controlToken: "<your-token>" }` when connecting; the Python client reads the token from the environment. Agent processes use separate credentials and have no operator access. Keep the token private: it authorises managing agents, messaging and shutdown.
 
 ![The MindServer page in a browser, listing the running agents](https://docs.mindcraft-ce.com/img/screenshots/mindserver.png)
+
+### Addresses it answers to
+
+MindServer accepts connections from its own page only, so that other websites open in your browser can't control your bots. Programs that aren't web pages connect as before.
+
+- **On the same computer,** open it as `localhost`, `127.0.0.1` or `[::1]`. Without a token it answers to no other name.
+- **From another computer,** with `MINDCRAFT_BIND_HOST` and a token, open it by the computer's name or address.
+- **Behind a reverse proxy,** set `MINDCRAFT_CONTROL_TOKEN`, also when the proxy runs on the same computer, and have the proxy pass on the `Host` header as the browser sent it, with its port. In nginx: `proxy_set_header Host $http_host;`.
+
+A refused connection is logged once, with both addresses.
 
 ## Docker
 

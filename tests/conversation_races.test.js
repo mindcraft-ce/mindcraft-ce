@@ -106,3 +106,14 @@ test('ending during an outbound start pause cannot restart the conversation', as
     assert.equal(manager.inConversation('OtherBot'), false);
     assert.equal(manager.activeConversation, null);
 });
+
+test('a busy bot whose model cannot be asked keeps the message for later', async t => {
+    const refused = () => Promise.reject(new Error('Model usage budget reached'));
+    const warned = t.mock.method(console, 'warn', () => {});
+    setup(t, { prompter: { promptShouldRespondToBot: refused } });
+    await manager.receiveFromBot('OtherBot', { message: 'hello', start: true });
+    const convo = manager._getConvo('OtherBot');
+    assert.equal(convo.inMessageTimer, null);
+    assert.deepEqual(convo.in_queue.map(pack => pack.message), ['hello']);
+    assert.match(warned.mock.calls[0].arguments.join(' '), /Model usage budget reached/);
+});

@@ -19,7 +19,9 @@ import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_lay
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
 import { isFailureReply } from './failure_replies.js';
 import { selfPrompterOf } from '../agent/self_prompting/points.js';
+import { askForUsableReply } from './bad_reply.js';
 import { withoutThinking } from './thinking.js';
+import { askShorterWhenTooLong } from './too_long.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -290,7 +292,7 @@ export class Prompter {
     /** The first command an example chat shows that the agent can't use, or null: the example would teach the model to call it. */
     missingCommand(example) {
         for (const turn of example ?? []) {
-            const command = turn?.role === 'assistant' && typeof turn.content === 'string' ? containsCommand(turn.content) : null;
+            const command = turn?.role === 'assistant' && typeof turn.content === 'string' ? containsCommand(turn.content, this.agent) : null;
             if (command && (!commandExists(command, this.agent) || isCommandHidden(this.agent, command) || needsGeneratedCode(command)))
                 return command;
         }
@@ -469,12 +471,21 @@ export class Prompter {
     // with the turn (toolCallMessage).
     // `fresh`: the parts of the prompt's template it sends in the fresh block (layoutRequest), with the stats and
     // inventory; `examples` fills them in.
+    // A model that was offered tools and gives a reply that can't be used is told so and asked again (bad_reply.js).
     async requestTools(messages, prompt, tools = [], response_format = null, model = this.chat_model, role = 'task',
         { fresh = [], examples = null } = {}) {
         const epoch = this.cancelEpoch, roleEpoch = this.roleEpochs.get(role) || 0;
+        const cancelled = () => epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0);
+        const send = corrections => this.sendToolRequest(corrections.length ? [...messages, ...corrections] : messages,
+            prompt, tools, response_format, model, role, { fresh, examples, cancelled });
+        return tools.length ? await askForUsableReply(send, cancelled) : await send([]);
+    }
+
+    // One native tool request, sent once.
+    async sendToolRequest(messages, prompt, tools, response_format, model, role, { fresh, examples, cancelled }) {
         await this.checkCooldown();
         const requestMessages = await this.withFresh(messages, freshParts(fresh, TOOL_STATE), examples);
-        if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0)) throw new Error('Request cancelled');
+        if (cancelled()) throw new Error('Request cancelled');
         const seconds = this.profile.request_timeout_seconds ?? settings.request_timeout_seconds ?? 120;
         if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('request_timeout_seconds must be positive');
         const controller = new AbortController();
@@ -484,12 +495,15 @@ export class Prompter {
         let abort;
         let text, calls, reasoning;
         const vision = visionSettings(this.profile, settings);
+        // The fresh block (none, or one turn) goes with a conversation that is made shorter too.
+        const freshTurns = requestMessages.slice(messages.length);
         // Kept for the MindServer page, which shows the last conversation request's prompt. Brain/Task/RP
         // requests must not overwrite it.
         if (role === 'conversation') this.last_system_prompt = prompt;
         try {
             [text, calls, reasoning] = await this.usage.run(role, () => Promise.race([
-                sendToolRequest(model, requestMessages, prompt, tools, response_format, {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections}),
+                askShorterWhenTooLong(messages, turns => sendToolRequest(model, [...turns, ...freshTurns], prompt, tools, response_format,
+                    {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections})),
                 new Promise((_, reject) => {
                     abort = () => reject(signal.reason);
                     signal.addEventListener('abort', abort, {once:true});
@@ -555,6 +569,8 @@ export class Prompter {
         }
         if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0))
             throw new Error('Request cancelled');
+        // A provider answers a failed request with a failure reply, which describes no picture.
+        if (isFailureReply(result)) throw new Error(result);
         return withoutThinking(result);
     }
 
@@ -654,7 +670,9 @@ export class Prompter {
         await this.checkCooldown();
         let prompt = this.profile.image_analysis;
         prompt = await this.replaceStrings(prompt, messages);
-        return withoutThinking(await this.usage.run('vision', () => this.vision_model.sendVisionRequest(messages, prompt, imageBuffer)));
+        const description = await this.usage.run('vision', () => this.vision_model.sendVisionRequest(messages, prompt, imageBuffer));
+        if (isFailureReply(description)) throw new Error(description);
+        return withoutThinking(description);
     }
 
     async _saveLog(prompt, messages, generation, tag) {

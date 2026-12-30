@@ -7,7 +7,7 @@ import { escapeSpawnWater } from '../utils/spawn_safety.js';
 import { installReflexes } from './reflexes.js';
 import { isHostile } from './library/mobs.js';
 import * as world from './library/world.js';
-import { containsCommand, commandExists, executeCommand, truncCommandMessage, isAction, unblockableAmong } from './commands/index.js';
+import { containsCommand, wordsBeforeCommand, commandExists, executeCommand, truncCommandMessage, isAction, unblockableAmong } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
 import { MemoryBank } from './memory_bank.js';
 import { selfPrompterOf } from './self_prompting/points.js';
@@ -25,10 +25,12 @@ import { asToolResult, toolResult } from './tool_result.js';
 import { stallMessage } from './user_messages.js';
 import { DecisionService } from './decisions.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
+import { SERVER_AWAY } from '../process/exit_codes.js';
 import { pushPositionIfMoved } from './topography/service.js';
 import { Feed } from './topography/feed.js';
 import { listModules, startModules, endModules, endModulesNow } from './modules.js';
 import { readByModel } from './turn/result.js';
+import { nameAtStart } from '../utils/names.js';
 
 /** The chat command that applies a profile's skin, or null when the profile doesn't set one. */
 export function skinCommand(profile) {
@@ -123,6 +125,7 @@ export class Agent {
             if (String(err).includes('Duplicate') || String(err).includes('ECONNREFUSED')) {
                  this.onDisconnect('Error', err);
             } else {
+                 this.connection_error = err;
                  log(this.name, `[LoginGuard] Connection Error: ${String(err)}`);
             }
         });
@@ -135,6 +138,7 @@ export class Agent {
 
         this.bot.on('login', () => {
             console.log(this.name, 'logged in!');
+            this.joined = true;
             serverProxy.login();
             
             // Set skin for profile, requires Fabric Tailor. (https://modrinth.com/mod/fabrictailor)
@@ -147,7 +151,8 @@ export class Agent {
         const spawnTimeout = setTimeout(() => {
             const msg = `Bot has not spawned after ${spawnTimeoutDuration} seconds. Exiting.`;
             log(this.name, msg);
-            this.exit(1);
+            // a server that was asked and has let nobody in by now is away
+            this.exit(!this.joined && this.bot._client?.socket ? SERVER_AWAY : 1);
         }, spawnTimeoutDuration * 1000);
         // A bot can spawn underwater and be stuck or drowning before it does anything.
         // Recover during spawn only, so intentional underwater movement later is not interrupted.
@@ -303,7 +308,7 @@ export class Agent {
     }
 
     shutUp() {
-        this.agentSystem?.cancelTask();
+        this.agentSystem?.hold();
         this.shut_up = true;
         // A paused goal too, and before the conversations end: their end is what starts a paused goal again.
         if (!selfPrompterOf(this).isStopped()) {
@@ -324,7 +329,7 @@ export class Agent {
         const from_other_bot = convoManager.isOtherAgent(source);
 
         if (!self_prompt && !from_other_bot) { // from user, check for forced commands
-            const user_command_name = containsCommand(message);
+            const user_command_name = containsCommand(message, this);
             if (user_command_name) {
                 if (!commandExists(user_command_name, this)) {
                     fireAndForget(() => this.routeResponse(source, `Command '${user_command_name}' does not exist.`), 'Error routing response');
@@ -427,7 +432,7 @@ export class Agent {
                 break; // empty response ends loop
             }
 
-            let command_name = containsCommand(res);
+            let command_name = containsCommand(res, this);
 
             if (command_name) { // contains query or command
                 res = truncCommandMessage(res, this); // everything after the command is ignored
@@ -451,7 +456,7 @@ export class Agent {
                 }
                 else if (settings.show_command_syntax === "shortened") {
                     // show only "used !commandname"
-                    let pre_message = res.substring(0, res.indexOf(command_name)).trim();
+                    let pre_message = wordsBeforeCommand(res, this).trim();
                     let chat_message = `*used ${command_name.substring(1)}*`;
                     if (pre_message.length > 0)
                         chat_message = `${pre_message}  ${chat_message}`;
@@ -459,7 +464,7 @@ export class Agent {
                 }
                 else {
                     // no command at all
-                    let pre_message = res.substring(0, res.indexOf(command_name)).trim();
+                    let pre_message = wordsBeforeCommand(res, this).trim();
                     if (pre_message.trim().length > 0)
                         fireAndForget(() => this.routeResponse(source, pre_message), 'Error routing response');
                 }
@@ -525,7 +530,8 @@ export class Agent {
      */
     async runUserCommand(source, commandName, run, message = null) {
         this.cancelWaitingAnswer();
-        if (['!stop', '!restart', '!clearChat'].includes(commandName)) this.agentSystem?.cancelTask();
+        if (commandName === '!stop') this.agentSystem?.hold();
+        else if (['!restart', '!clearChat'].includes(commandName)) this.agentSystem?.cancelTask();
         if (commandName === '!stop' && !this.agentSystem) this.legacyStopGeneration++;
         fireAndForget(() => this.routeResponse(source, `*${source} used ${commandName.substring(1)}*`), 'Error routing response');
         // The model does not see a command someone else runs on it unless it is in the recent behaviors log.
@@ -536,7 +542,7 @@ export class Agent {
             // all user-initiated commands are ignored by the bot except for this one
             // add the preceding message to the history to give context for newAction. A bare prompt (a
             // caller that did not build the command text) is saved in command form so $CODE_DOCS finds it.
-            const text = typeof message === 'string' && containsCommand(message) === '!newAction'
+            const text = typeof message === 'string' && containsCommand(message, this) === '!newAction'
                 ? message : `!newAction(${JSON.stringify(typeof message === 'string' ? message : '')})`;
             await this.history.add(source, text);
         }
@@ -592,8 +598,8 @@ export class Agent {
     async _sendOpenChat(message) {
         let to_translate = message;
         let remaining = '';
-        let command_name = containsCommand(message);
-        let translate_up_to = command_name ? message.indexOf(command_name) : -1;
+        let command_name = containsCommand(message, this);
+        let translate_up_to = command_name ? wordsBeforeCommand(message, this).length : -1;
         if (translate_up_to != -1) { // don't translate the command
             to_translate = to_translate.substring(0, translate_up_to);
             remaining = message.substring(translate_up_to);
@@ -608,6 +614,7 @@ export class Agent {
         const inGameMessage = message.length > limit && limit > 0
             ? message.substring(0, limit - 3) + '...' : message;
 
+        if (settings.speak) speak(to_translate, this.prompter.profile.speak_model);
         if (settings.only_chat_with.length > 0) {
             for (let username of settings.only_chat_with) {
                 this.bot.whisper(username, inGameMessage);
@@ -615,9 +622,6 @@ export class Agent {
             sendOutputToServer(this.name, message);
         }
         else {
-            if (settings.speak) {
-                speak(to_translate, this.prompter.profile.speak_model);
-            }
             if (settings.chat_ingame) {this.bot.chat(inGameMessage);}
             sendOutputToServer(this.name, message);
         }
@@ -640,7 +644,7 @@ export class Agent {
         this.intake = translated.catch(() => {});
         message = await translated;
 
-        if (containsCommand(message)) {
+        if (containsCommand(message, this)) {
             this.cancelWaitingAnswer();
             return await this.handleMessage(source, message);
         }
@@ -720,10 +724,11 @@ export class Agent {
             // reads these to tell that the bot is dying.
             this.bot.lastDamageTime = 0;
             this.bot.lastDamageTaken = 0;
-            this.agentSystem?.cancelTask();
+            this.agentSystem?.died();
             this.actions.cancelResume();
             this.actions.stop().catch(error => console.error('Error stopping after death:', error));
         });
+        this.bot.on('spawn', () => this.agentSystem?.respawned());
         this.bot.on('kicked', (reason) => {
             if (!this._disconnectHandled) {
                 const { msg } = handleDisconnection(this.name, reason);
@@ -731,7 +736,8 @@ export class Agent {
             }
         });
         this.bot.on('messagestr', async (message, _, jsonMsg) => {
-            if (jsonMsg.translate && jsonMsg.translate.startsWith('death') && message.startsWith(this.name)) {
+            if (jsonMsg.translate && jsonMsg.translate.startsWith('death')
+                && nameAtStart(message, [this.name, ...Object.keys(this.bot.players ?? {})]) === this.name) {
                 console.log('Agent died: ', message);
                 let death_pos = this.bot.entity.position;
                 this.memory_bank.rememberPlace('last_death_position', death_pos.x, death_pos.y, death_pos.z);
@@ -812,12 +818,15 @@ export class Agent {
     // whichever of those comes first. A bot that has spawned exits through cleanKill, which saves the
     // session's history first; one that never spawned has nothing new to save, and leaves the history
     // file as it was. Returns when the process has been told to exit.
+    // One that the server never let in, for a reason that can pass by itself, exits with SERVER_AWAY.
     onDisconnect(event, reason) {
         if (this._disconnectHandled) return this._exiting;
         this._disconnectHandled = true;
 
+        // The end of a connection that failed says less than the error before it.
+        if (event === 'Disconnected' && !this.joined && this.connection_error) reason = this.connection_error;
         // handleDisconnection logs the reason to the console and the MindServer.
-        const { msg } = handleDisconnection(this.name, reason);
+        const { msg, isFatal } = handleDisconnection(this.name, reason);
         if (this.spawned) {
             try {
                 this.cleanKill(msg);
@@ -825,7 +834,7 @@ export class Agent {
                 console.error(`[onDisconnect] ${this.name}: failed to save before exiting`, error?.message || error);
             }
         }
-        return this.exit(1);
+        return this.exit(!this.joined && !isFatal ? SERVER_AWAY : 1);
     }
 
     // Ends the process, once the modules have done what they must first (saving their files), which is waited

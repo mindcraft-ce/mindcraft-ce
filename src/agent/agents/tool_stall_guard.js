@@ -5,6 +5,12 @@ import { toolResultText } from '../tool_result.js';
 // explicit result progress instead.
 const PROGRESS_ACTIONS = new Set(['breakBlockAt', 'attack', 'attackPlayer']);
 const VISITED_TTL_MS = 120000;
+// Actions done where the bot stands: being somewhere else is no reason for one to end differently.
+const DONE_IN_PLACE = new Set(['craftRecipe', 'smeltItem', 'equip', 'consume', 'discard']);
+// Actions that are walks. One that ended well counts by the ground it covered.
+const WALKS = /^(?:goTo|walkTo|moveAway|followPlayer|searchFor)/;
+// How far onto new ground the bot has to get for a call that fails in the same words to be getting on.
+const HEADWAY = 4;
 
 function canonicalJson(value) {
     if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -29,6 +35,8 @@ export class ToolStallGuard {
     constructor(agent, {
         repeatWarn = 3,
         repeatStop = 5,
+        failWarn = 2,
+        failStop = 3,
         cycleWarn = 3,
         cycleStop = 4,
         cycleMaxLength = 4,
@@ -36,11 +44,14 @@ export class ToolStallGuard {
         stagnantStop = 20,
         visitedTtlMs = VISITED_TTL_MS,
         progressActions = PROGRESS_ACTIONS,
+        isAction = () => true,
         now = Date.now,
     } = {}) {
         this.agent = agent;
         this.repeatWarn = repeatWarn;
         this.repeatStop = repeatStop;
+        this.failWarn = failWarn;
+        this.failStop = failStop;
         this.cycleWarn = cycleWarn;
         this.cycleStop = cycleStop;
         this.cycleMaxLength = cycleMaxLength;
@@ -48,11 +59,13 @@ export class ToolStallGuard {
         this.stagnantStop = stagnantStop;
         this.visitedTtlMs = visitedTtlMs;
         this.progressActions = new Set(progressActions);
+        this.isAction = isAction;
         this.now = now;
         this.progress = stateFingerprint(agent);
         this.visited = new Map();
         this.addCurrentPosition();
         this.reset();
+        this.forgetFailures();
     }
 
     reset() {
@@ -62,6 +75,31 @@ export class ToolStallGuard {
         this.warnedCycles = new Set();
         this.stagnant = 0;
         this.stagnantWarned = false;
+    }
+
+    // How often each call has failed in the same words, and where the bot stood when that count began.
+    forgetFailures() {
+        this.failures = new Map();
+        this.failingFrom = this.agent?.bot?.entity?.position ? { ...this.agent.bot.entity.position } : null;
+    }
+
+    strayedFromFailures() {
+        const from = this.failingFrom, p = this.agent?.bot?.entity?.position;
+        return Boolean(from && p) && Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z) >= HEADWAY;
+    }
+
+    // Counts a call that failed as it did before. Unlike the other counts, a step onto a new block does not start it
+    // again: what does is a change in the world, ground gained by an action that is about being elsewhere, or another
+    // action done in between. A walk or a dig that gets on is left to go on.
+    countFailure(call, result, key, { changed, newGround }) {
+        const acts = this.isAction(call?.name);
+        const gotOn = acts && newGround && !DONE_IN_PLACE.has(call?.name) && this.strayedFromFailures();
+        const didAnother = acts && result?.status === 'ok' && !WALKS.test(call?.name ?? '');
+        if (changed || gotOn || didAnother) this.forgetFailures();
+        if (!['failed', 'blocked'].includes(result?.status)) return 0;
+        const count = (this.failures.get(key) || 0) + 1;
+        this.failures.set(key, count);
+        return count;
     }
 
     addCurrentPosition() {
@@ -76,18 +114,13 @@ export class ToolStallGuard {
         return true;
     }
 
-    hasProgress(call, result) {
-        let progressed = false;
+    hasChanged(call, result) {
         const fingerprint = stateFingerprint(this.agent);
-        if (fingerprint !== this.progress) {
-            this.progress = fingerprint;
-            progressed = true;
-        }
-        if (this.addCurrentPosition()) progressed = true;
+        const bagChanged = fingerprint !== this.progress;
+        this.progress = fingerprint;
         const broken = Number(result?.broken);
-        if (result?.status === 'partial' || result?.progressed === true || (Number.isFinite(broken) && broken > 0)) progressed = true;
-        if (result?.status === 'ok' && this.progressActions.has(call?.name)) progressed = true;
-        return progressed;
+        return bagChanged || result?.status === 'partial' || result?.progressed === true || (Number.isFinite(broken) && broken > 0)
+            || (result?.status === 'ok' && this.progressActions.has(call?.name));
     }
 
     trailingRepetitions(length) {
@@ -118,20 +151,25 @@ export class ToolStallGuard {
 
     record(call, result, content = toolResultText(result)) {
         if (result?.status === 'cancelled') return { warning: null, stalled: false, stallKind: null, progressed: false };
-        if (this.hasProgress(call, result)) {
-            this.reset();
-            return { warning: null, stalled: false, stallKind: null, progressed: true };
-        }
-
-        let warning = null;
-        let stallKind = null;
         const signature = `${call?.name}\n${canonicalJson(call?.arguments ?? {})}`;
         const key = `${signature}\n${result?.status ?? ''}\n${result?.code ?? ''}\n${content}`;
+        const changed = this.hasChanged(call, result);
+        const newGround = this.addCurrentPosition();
+        const failures = this.countFailure(call, result, key, { changed, newGround });
+        let warning = failures === this.failWarn
+            ? 'That call has failed twice in the same words. Do not make it again as it is: a third time ends this work as blocked. Change what it said is in the way, take a different action, or tell the player what is blocking you.'
+            : null;
+        let stallKind = failures >= this.failStop ? 'repeat' : null;
+        if (changed || newGround) {
+            this.reset();
+            return { warning, stalled: stallKind !== null, stallKind, progressed: true };
+        }
+
         const count = (this.repeated.get(key) || 0) + 1;
         this.repeated.set(key, count);
         if (count >= this.repeatWarn && !this.warnedRepeats.has(key)) {
             this.warnedRepeats.add(key);
-            warning = 'You repeated the same tool call and got the same result without making progress. Do not repeat it again. Take a different concrete action toward the request, or tell the player what is blocking you.';
+            warning ??= 'You repeated the same tool call and got the same result without making progress. Do not repeat it again. Take a different concrete action toward the request, or tell the player what is blocking you.';
         }
         if (count >= this.repeatStop) stallKind ??= 'repeat';
 
