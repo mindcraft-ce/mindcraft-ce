@@ -5,7 +5,6 @@ import { BRAIN_DISCONNECTED, VISION_UNSUPPORTED } from './failure_replies.js';
 
 export class Mistral {
     static prefix = 'mistral';
-    #client;
 
     constructor(model_name, url, params) {
         this.model_name = model_name;
@@ -20,7 +19,7 @@ export class Mistral {
             throw new Error("Mistral API Key missing, make sure to set MISTRAL_API_KEY in settings.json")
         }
 
-        this.#client = new MistralClient(
+        this.client = new MistralClient(
             {
                 apiKey: getKey("MISTRAL_API_KEY")
             }
@@ -50,7 +49,7 @@ export class Mistral {
             messages.push(...strictFormat(turns));
 
             console.log('Awaiting mistral api response...')
-            const response  = await this.#client.chat.complete({
+            const response  = await this.client.chat.complete({
                 model,
                 messages,
                 ...(this.params || {})
@@ -86,7 +85,7 @@ export class Mistral {
     }
 
     async embed(text) {
-        const embedding = await this.#client.embeddings.create({
+        const embedding = await this.client.embeddings.create({
             model: "mistral-embed",
             inputs: text
         });

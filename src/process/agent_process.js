@@ -4,18 +4,29 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { logoutAgent, startAgentWatchdog } from '../mindcraft/mindserver.js';
 import { dirs } from '../mindcraft/sessions.js';
+import { SERVER_AWAY } from './exit_codes.js';
 
 const init_agent_path = fileURLToPath(new URL('./init_agent.js', import.meta.url));
 // Automatic process restarts are bounded and delayed so a broken agent cannot spin in a tight crash loop.
 export const MAX_AGENT_RESTART_ATTEMPTS = 5;
 const STABLE_AGENT_RUNTIME_MS = 60_000;
 const MAX_AGENT_RESTART_DELAY_MS = 10_000;
+// A server that is away is tried for an hour: first as quickly as after a crash, then less and less often.
+const SERVER_WAIT_MS = 30_000;
+const MAX_SERVER_WAIT_MS = 5 * 60_000;
+const SERVER_WAIT_LIMIT_MS = 60 * 60_000;
 
 export function getAgentRestartDelay(attempt) {
     if (!Number.isInteger(attempt) || attempt < 1) {
         throw new RangeError('Restart attempt must be a positive integer.');
     }
     return Math.min(1000 * (2 ** (attempt - 1)), MAX_AGENT_RESTART_DELAY_MS);
+}
+
+/** How long to wait before this try to join a server that is away. */
+function getServerWaitDelay(attempt) {
+    if (attempt <= MAX_AGENT_RESTART_ATTEMPTS) return getAgentRestartDelay(attempt);
+    return Math.min(SERVER_WAIT_MS * (2 ** (attempt - MAX_AGENT_RESTART_ATTEMPTS - 1)), MAX_SERVER_WAIT_MS);
 }
 
 // How long a process asked to stop has to exit before it is killed. A hung one may never handle the SIGINT.
@@ -60,6 +71,9 @@ export class AgentProcess {
         this.process_token = process_token;
         this.stop_grace_ms = STOP_GRACE_MS;
         this.restartAttempts = 0;
+        // Tries in a row that found the server away, and when the first of them ended (null when the last one didn't).
+        this.serverAttempts = 0;
+        this.awaySince = null;
         this.restartTimer = null;
         // Keep process I/O and lifecycle dependencies replaceable for deterministic process-level tests.
         this.spawnProcess = spawn;
@@ -98,7 +112,12 @@ export class AgentProcess {
         this.stopping = false;
         this.restartRequested = false;
         // Only an automatic retry carries the previous crash count forward. A user start starts a new budget.
-        if (!automatic_restart) this.restartAttempts = 0;
+        if (!automatic_restart) {
+            this.restartAttempts = 0;
+            this.serverAttempts = 0;
+            this.awaySince = null;
+        }
+        this.started_with = [load_memory, init_message, count_id, note];
         this.clearRestartTimer();
 
         const args = buildAgentArgs({
@@ -135,19 +154,8 @@ export class AgentProcess {
 
             if (!this.restartsAfter(code, signal)) return;
 
-            // A process that ran steadily for a minute starts a fresh retry budget.
-            if (Date.now() - startedAt >= STABLE_AGENT_RUNTIME_MS) {
-                this.restartAttempts = 0;
-            }
-            if (this.restartAttempts >= MAX_AGENT_RESTART_ATTEMPTS) {
-                console.error(`Agent process has failed ${MAX_AGENT_RESTART_ATTEMPTS} automatic restarts; giving up.`);
-                return;
-            }
-
-            const attempt = this.restartAttempts + 1;
-            const delay = getAgentRestartDelay(attempt);
-            this.restartAttempts = attempt;
-            console.log(`Restarting agent (attempt ${attempt} of ${MAX_AGENT_RESTART_ATTEMPTS}) in ${delay} ms...`);
+            const delay = code === SERVER_AWAY ? this._serverWait() : this._crashDelay(Date.now() - startedAt);
+            if (delay === null) return;
             this.restartTimer = setTimeout(() => {
                 this.restartTimer = null;
                 // A manual stop/restart may have superseded this timer while the agent was down.
@@ -171,7 +179,48 @@ export class AgentProcess {
         this.startWatchdog(this.name, { agentProcess: this });
     }
 
+    /** How long to wait before the next try after a crash, or null to give up. */
+    _crashDelay(ran_ms) {
+        this.serverAttempts = 0;
+        this.awaySince = null;
+        // A process that ran steadily for a minute starts a fresh retry budget.
+        if (ran_ms >= STABLE_AGENT_RUNTIME_MS) {
+            this.restartAttempts = 0;
+        }
+        if (this.restartAttempts >= MAX_AGENT_RESTART_ATTEMPTS) {
+            console.error(`Agent process has failed ${MAX_AGENT_RESTART_ATTEMPTS} automatic restarts; giving up.`);
+            return null;
+        }
+
+        const attempt = this.restartAttempts + 1;
+        const delay = getAgentRestartDelay(attempt);
+        this.restartAttempts = attempt;
+        console.log(`Restarting agent (attempt ${attempt} of ${MAX_AGENT_RESTART_ATTEMPTS}) in ${delay} ms...`);
+        return delay;
+    }
+
+    /**
+     * How long to wait before the next try to join a server that is away, or null to give up. It is no fault of the
+     * agent's, so the crashes counted before it stay as they are.
+     */
+    _serverWait() {
+        this.awaySince ??= Date.now();
+        const left = this.awaySince + SERVER_WAIT_LIMIT_MS - Date.now();
+        if (left <= 0) {
+            console.error(`${this.name} could not join its Minecraft server for ${SERVER_WAIT_LIMIT_MS / 60_000} minutes; giving up. Start it again once the server is back.`);
+            return null;
+        }
+        const delay = Math.min(getServerWaitDelay(++this.serverAttempts), left); // the last try is made as the time is up
+        console.log(`${this.name} could not join its Minecraft server. Trying again in ${Math.ceil(delay / 1000)} s...`);
+        return delay;
+    }
+
     _restart(automatic = false) {
+        // A start that never reached the server is made again as it was asked for, its first message included.
+        if (automatic && this.awaySince !== null && this.restart_message === undefined) {
+            this.start(...this.started_with, true);
+            return;
+        }
         const message = this.takeRestartMessage();
         // Preserve the original public start() argument shape for explicit restarts. Only the internal
         // automatic-retry path needs to carry the retry-budget flag through to start().

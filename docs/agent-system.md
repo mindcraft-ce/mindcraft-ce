@@ -14,8 +14,10 @@ Player-entered `!commands(...)` work in either mode.
 
 Native requests support OpenAI-compatible chat-completion clients, Claude,
 Gemini, Ollama/Cloud, Andy and Hugging Face chat completion. The model must
-support tools. Unsupported providers, empty/truncated replies and invalid
-arguments fail explicitly. Model prose is never executed as a native call.
+support tools. Unsupported providers fail explicitly. After an empty or truncated
+reply, or a tool call that can't be read, the model is told what was wrong and
+asked again, twice at most; then the request fails. Model prose is never executed
+as a native call.
 Signed Claude/Gemini content and tool-call IDs survive subsequent turns.
 
 Tools use the existing command registry and implementations. Types, required
@@ -27,6 +29,13 @@ specific block with coordinate, loaded-block and breakability checks; `useOn` is
 for right-click interactions only, rejects pickaxes on every target, and reports
 progress only for verified interactions (buckets, farming, shears, feeding).
 Text, summary, code, vision and embedding interfaces retain their contracts.
+
+Several calls in one reply are carried out in order, and one that fails does not stop
+the next. The exception is a walk to a place (`goToPlayer`, `goToCoordinates` and the
+like) that did not get there: what the same reply was to do there is answered "NOT
+executed". Questions, other walks, actions at coordinates of their own and those that
+are the same anywhere (`equip`, `setMode`) still go on, and so does the rest once a
+later walk gets there.
 
 Native mode uses `profiles/defaults/tools/*.xml`. With legacy commands,
 `prompt_format: "xml"` selects `profiles/defaults/commands/*.xml`; `"auto"`
@@ -65,6 +74,10 @@ Repeating the same tool call with the same result, repeating a short call cycle,
 or making several calls without inventory, new-position, or action progress gets
 one warning to the model. Continued stalling ends the loop as blocked instead of
 spending the remaining step/call budget; genuine progress resets the detector.
+A call that fails in the same words is counted apart: the model is warned the second
+time and the work ends as blocked the third. Standing on another block does not
+reset that count. A new item, another action done, or a walk or dig that gains
+ground does.
 A `!goal` self-prompting goal stays active across stalled, failed, or text-only
 attempts: the next self-prompt includes a short note, and every failed or
 non-progressing attempt backs off (2s, 10s, 30s, then 60s). Native mode asks for
@@ -88,6 +101,8 @@ Brain requires native tools. It manages goals and calls `directTask`,
 handoff or reply. Task executes tools and returns with `taskDone`/`taskBlocked`.
 Directives carry IDs, objectives, briefings, constraints, source players, tool
 grants and model IDs. `requestTools` only expands grants within normal permissions.
+A note (`injectNote`) is for the task it was sent to: when that ends before reading
+it, the Brain gets the note back with the result, and the next task never sees it.
 
 Similar corrections become context for healthy work. Explicit replacement
 cancels the old action/request before starting another. Plain `stop` (optionally
@@ -95,6 +110,11 @@ addressed to the bot by name) cancels without inference. Stale model replies and
 cancelled action continuations cannot start work. Repeated unchanged tasks are
 bounded. Completion wakes Brain once; timed checks run only with an active
 directive. `brain_check_in_seconds: 0` disables timed checks.
+
+A death ends the job. Once the bot is back and has stayed alive for a few seconds,
+the Brain is told which job was cut short and decides what comes next. Deaths close
+together are told together. After a player's stop a death asks nothing, over a restart
+too, until someone speaks to the bot again.
 
 ### What a stop ends
 
@@ -125,6 +145,8 @@ description is design context, not an additional implemented layer.
 `max_tool_calls_per_response` (12) bound loops/batches.
 `request_timeout_seconds` (120) bounds native requests. Stopping aborts supported
 provider requests and ignores late replies; consumed usage is not refunded.
+A Brain that could not be told how a task went, because its request failed, is told
+again after 30 seconds, then after 1, 2 and 4 minutes more.
 
 Versioned goals, checklists, RP notes, locations and directive snapshots are
 saved atomically in `bots/<name>/memory.json`. Enable `load_memory` to restore.
@@ -224,12 +246,18 @@ Provider errors may omit usage. Unknown prices stay unknown.
 `model_pricing` supplies `input_per_million`, `output_per_million` and optional
 `cached_input_per_million` in USD for default role models. Roster entries and
 decisions accept their own `pricing`. Use accurate rates for configured models.
-With a USD cap, an unpriced response blocks subsequent inference rather than
-pretending it was free. Limits are checked before requests; a completed or
-concurrently in-flight request can cross a cap. They are not a billing guarantee.
+A request that was cancelled or failed, or a reply that left its figures out, is
+charged as much as the dearest finished request of its model; one the provider
+turned away (a rate limit, a bad request) or that never reached it (no network)
+ran no model and costs nothing. With a
+USD cap, a response from a model that has never given a price blocks subsequent
+inference rather than pretending it was free. Limits are checked before requests;
+a completed or concurrently in-flight request can cross a cap. They are not a
+billing guarantee.
 Prefer token limits when reliable cost data is unavailable.
 
-Missing token counts also pause further requests when a token cap is enabled.
+Replies without token counts pause further requests the same way when a token cap
+is enabled.
 Unknown daily costs remain flagged across restarts; restarting does not turn
 unpriced usage into zero-cost usage.
 

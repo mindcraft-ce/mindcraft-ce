@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import * as mindcraft from './mindcraft.js';
 import { readFileSync, existsSync, copyFileSync, renameSync, rmSync } from 'fs';
 import {
+    isAllowedRequest,
     isAuthorizedControlRequest,
     resolveControlToken,
     resolveMindServerBindHost,
@@ -542,7 +543,20 @@ export function createMindServer(host_public = false, port = 8080, options = {})
     const host = resolveMindServerBindHost(host_public);
     const app = express();
     server = http.createServer(app);
-    io = new Server(server);
+    // Asked of each socket before it connects, whether by WebSocket or by polling. Without a token, everyone who
+    // gets in may control the agents.
+    const refused = new Set();
+    io = new Server(server, { allowRequest: (req, callback) => {
+        const { host: asked, origin } = req.headers;
+        const allowed = isAllowedRequest(req.headers, { loopbackOnly: !controlToken });
+        const from = JSON.stringify([origin, asked]).slice(0, 300);
+        // logged once for each address, up to a number of them: a page can make up as many as it likes
+        if (!allowed && !refused.has(from) && refused.size < 20) {
+            refused.add(from);
+            console.warn(`MindServer refused a connection (page and address asked for: ${from}). If it was your own, see "Addresses it answers to" in docs/running.md.`);
+        }
+        callback(allowed ? null : 'Not a page of this MindServer.', allowed);
+    } });
     sessions.setDirs({ bots: options.bots_dir, sessions: options.sessions_dir });
     agent_control = options.agent_control ?? mindcraft;
     restore_session = options.restoreSession ?? sessions.restoreSession;
@@ -1051,8 +1065,12 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 return;
             }
             console.log(`Restarting agent: ${agentName}`);
-            // an agent that is not connected has no socket: asking for it took the whole MindServer down
-            agent.socket?.emit('restart-agent');
+            // a connected agent ends its process, which starts it again. One that is not connected is started here
+            if (agent.socket) agent.socket.emit('restart-agent');
+            else {
+                agent.stopped = false;
+                agent_control.startAgent(agentName);
+            }
             callback?.({ success: true });
         });
 

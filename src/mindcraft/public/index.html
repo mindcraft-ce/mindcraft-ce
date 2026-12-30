@@ -2345,13 +2345,7 @@
         function readCreateProfile() {
             const profile = JSON.parse(JSON.stringify(createProfile));
             profile.name = byId('new-name').value.trim();
-            for (const f of createFields()) {
-                const text = byId('new-' + f.key).value.trim();
-                if (text === '') { delete profile[f.key]; continue; }
-                if (f.type === 'number') profile[f.key] = Number(text);
-                else if (text.startsWith('{')) { try { profile[f.key] = JSON.parse(text); } catch { profile[f.key] = text; } }
-                else profile[f.key] = text;
-            }
+            readProfileFields(profile, 'new-', createFields());
             for (const p of PROFILE_PROMPTS) {
                 const value = byId('new-' + p.key).value;
                 if (value === asText(createDefaults[p.key])) delete profile[p.key];
@@ -2512,17 +2506,23 @@
         }
 
         // the profile as edited: the original with these fields changed, so its examples, modes and anything else are kept
-        function readProfileForm() {
-            const profile = JSON.parse(JSON.stringify(originalSettings?.profile || {}));
-            for (const f of PROFILE_FIELDS) {
-                const input = byId('profile-' + f.key);
+        // reads a dialog's profile fields into the profile it was filled with
+        function readProfileFields(profile, prefix, fields) {
+            for (const f of fields) {
+                const input = byId(prefix + f.key);
                 if (f.locked || !input) continue;
                 const text = input.value.trim();
+                if (text === asText(profile[f.key]).trim()) continue; // untouched: it stays what it was, which is not always text
                 if (text === '') { delete profile[f.key]; continue; }
+                if (text === 'false') { profile[f.key] = false; continue; } // embedding: none
                 if (f.type === 'number') profile[f.key] = Number(text);
                 else if (text.startsWith('{')) { try { profile[f.key] = JSON.parse(text); } catch { profile[f.key] = text; } }
                 else profile[f.key] = text;
             }
+        }
+        function readProfileForm() {
+            const profile = JSON.parse(JSON.stringify(originalSettings?.profile || {}));
+            readProfileFields(profile, 'profile-', PROFILE_FIELDS);
             for (const p of PROFILE_PROMPTS) {
                 const input = byId('profile-' + p.key);
                 if (!input) continue;

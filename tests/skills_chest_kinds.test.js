@@ -44,6 +44,9 @@ function botBeside(containers) {
             opened.push(block.name);
             return {
                 containerItems: () => block.items,
+                // The bot's own inventory, empty, follows the container's slots.
+                inventoryStart: 27, inventoryEnd: 63,
+                get slots() { return Object.assign(Array(63).fill(null), block.items); },
                 withdraw: async (type, metadata, count) => {
                     const item = block.items.find(i => i.type === type);
                     item.count -= count;
