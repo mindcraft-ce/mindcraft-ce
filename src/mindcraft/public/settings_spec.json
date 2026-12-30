@@ -175,6 +175,7 @@
     },
     "smelting": {
         "type": "boolean",
+        "applies": "live",
         "default": false,
         "description": "Smelting: !smeltItem finds a furnace that isn't in use (or places the bot's own), loads it with the fuel it needs, shuts it and comes back for what is done. Adds !loadFurnace, !collectFurnace and !furnaces. Works with fair play on or off. See docs/smelting.md."
     },
