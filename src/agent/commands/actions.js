@@ -237,7 +237,7 @@ export const actionsList = [
             'num': { type: 'int', description: 'The number of items to put in the chest.', domain: [1, Number.MAX_SAFE_INTEGER] }
         },
         perform: runAsAction(async (agent, item_name, num) => {
-            return await skills.putInChest(agent.bot, item_name, num);
+            return await skills.moveWithChest(agent.bot, 'put', item_name, num);
         })
     },
     {
@@ -248,7 +248,7 @@ export const actionsList = [
             'num': { type: 'int', description: 'The number of items to take.', domain: [1, Number.MAX_SAFE_INTEGER] }
         },
         perform: runAsAction(async (agent, item_name, num) => {
-            return await skills.takeFromChest(agent.bot, item_name, num);
+            return await skills.moveWithChest(agent.bot, 'take', item_name, num);
         })
     },
     {

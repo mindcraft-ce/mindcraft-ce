@@ -77,6 +77,28 @@ test('a mob that dies while out of view, seen only as a stand-in, is not claimed
     assert.equal(bot.pvp.attacking, false);
 });
 
+test('a fallen mob the bot saw lying there is a kill, whichever way it looked as the mob fell and as it was taken away', async () => {
+    const target = zombie();
+    const standIn = Object.freeze(Object.create(target, { position: { value: new Vec3(3, 64, 0) } }));
+    let inView = true;
+    const bot = fightingBot(target, () => {});
+    answer(bot, WORLD_QUERIES, { entities: b => [b.entity, ...(b.entities[target.id] ? [inView ? target : standIn] : [])] });
+    const after = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const fight = attackEntity(bot, target, true);
+    // The blow knocks it off the edge of the screen; the bot's eyes catch up with it lying there, and turn away again.
+    await after(800);
+    inView = false;
+    dies(target);
+    await after(400);
+    inView = true;
+    await after(300);
+    inView = false;
+    await after(400);
+    delete bot.entities[target.id];
+    assert.equal(await fight, true, bot.output);
+    assert.match(bot.output, /Successfully killed zombie\./);
+});
+
 test('a mob in plain view that the server takes away without its dying is not claimed as killed', async () => {
     const target = zombie();
     const bot = fightingBot(target, entity => { delete bot.entities[entity.id]; }); // it despawns

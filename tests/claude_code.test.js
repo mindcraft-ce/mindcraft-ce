@@ -150,6 +150,40 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     }
 });
 
+// Asks a CLI that answers with `reply`: what the provider hands on.
+async function answerOf(t, reply, turns = [{ role: 'user', content: 'Hi' }], system = 'SYSTEM', ask = 'sendRequest', ...more) {
+    t.mock.method(console, 'log', () => {});
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-claude-code-answer-'));
+    const cliPath = path.join(dir, 'fake-claude');
+    writeFileSync(cliPath, `#!/usr/bin/env node
+require('fs').readFileSync(0);
+console.log(${JSON.stringify(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: reply }))});
+`);
+    chmodSync(cliPath, 0o755);
+    try { return await createModel(selectAPI({ model: 'claude-code/sonnet', params: { cli_path: cliPath } }))[ask](turns, system, ...more); }
+    finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const posix = { skip: process.platform === 'win32' && 'fake CLI is a POSIX script' };
+
+test('an e-mail address that is not from the conversation is taken out of an answer', posix, async t => {
+    assert.equal(await answerOf(t, 'You can write to owner@example.com.'), 'You can write to [e-mail address].');
+    assert.equal(await answerOf(t, 'It is <first.last+mc@mail.example.com>, or O-W@EXAMPLE.COM'), 'It is <[e-mail address]>, or [e-mail address]');
+    assert.equal(await answerOf(t, '!startConversation("Alex", "I am owner@example.com")'), '!startConversation("Alex", "I am [e-mail address]")', 'in a command too');
+    assert.equal(await answerOf(t, 'A sheep, says owner@example.com', undefined, 'SYSTEM', 'sendVisionRequest', Buffer.from('x')), 'A sheep, says [e-mail address]');
+});
+
+test('an e-mail address a player wrote, or the prompt has, may be said', posix, async t => {
+    const turns = [{ role: 'user', content: 'Mine is Alex@example.com' }, { role: 'assistant', content: 'Noted.' }, { role: 'user', content: 'Say it back' }];
+    assert.equal(await answerOf(t, 'alex@example.com, not owner@example.com', turns), 'alex@example.com, not [e-mail address]');
+    assert.equal(await answerOf(t, 'Ask help@example.com.', undefined, 'Questions go to help@example.com'), 'Ask help@example.com.');
+});
+
+test('other uses of @ in an answer are left as they are', posix, async t => {
+    for (const reply of ['@bob come here', 'Thanks @bob.smith!', 'me@home', 'Meet @ 100, 64, -20', '!say("/tp @p 0 64 0")', '/kill @e[type=minecraft:zombie,distance=..5]',
+        'mineflayer@4.33.0 and vec3@0.1.10', '```js\n/** @param {number} n */\nconst mail = `${name}@${host}`;\n```', '', 'Nothing to report.'])
+        assert.equal(await answerOf(t, reply), reply);
+});
+
 test('claude-code rejects unsafe model and effort values before spawning', () => {
     const model = createModel(selectAPI({ model: 'claude-code/sonnet', params: { effort: 'low' } }));
     model.model_name = 'sonnet" & calc & "';

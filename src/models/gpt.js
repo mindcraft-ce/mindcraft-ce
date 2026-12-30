@@ -5,11 +5,11 @@ import { responsesParams } from './openai_responses.js';
 import { BRAIN_DISCONNECTED, VISION_UNSUPPORTED } from './failure_replies.js';
 import { extractQwenFinalAnswer } from './gpt_utils.js';
 
-// OpenAI's o-series reasoning models (o1, o3, o4-mini, ...) and GPT-5 reject a stop sequence. The family
-// is matched as a whole part of the name, at its start or after a provider prefix ("openai/gpt-5",
-// "azure:o3-mini"), so other models whose names hold the same letters or digits ("qwen2.5",
-// "gemini-2.5-flash", "yolo3") still get theirs.
-const NO_STOP_SEQUENCE = /(?:^|[/:])(?:o\d+|gpt-5)(?:[-.:/]|$)/i;
+// OpenAI's o-series reasoning models (o1, o3, o4-mini, ...), and GPT-5 and every later GPT, reject a stop
+// sequence. The family is matched as a whole part of the name, at its start or after a provider prefix
+// ("openai/gpt-5", "azure:o3-mini"), so other models whose names hold the same letters or digits ("qwen2.5",
+// "gemini-2.5-flash", "yolo3", Azure's "gpt-35-turbo") still get theirs.
+const NO_STOP_SEQUENCE = /(?:^|[/:])(?:o\d+|gpt-(?:[5-9]|[12]\d))(?:[-.:/]|$)/i;
 
 function refusesStopSequence(model) {
     return NO_STOP_SEQUENCE.test(model);

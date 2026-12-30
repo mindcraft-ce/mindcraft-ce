@@ -13,6 +13,7 @@ import {ActionManager} from '../src/agent/action_manager.js';
 import {kernelOf,runAlone} from '../src/agent/framework/index.js';
 import {selfPrompting} from '../src/agent/self_prompting/index.js';
 import {Replay} from '../src/models/replay.js';
+import {sendToolRequest} from '../src/models/_tool_request.js';
 import {writeFileSync} from 'node:fs';
 
 const call=(name,args={})=>({id:`${name}-call`,name,arguments:args});
@@ -122,6 +123,44 @@ test('after the Brain stops a task, a note does not bring back an older one, and
     await system.apply(call('injectNote',{note:'The player is at the spawn'}),'Player');
     assert.deepEqual(started,['Gather wood','Mine iron']);
 });
+test('a note a job ends without reading goes back to the Brain, and never to the next job',async t=>{
+    const {system}=setup(t,[turn(call('wait'))]);const read=[];let finish,fail;
+    system.task.performTask=()=>{read.push(...system.queue.drain());return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});};
+    system.onSpawn();
+    await system.startDirective({objective:'Gather wood'},'Player');
+    await system.apply(call('injectNote',{note:'Birch will do too'}),'Player');
+    finish({work_done:true});await system.activeTask;
+    assert.match(system.pendingWake.message,/Task done:.*before it read this from you: Birch will do too/s);
+    await system.startDirective({objective:'Mine iron'},'Player');
+    assert.deepEqual(read,[],'the next job starts with no note of the last one');
+    finish({work_done:true});await system.activeTask;
+    assert.doesNotMatch(system.pendingWake.message,/before it read/);
+    // One that ends in an error is no different.
+    t.mock.method(console,'warn',()=>{});
+    await system.startDirective({objective:'Build a hut'},'Player');
+    await system.apply(call('injectNote',{note:'Out of stone'}),'Player');
+    fail(new Error('No answer'));await system.activeTask;
+    assert.match(system.pendingWake.message,/Task error: No answer\n.*before it read this from you: Out of stone/);
+    assert.equal(system.queue.hasItems(),false);
+});
+test('a note that comes as a job is winding up is no longer for that job',async t=>{
+    const {system,agent}=setup(t);const started=[];let finish;
+    system.task.performTask=(objective,briefing)=>{started.push([objective,briefing]);return new Promise(resolve=>{finish=resolve;});};
+    await system.startDirective({objective:'Gather wood'},'Player');
+    let said;agent.routeResponse=()=>new Promise(resolve=>{said=resolve;});
+    finish({work_done:false,chat_response:'There is no wood here.'});await settle();
+    assert.ok(system.activeTask&&!system.currentDirective,'the job is over, and what it had to say is still being said');
+    const noted=system.apply(call('injectNote',{note:'Birch will do too'}),'Player');
+    agent.routeResponse=()=>Promise.resolve();said();
+    assert.equal(await noted,'Task assigned.');
+    assert.deepEqual(started.at(-1),['Gather wood','Birch will do too'],'the job is taken up again with the note, as it is after its end');
+    finish({work_done:true});await system.activeTask;
+});
+test('a note with no job to read it is not said to be queued, and is kept for none',async t=>{
+    const {system}=setup(t);
+    assert.match(await system.apply(call('injectNote',{note:'The player is at the spawn'}),'Player'),/No job is under way/);
+    assert.equal(system.queue.hasItems(),false);
+});
 test('decision triage ignores confident unrelated chat and uncertainty falls back to Brain',async t=>{
     const {system,agent,counts}=setup(t,[turn(call('wait'))]);
     agent.decisions={enabled:true,config:{min_probability:0.85},triage:()=>Promise.resolve({addressed:0.01})};
@@ -156,6 +195,22 @@ test('a stale Brain response after cancellation cannot launch work',async t=>{
     agent.prompter.handleRequest=()=>new Promise(resolve=>{release=resolve;});
     const pending=system.handleMessage('Player','Mine');await settle();system.cancelTask();
     release(turn(call('directTask',{objective:'Mine'})));await pending;assert.equal(system.currentDirective,null);assert.equal(system.activeTask,null);
+});
+test('every call of a Brain reply that is not used has a result in the conversation, as providers require',async t=>{
+    const {system,agent}=setup(t);let release,overtaken=false;
+    agent.prompter.handleRequest=()=>new Promise(resolve=>{release=resolve;});
+    const reply=()=>turn(call('directTask',{objective:'Mine'}),call('say',{message:'On it.'}));
+    const open=()=>{
+        const results=system.brain.message_history.filter(m=>m.role==='tool').map(m=>m.content);
+        const calls=system.brain.message_history.flatMap(m=>m.tool_calls??[]);
+        return {calls:calls.length,results};
+    };
+    const stopped=system.handleMessage('Player','Mine');await settle();system.cancelTask();release(reply());await stopped;
+    assert.deepEqual(open(),{calls:2,results:Array(2).fill('Cancelled before execution.')});
+    // Another bot said more while the Brain was answering it, so that answer is dropped for the next one.
+    const dropped=system.handleMessage('OtherBot','Mine',()=>overtaken);await settle();overtaken=true;release(reply());await dropped;
+    assert.deepEqual(open(),{calls:4,results:Array(4).fill('Cancelled before execution.')});
+    assert.equal(system.currentDirective,null);
 });
 test('stop during replacement shutdown cannot launch the queued replacement task',async t=>{
     const {system}=setup(t,[turn(call('directTask',{objective:'Mine iron instead',replace:true}))]);
@@ -252,6 +307,51 @@ test('each player request receives an error reply, while repeated supervision re
     assert.match(said[0][1], /try again shortly/);
     assert.equal(said[0][1], said[1][1]);
 });
+/** A system on a clock of its own whose Brain fails at every request until `up` is set, and then waits. */
+function failingBrain(t) {
+    t.mock.timers.enable({apis:['Date','setTimeout']});t.mock.method(console,'warn',()=>{});
+    const work=setup(t),asked=[],state={up:false};
+    work.agent.prompter.handleRequest=(role,turns)=>{
+        asked.push(turns.at(-1).content);
+        return state.up?Promise.resolve(turn(call('wait'))):Promise.reject(new Error('HTTP 503'));
+    };
+    work.system.onSpawn();
+    const pass=async seconds=>{for(let i=0;i<seconds;i++) {t.mock.timers.tick(1000);work.system.tick();for(let j=0;j<30;j++) await Promise.resolve();}};
+    return {...work,asked,state,pass};
+}
+test('what the Brain could not be told, since its request failed, it is told again until it answers',async t=>{
+    const {system,said,asked,state,pass}=failingBrain(t);
+    system.wake('Player','Task done: {"work_done":true}');await pass(25);
+    assert.equal(asked.length,1);
+    await pass(10);assert.equal(asked.length,2);
+    state.up=true;
+    await pass(65);assert.equal(asked.length,3);
+    assert.match(asked[2],/^Player: \[Supervision event\] .*failed.*Task done/);
+    assert.equal(asked[2].match(/Supervision event/g).length,1);
+    assert.equal(said.length,1,'the player hears of it once');
+    await pass(900);assert.equal(asked.length,3);
+});
+test('a Brain that keeps failing is told again a few times and then no more',async t=>{
+    const {system,said,asked,pass}=failingBrain(t);
+    system.wake('Player','Task done: {"work_done":true}');await pass(3600);
+    assert.equal(asked.length,5);assert.equal(said.length,1);
+});
+test('a stop, or an answer to the player, ends the telling again',async t=>{
+    for(const stop of [true,false]) {
+        const {system,asked,state,pass}=failingBrain(t);
+        system.wake('Player','Task done: {"work_done":true}');await pass(2);
+        state.up=true;
+        await system.handleMessage('Player',stop?'stop':'How is it going?');
+        const before=asked.length;
+        await pass(600);assert.equal(asked.length,before);
+        t.mock.timers.reset();t.mock.restoreAll();
+    }
+});
+test('a timed check that failed is not told again, since the next one asks anyway',async t=>{
+    const {system,asked,pass}=failingBrain(t);
+    system.wake('Player','Periodic status: mining.');await pass(600);
+    assert.equal(asked.length,1);
+});
 test('Brain receives recent conversation restored from memory before it has been summarized', async t => {
     const {system, agent} = setup(t);
     const dir = mkdtempSync(path.join(tmpdir(), 'ce-brain-memory-'));
@@ -339,4 +439,43 @@ test('a failed task whose reply cannot be sent does not end the process',async t
     await system.startDirective({objective:'Check status'},'Player');
     await assert.doesNotReject(system.activeTask);
     assert.equal(system.lastDirective.outcome,'blocked');assert.equal(saved.length,1,'history is saved all the same');
+});
+
+/** The messages Anthropic's API is sent for this history. */
+async function anthropicMessages(history) {
+    let sent;
+    await sendToolRequest({model_name:'claude-test',anthropic:{messages:{create:body=>{sent=body.messages;return Promise.resolve({content:[{type:'text',text:'ok'}],stop_reason:'end_turn'});}}}},history,'system');
+    return sent;
+}
+/** What Anthropic refuses a request for: calls whose results are not the very next messages. */
+function unansweredCalls(messages) {
+    return messages.flatMap((message,i)=>{
+        const calls=Array.isArray(message.content)?message.content.filter(part=>part.type==='tool_use').map(part=>part.id):[];
+        const answered=[];
+        for(const next of messages.slice(i+1)) {
+            const results=Array.isArray(next.content)?next.content.filter(part=>part.type==='tool_result'):[];
+            if(!results.length) break;
+            answered.push(...results.map(result=>result.tool_use_id));
+        }
+        return calls.filter(id=>!answered.includes(id));
+    });
+}
+test('a death while the Brain\'s calls are carried out is told before them, so each result still follows its call',async t=>{
+    const {system,agent}=setup(t,[turn(call('addGoal',{name:'logs'}),call('say',{message:'On it'}),call('wait'))]);
+    let deaths=0;
+    // The bot dies twice while the second of three calls is carried out.
+    agent.routeResponse=async()=>{await system.recordWorldEvent(`You died ${++deaths}`);await system.recordWorldEvent(`You died ${++deaths}`);};
+    await system.handleMessage('Player','Get wood');
+    const history=system.brain.message_history;
+    assert.deepEqual(history.slice(0,7).map(({role,content})=>role==='system'?content:role),['user','You died 1','You died 2','assistant','tool','tool','tool']);
+    assert.deepEqual(unansweredCalls(await anthropicMessages(history)),[]);
+});
+test('a note with none of the Brain\'s calls open goes at the end, where it happened',async t=>{
+    const {system}=setup(t,[turn(call('directTask',{objective:'Check status'}))],[turn(call('taskDone',{summary:'Status checked'}))]);
+    await system.recordWorldEvent('You died before anything');
+    assert.equal(system.brain.message_history.at(-1).content,'You died before anything');
+    await system.handleMessage('Player','Check status');await system.activeTask;
+    await system.recordWorldEvent('You died after it');
+    assert.equal(system.brain.message_history.at(-1).content,'You died after it');
+    assert.deepEqual(unansweredCalls(await anthropicMessages(system.brain.message_history)),[]);
 });
