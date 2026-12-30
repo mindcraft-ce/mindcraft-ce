@@ -62,7 +62,8 @@ export function normalizeToolResponse(text, calls = [], { maySayNothing = false,
 /**
  * The turn to keep of a model's reply, as OpenAI's API writes it.
  * @param {string} text
- * @param {object[]} calls
+ * @param {object[]} calls - `provider_content` on the first is the whole reply in its provider's own form,
+ *   `{ from, content }`: it goes back to that provider, and to no other
  * @param {string} [reasoning] - what the model thought first, when its provider wants that back (sendToolRequest)
  */
 export function toolCallMessage(text, calls, reasoning = null) {
@@ -116,6 +117,25 @@ export function compactBuildingInspections(history, limit = 2, {summaries = fals
     return history;
 }
 
+// Which providers send their own form of a turn, with what the model thought signed or sealed, and want it back as it was.
+function ownForm(provider) {
+    if (provider.anthropic) return 'claude';
+    if (provider.genAI) return 'gemini';
+    return usesResponses(provider) ? 'openai' : null;
+}
+
+// Leaves of a turn what this provider can read. A bot's model can be changed while it plays, and its conversation then
+// holds turns that another provider's model wrote: those go as their text and tool calls alone. Another model of the
+// same provider is sent the turn as it was, and the provider leaves out what that model can't use.
+function readableBy(provider, turn, nativeVision) {
+    const { from, content } = turn.provider_content ?? {};
+    if (content && from === ownForm(provider)) turn.provider_content = content;
+    else delete turn.provider_content;
+    const takesThoughts = nativeVision || ['deepseek', 'qwen'].includes(provider.constructor.prefix);
+    if (ownForm(provider) || !takesThoughts) delete turn.reasoning_content;
+    return turn;
+}
+
 /**
  * Sends a native tool request.
  * @returns {Promise<[string, object[], string?]>} the reply's text, raw, its tool calls, and what the model thought
@@ -128,7 +148,8 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
     const params = { ...(provider.params || {}) };
     // The experimental path owns its tools, structured messages and non-streaming response.
     for (const key of ['tools', 'tool_choice', 'messages', 'stream', 'response_format', 'stop']) delete params[key];
-    const history = structuredClone(turns);
+    const history = structuredClone(turns).map(turn => readableBy(provider, turn, nativeVision));
+    const own = content => ({ provider_content: { from: ownForm(provider), content } });
     if (buildingTools) compactBuildingInspections(history, maxContextBuildingInspections);
     // Only the explicitly configured Qwen tool-image format is supported. References
     // remain on the in-memory history; base64 exists only in this request copy.
@@ -186,14 +207,19 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
             throw new Error(`Provider declined completion${response.stop_details?.category ? `: ${response.stop_details.category}` : ''}`);
         if (!Array.isArray(response.content)) throw new Error('Provider returned no completion');
         return read(response.content.filter(c => c.type === 'text').map(c => c.text).join('\n'),
-            response.content.filter(c => c.type === 'tool_use').map(c => ({ id: c.id, name: c.name, arguments: c.input, provider_content: response.content })));
+            response.content.filter(c => c.type === 'tool_use').map(c => ({ id: c.id, name: c.name, arguments: c.input, ...own(response.content) })));
     }
     if (provider.genAI) {
+        // Gemini refuses a call of the current turn that has no signature. For one it did not make its documentation
+        // gives these words to put there. Of several calls in a turn only the first has one.
+        const unsigned = { thoughtSignature: 'skip_thought_signature_validator' };
         const contents = history.map(systemNoteInPlace).map(turn => ({
             role: turn.role === 'assistant' ? 'model' : 'user',
             parts: turn.provider_content || (turn.role === 'tool'
                 ? [{ functionResponse: { name: turn.name, response: { result: turn.content } } }]
-                : [...(turn.content ? [{ text: turn.content }] : []), ...(turn.tool_calls || []).map(call => ({ functionCall: { name: call.function.name, args: JSON.parse(call.function.arguments) } }))]),
+                : [...(turn.content ? [{ text: turn.content }] : []), ...(turn.tool_calls || []).map((call, i) => ({
+                    functionCall: { name: call.function.name, args: JSON.parse(call.function.arguments) }, ...(i ? {} : unsigned),
+                }))]),
         }));
         const response = await provider.genAI.models.generateContent({ model, contents, config: {
             ...(provider.safetySettings ? { safetySettings: provider.safetySettings } : {}),
@@ -207,11 +233,12 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
             throw unreadableCall(response.candidates[0].finishMessage || 'a tool call was malformed, or named a tool that is not offered');
         if (response.promptFeedback?.blockReason || (reason && !['STOP','FINISH_REASON_UNSPECIFIED'].includes(reason)))
             throw new Error(`Provider blocked completion: ${response.promptFeedback?.blockReason || reason}`);
-        return read(response.text, (response.functionCalls || []).map(call => ({ ...call, provider_content: response.candidates?.[0]?.content?.parts })));
+        return read(response.text, (response.functionCalls || []).map(call => ({ ...call, ...own(response.candidates?.[0]?.content?.parts) })));
     }
     if (usesResponses(provider)) {
         const request = responsesRequest(model, params, history, systemMessage, tools, responseFormat);
-        return read(...readResponse(await provider.openai.responses.create(request, {signal})));
+        const [text, calls, items] = readResponse(await provider.openai.responses.create(request, {signal}));
+        return read(text, items ? calls.map(call => ({ ...call, ...own(items) })) : calls);
     }
     // DeepSeek, thinking, refuses a request with tools whose assistant turns don't all say what it thought there. One
     // kept without that (the bot's own history keeps a turn's text alone) says it was nothing.

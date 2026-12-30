@@ -15,6 +15,9 @@ import { getCommand } from '../src/agent/commands/index.js';
 import { serverProxy } from '../src/agent/mindserver_proxy.js';
 import { wholeModuleAgent, moduleListing } from './helpers/whole_module_agent.js';
 import { tempDir } from './helpers/temp_dir.js';
+import { SIGNED, strictProvider } from './helpers/strict_providers.js';
+import { BrainAgent } from '../src/agent/agents/brain.js';
+import { MessageQueue } from '../src/agent/message_queue.js';
 
 const repository = process.cwd();
 const spec = JSON.parse(readFileSync('src/mindcraft/public/settings_spec.json', 'utf8'));
@@ -92,6 +95,33 @@ test('models and prompts change on the prompter in use, with its running state a
     assert.deepEqual([prompter.usage, prompter.pendingControllers], [usage, pendingControllers]);
     assert.equal(prompter.usage.sessionCost, 3);
     assert.ok(usage.instrumented.has(prompter.chat_model), 'the new model is counted by the same meter');
+    end();
+});
+
+test('a Brain whose model becomes another provider\'s goes on with its conversation', async () => {
+    for (const key of ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY']) process.env[key] ??= 'test-key-not-used';
+    const { agent, change, end } = await playing({ use_function_calling: true, use_brain_agent: true, brain_model: 'google/gemini-test' }, { cooldown: 0 });
+    agent.prompter.withFresh = messages => messages; // how the bot is comes from the world, which this one has none of
+    const brain = new BrainAgent(agent, new MessageQueue());
+    /** Puts a stand-in for its API behind the Brain's model, and has the Brain answer twice: a message, then a result. */
+    const answers = async name => {
+        const { model, sent } = strictProvider(name, [['wait']]);
+        Object.assign(agent.prompter.brain_model, name === 'claude' ? { anthropic: model.anthropic } : { genAI: model.genAI });
+        for (const message of ['Steve: hello', 'Go on.']) {
+            const { operations } = await brain.processRequest('Steve', message);
+            for (const call of operations) brain.recordToolResult(call, 'Waiting.');
+        }
+        return JSON.stringify(sent);
+    };
+    const signed = { claude: JSON.stringify(SIGNED.claude), gemini: SIGNED.gemini };
+    assert.ok((await answers('gemini')).includes(signed.gemini));
+    await change({ brain_model: 'anthropic/claude-test' });
+    const toClaude = await answers('claude');
+    assert.ok(toClaude.includes(signed.claude) && !toClaude.includes(signed.gemini));
+    await change({ brain_model: 'google/gemini-test' });
+    const toGemini = await answers('gemini');
+    assert.ok(toGemini.includes(signed.gemini) && !toGemini.includes(signed.claude));
+    assert.equal(brain.message_history.filter(turn => turn.role === 'assistant').length, 6, 'one conversation');
     end();
 });
 
