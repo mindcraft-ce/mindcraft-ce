@@ -92,7 +92,8 @@ export async function executeTool(agent, name, args = {}, { ownJob = false } = {
     const values = [];
     for (const [key, prop] of Object.entries(schema.properties)) {
         let value = args[key];
-        if (value === undefined && !schema.required.includes(key)) { values.push(undefined); continue; }
+        // one left out is the parameter's default, as in a typed command (commands/index.js)
+        if (value === undefined && !schema.required.includes(key)) { values.push(tool.command?.params?.[key]?.default); continue; }
         const valid = prop.type === 'integer' ? Number.isSafeInteger(value)
             : prop.type === 'number' ? typeof value === 'number' && Number.isFinite(value)
             : prop.type === 'object' && visionSettings(agent?.prompter?.profile, settings).buildingTools ? value !== null && typeof value === 'object' && !Array.isArray(value)
