@@ -52,6 +52,7 @@ export class UsageMeter {
         this.earlierUnpriced=0; // today's replies without a price from before the bot was started, whoever's they were
         for(const key of ['usd_per_session','usd_per_day','tokens_per_hour'])
             if(this.config[key]!=null&&(!Number.isFinite(this.config[key])||this.config[key]<0)) throw new Error(`Invalid usage_budget.${key}`);
+        this.unsaved=false; // whether the last save failed: that is warned of once, until one works again
         if(file&&existsSync(file)) {
             try {const saved=JSON.parse(readFileSync(file,'utf8'));if(saved.day===this.day) {this.dayCost=saved.dayCost||0;this.earlierUnpriced=saved.dayUnpriced||0;}this.events=(saved.events||[]).filter(e=>now()-e.at<3600000);}
             catch(error) {console.warn('Usage state could not be restored:',error.message);}
@@ -104,9 +105,16 @@ export class UsageMeter {
         totals.pricedCalls+=Number(usage.cost!=null);totals.latencyMs+=latencyMs;
         this.charge({event,totals,day:this.day,replied:!error},{cost:usage.cost??(free?0:null),tokens:counted||free?event.tokens:null},model);
         if(this.file) {
-            mkdirSync(path.dirname(this.file),{recursive:true});
-            const tmp=`${this.file}.${process.pid}.tmp`;
-            writeFileSync(tmp,JSON.stringify({day:this.day,dayCost:this.dayCost,dayUnpriced:this.dayUnpriced,events:this.events}));renameSync(tmp,this.file);
+            // Keeps the day's and the hour's use for a restart. A disk that takes no more costs that record and nothing else.
+            try {
+                mkdirSync(path.dirname(this.file),{recursive:true});
+                const tmp=`${this.file}.${process.pid}.tmp`;
+                writeFileSync(tmp,JSON.stringify({day:this.day,dayCost:this.dayCost,dayUnpriced:this.dayUnpriced,events:this.events}));renameSync(tmp,this.file);
+                this.unsaved=false;
+            } catch(error) {
+                if(!this.unsaved) console.warn('Usage could not be saved, so a restart would forget it:',error.message);
+                this.unsaved=true;
+            }
         }
         return usage;
     }
