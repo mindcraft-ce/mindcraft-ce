@@ -13,6 +13,7 @@ import {ActionManager} from '../src/agent/action_manager.js';
 import {kernelOf,runAlone} from '../src/agent/framework/index.js';
 import {selfPrompting} from '../src/agent/self_prompting/index.js';
 import {Replay} from '../src/models/replay.js';
+import {sendToolRequest} from '../src/models/_tool_request.js';
 import {writeFileSync} from 'node:fs';
 
 const call=(name,args={})=>({id:`${name}-call`,name,arguments:args});
@@ -339,4 +340,43 @@ test('a failed task whose reply cannot be sent does not end the process',async t
     await system.startDirective({objective:'Check status'},'Player');
     await assert.doesNotReject(system.activeTask);
     assert.equal(system.lastDirective.outcome,'blocked');assert.equal(saved.length,1,'history is saved all the same');
+});
+
+/** The messages Anthropic's API is sent for this history. */
+async function anthropicMessages(history) {
+    let sent;
+    await sendToolRequest({model_name:'claude-test',anthropic:{messages:{create:body=>{sent=body.messages;return Promise.resolve({content:[{type:'text',text:'ok'}],stop_reason:'end_turn'});}}}},history,'system');
+    return sent;
+}
+/** What Anthropic refuses a request for: calls whose results are not the very next messages. */
+function unansweredCalls(messages) {
+    return messages.flatMap((message,i)=>{
+        const calls=Array.isArray(message.content)?message.content.filter(part=>part.type==='tool_use').map(part=>part.id):[];
+        const answered=[];
+        for(const next of messages.slice(i+1)) {
+            const results=Array.isArray(next.content)?next.content.filter(part=>part.type==='tool_result'):[];
+            if(!results.length) break;
+            answered.push(...results.map(result=>result.tool_use_id));
+        }
+        return calls.filter(id=>!answered.includes(id));
+    });
+}
+test('a death while the Brain\'s calls are carried out is told before them, so each result still follows its call',async t=>{
+    const {system,agent}=setup(t,[turn(call('addGoal',{name:'logs'}),call('say',{message:'On it'}),call('wait'))]);
+    let deaths=0;
+    // The bot dies twice while the second of three calls is carried out.
+    agent.routeResponse=async()=>{await system.recordWorldEvent(`You died ${++deaths}`);await system.recordWorldEvent(`You died ${++deaths}`);};
+    await system.handleMessage('Player','Get wood');
+    const history=system.brain.message_history;
+    assert.deepEqual(history.slice(0,7).map(({role,content})=>role==='system'?content:role),['user','You died 1','You died 2','assistant','tool','tool','tool']);
+    assert.deepEqual(unansweredCalls(await anthropicMessages(history)),[]);
+});
+test('a note with none of the Brain\'s calls open goes at the end, where it happened',async t=>{
+    const {system}=setup(t,[turn(call('directTask',{objective:'Check status'}))],[turn(call('taskDone',{summary:'Status checked'}))]);
+    await system.recordWorldEvent('You died before anything');
+    assert.equal(system.brain.message_history.at(-1).content,'You died before anything');
+    await system.handleMessage('Player','Check status');await system.activeTask;
+    await system.recordWorldEvent('You died after it');
+    assert.equal(system.brain.message_history.at(-1).content,'You died after it');
+    assert.deepEqual(unansweredCalls(await anthropicMessages(system.brain.message_history)),[]);
 });
