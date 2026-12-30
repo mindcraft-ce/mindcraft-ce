@@ -17,7 +17,7 @@ draws with packages that are an optional install, so `npm install --omit=optiona
 
 It listens where the MindServer does: on this computer alone, unless `MINDCRAFT_BIND_HOST` names another address. The
 view asks for no sign-in, so with such an address anyone who can reach it can watch (and nothing more: a page can't do
-anything to the bot).
+anything to the bot). Other websites open in your browser can't see it.
 
 It can be switched while the bot plays, in its [settings](running.md#changing-settings-while-a-bot-plays), and comes on at once: it only
 watches, so it doesn't wait for what the bot is doing. The button with the arrows, on the view, has it fill the window.

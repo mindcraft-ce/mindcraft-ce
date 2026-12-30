@@ -145,6 +145,18 @@ test('it listens where the MindServer does: on this computer alone, unless anoth
     }
 });
 
+test('the page of another website sees nothing of the bot', options, async t => {
+    const { server } = await open(t, fakeBot());
+    const connects = async extraHeaders => {
+        const socket = io(`http://127.0.0.1:${server.port}`, { transports: ['websocket'], reconnection: false, extraHeaders });
+        t.after(() => socket.close());
+        return await Promise.race([once(socket, 'connect').then(() => true), once(socket, 'connect_error').then(() => false)]);
+    };
+    assert.equal(await connects({ Origin: `http://127.0.0.1:${server.port}` }), true, 'its own page');
+    assert.equal(await connects({ Origin: 'https://example.com' }), false);
+    assert.equal(await connects({ Origin: `http://example.com:${server.port}`, Host: `example.com:${server.port}` }), false, 'nor by a name made to lead here');
+});
+
 test('a port that is taken is an error, not the end of the agent', options, async t => {
     const { server } = await open(t, fakeBot());
     await assert.rejects(startViewServer(fakeBot(), { port: server.port, code: CODE, assets: assetsFolder() }), { code: 'EADDRINUSE' });
