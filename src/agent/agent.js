@@ -22,6 +22,7 @@ import { speak } from './speak.js';
 import { AgentSystem } from './agents/system.js';
 import { DecisionService } from './decisions.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
+import { SERVER_AWAY } from '../process/exit_codes.js';
 import { pushPositionIfMoved } from './topography/service.js';
 import { Feed } from './topography/feed.js';
 import { listModules, startModules, endModules, endModulesNow } from './modules.js';
@@ -120,6 +121,7 @@ export class Agent {
             if (String(err).includes('Duplicate') || String(err).includes('ECONNREFUSED')) {
                  this.onDisconnect('Error', err);
             } else {
+                 this.connection_error = err;
                  log(this.name, `[LoginGuard] Connection Error: ${String(err)}`);
             }
         });
@@ -132,6 +134,7 @@ export class Agent {
 
         this.bot.on('login', () => {
             console.log(this.name, 'logged in!');
+            this.joined = true;
             serverProxy.login();
             
             // Set skin for profile, requires Fabric Tailor. (https://modrinth.com/mod/fabrictailor)
@@ -144,7 +147,8 @@ export class Agent {
         const spawnTimeout = setTimeout(() => {
             const msg = `Bot has not spawned after ${spawnTimeoutDuration} seconds. Exiting.`;
             log(this.name, msg);
-            this.exit(1);
+            // a server that was asked and has let nobody in by now is away
+            this.exit(!this.joined && this.bot._client?.socket ? SERVER_AWAY : 1);
         }, spawnTimeoutDuration * 1000);
         // A bot can spawn underwater and be stuck or drowning before it does anything.
         // Recover during spawn only, so intentional underwater movement later is not interrupted.
@@ -784,12 +788,15 @@ export class Agent {
     // whichever of those comes first. A bot that has spawned exits through cleanKill, which saves the
     // session's history first; one that never spawned has nothing new to save, and leaves the history
     // file as it was. Returns when the process has been told to exit.
+    // One that the server never let in, for a reason that can pass by itself, exits with SERVER_AWAY.
     onDisconnect(event, reason) {
         if (this._disconnectHandled) return this._exiting;
         this._disconnectHandled = true;
 
+        // The end of a connection that failed says less than the error before it.
+        if (event === 'Disconnected' && !this.joined && this.connection_error) reason = this.connection_error;
         // handleDisconnection logs the reason to the console and the MindServer.
-        const { msg } = handleDisconnection(this.name, reason);
+        const { msg, isFatal } = handleDisconnection(this.name, reason);
         if (this.spawned) {
             try {
                 this.cleanKill(msg);
@@ -797,7 +804,7 @@ export class Agent {
                 console.error(`[onDisconnect] ${this.name}: failed to save before exiting`, error?.message || error);
             }
         }
-        return this.exit(1);
+        return this.exit(!this.joined && !isFatal ? SERVER_AWAY : 1);
     }
 
     // Ends the process, once the modules have done what they must first (saving their files), which is waited

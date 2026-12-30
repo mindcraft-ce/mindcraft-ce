@@ -15,6 +15,12 @@ Mindcraft CE connects with the account the Minecraft launcher is using. Switch t
 > [!IMPORTANT]
 > The profile's `name` must exactly match the bot account's Minecraft name.
 
+## When the server is away
+
+A bot whose Minecraft server stops, or isn't up yet when you start Mindcraft CE, goes on trying to join it: five times in the first half minute, then after 30 seconds, and less and less often down to every 5 minutes. After an hour it gives up and says so in the log; start it again once the server is up. Stop the bot to end the wait sooner.
+
+A bot that crashes, is banned or not on the whitelist, or has another version than the server is given up on after five tries.
+
 ## MindServer
 
 MindServer is the web UI and control server for running bots. It binds to `127.0.0.1` by default. To reach it from another address, set `MINDCRAFT_BIND_HOST` and also `MINDCRAFT_CONTROL_TOKEN`, which is required for any non-loopback address.
