@@ -10,28 +10,29 @@ import { fileURLToPath } from 'node:url';
 import { Agent } from '../../src/agent/agent.js';
 import { MODULES, listModules, startModules, endModules } from '../../src/agent/modules.js';
 import { createKernel, kernelOf } from '../../src/agent/framework/index.js';
+import { startTickPhase } from '../../src/utils/tick.js';
 
 const quiet = { log() {}, warn() {}, error() {} };
 /** Settings with every module off. */
 const ALL_OFF = { fair_play: 'off', world_memory: false, allow_vision: false };
 
 test('the modules are listed in the order they are set up in', () => {
-    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'vision', 'world_memory', 'fair_play']);
+    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'vision', 'tick_reflexes', 'world_memory', 'fair_play']);
     for (const module of MODULES) assert.ok(Object.isFrozen(module) && module.about, `${module.name} is a checked manifest that says what it does`);
 });
 
 test('each module is off until its setting turns it on, but for the ones every agent has', () => {
     const on = config => MODULES.filter(module => !module.enabled || module.enabled(config, {})).map(module => module.name);
-    // Self-prompting is every agent's: no setting turns `!goal` off.
-    assert.deepEqual(on(ALL_OFF), ['self_prompting']);
-    assert.deepEqual(on({}), ['self_prompting']);
-    assert.deepEqual(on({ ...ALL_OFF, world_memory: true }), ['self_prompting', 'world_memory']);
-    assert.deepEqual(on({ ...ALL_OFF, fair_play: 'strict' }), ['self_prompting', 'fair_play']);
-    assert.deepEqual(on({ ...ALL_OFF, allow_vision: true }), ['self_prompting', 'vision']);
+    // Self-prompting and the tick reflexes are every agent's: no setting turns them off.
+    assert.deepEqual(on(ALL_OFF), ['self_prompting', 'tick_reflexes']);
+    assert.deepEqual(on({}), ['self_prompting', 'tick_reflexes']);
+    assert.deepEqual(on({ ...ALL_OFF, world_memory: true }), ['self_prompting', 'tick_reflexes', 'world_memory']);
+    assert.deepEqual(on({ ...ALL_OFF, fair_play: 'strict' }), ['self_prompting', 'tick_reflexes', 'fair_play']);
+    assert.deepEqual(on({ ...ALL_OFF, allow_vision: true }), ['self_prompting', 'vision', 'tick_reflexes']);
     // The camera draws dark places lit, so fair play's limit on sight turns it off.
-    assert.deepEqual(on({ allow_vision: true, fair_play: 'strict' }), ['self_prompting', 'fair_play']);
+    assert.deepEqual(on({ allow_vision: true, fair_play: 'strict' }), ['self_prompting', 'tick_reflexes', 'fair_play']);
     // A profile can turn a module on or off for its own agent.
-    const [, , worldMemory, fairPlay] = MODULES;
+    const [worldMemory, fairPlay] = ['world_memory', 'fair_play'].map(name => MODULES.find(module => module.name === name));
     assert.equal(fairPlay.enabled({ fair_play: 'off' }, { fair_play: 'strict' }), true);
     assert.equal(fairPlay.enabled({ fair_play: 'strict' }, { fair_play: 'off' }), false);
     assert.equal(worldMemory.enabled({ world_memory: false }, { world_memory: true }), true);
@@ -46,6 +47,7 @@ test('the list an agent runs is the built-in modules, then its extra modules', a
 test('starting the modules gives the agent a kernel, found from the agent and its bot, that follows the bot', () => {
     const seen = [];
     const bot = Object.assign(new EventEmitter(), { game: { dimension: 'overworld' } });
+    startTickPhase(bot, 'late'); // as initBot does: the tick reflexes run from it
     const agent = { name: 'andy', bot, prompter: { profile: { name: 'andy' } } };
     const kernel = startModules(agent, [...MODULES, { name: 'watch', setup: ctx => {
         seen.push(['setup', ctx.profile.name]);
@@ -54,7 +56,7 @@ test('starting the modules gives the agent a kernel, found from the agent and it
     } }], { config: { ...ALL_OFF, world_id: 'home' } });
     assert.equal(kernelOf(agent), kernel);
     assert.equal(kernelOf(bot), kernel);
-    assert.deepEqual(kernel.modules.filter(module => module.on).map(module => module.name), ['self_prompting', 'watch']);
+    assert.deepEqual(kernel.modules.filter(module => module.on).map(module => module.name), ['self_prompting', 'tick_reflexes', 'watch']);
     bot.emit('inject_allowed');
     bot.emit('spawn');
     assert.deepEqual(seen, [['setup', 'andy'], 'plugins', 'world:home/overworld']);

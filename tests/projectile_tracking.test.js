@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import { startTickPhase } from '../src/utils/tick.js';
-import { installReflexes } from '../src/agent/reflexes.js';
+import { installReflexes } from './helpers/tick_reflexes.js';
 import { WORLD_QUERIES } from '../src/agent/library/world_queries.js';
 import { answer } from './helpers/slots.js';
 

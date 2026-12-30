@@ -232,7 +232,7 @@ const modes_list = [
         }
     },
     {
-        // (z1) the defence: fights what comes near, and goes no further. See combat.js, and reflexes.js
+        // (z1) the defence: fights what comes near, and goes no further. See combat.js, and tick_reflexes/
         name: 'self_defense',
         description: 'Defend against enemies: fight those that come within 8 blocks, shoot what is in sight, block with a shield. Does not go further after them. Interrupts all actions.',
         interrupts: ['all'],

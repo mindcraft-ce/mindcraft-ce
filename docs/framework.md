@@ -1,12 +1,13 @@
 # The Framework: How Modules Attach to an Agent
 
 A feature that can be turned on or left off is a **module**: a folder under `src/agent/` with a manifest. So is
-a part of the agent that stands by itself, such as self-prompting, which every agent has. An
+a part of the agent that stands by itself, such as self-prompting or the tick reflexes, which every agent has. An
 agent sets its modules up through a **kernel**, which also tells them when the moments of the bot's life come
 and undoes what they attached. This page is the contract between the two.
 
-Self-prompting (`!goal`), vision (`allow_vision`), world memory and fair play are the modules there are. The
-rest of the agent is as it was: a part of it becomes a module when something is gained by it.
+Self-prompting (`!goal`), vision (`allow_vision`), the reflexes on the physics tick, world memory and fair play are
+the modules there are. The rest of the agent is as it was: a part of it becomes a module when something is gained by
+it.
 
 ## At a Glance
 
@@ -198,9 +199,10 @@ runner, because an action's result is not always read: a mode's is thrown away, 
 lost with it. A result whose words code parses again is not run through it either (`inspectBuilding`'s grid,
 which is shortened in later requests): what the modules have to tell waits for the next result.
 
-**What the bot's body does is in `src/agent/body/points.js`:** today `OPEN_BLOCK`, over `bot.openBlock`. A
-module that wants a say in another of the bot's methods adds a pipeline for it there, and no module replaces a
-method of the bot.
+**What the bot's body does is in `src/agent/body/points.js`:** today the opening of a block (`OPEN_BLOCK`), the
+item in the hand (`ACTIVATE_ITEM`, `DEACTIVATE_ITEM`, `CONSUME`) and the meals the auto-eat starts (`EAT`). A module
+that wants a say in another of the bot's methods adds a pipeline for it there, and no module replaces a method of
+the bot.
 
 ## Registries
 
@@ -239,7 +241,7 @@ point.
 THE TURN: a message comes in, and the model answers it
   the model is asked           COMMANDS                        the commands it is told of, and may call
   it calls a command
-    the bot's body moves       OPEN_BLOCK                      mineflayer's own methods
+    the bot's body moves       OPEN_BLOCK, ACTIVATE_ITEM, ...  mineflayer's own methods
     a stock skill asks         WORLD_QUERIES                   every block and entity search of world.js
   the result is read           RESULT    notes > hint          readByModel
   ... and the model is asked again, until it calls nothing
@@ -269,7 +271,7 @@ THE LIFE: the bot's own moments
 |---|---|
 | `src/agent/turn/points.js` | The pipeline `RESULT`: the words of a result the model is about to read |
 | `src/agent/commands/points.js` | The registry `COMMANDS` |
-| `src/agent/body/points.js` | The pipeline `OPEN_BLOCK`, over `bot.openBlock` |
+| `src/agent/body/points.js` | Pipelines over the bot's own methods: `OPEN_BLOCK`; the item in the hand, `ACTIVATE_ITEM`, `DEACTIVATE_ITEM`, `CONSUME`; and `EAT`, a meal the auto-eat starts |
 | `src/agent/library/world_queries.js` | The slot `WORLD_QUERIES`: every block and entity search of `world.js` |
 | `src/agent/perception/points.js` | Slots `SIGHT_RULES`, `PERCEPTION` |
 | `src/agent/memory/points.js` | The slot `WORLD_MEMORY`: world memory's handle |
@@ -310,7 +312,7 @@ An agent started the usual way gets its modules from the list. A test or a live 
 |---|---|
 | `runAlone(manifest, agent, options)` | Sets one module up on an agent, which gets a kernel if it has none. Answers the module's handle, or null when its settings leave it off |
 | `runTogether(manifests, agent, options)` | Sets several up together, as a start does: on a bot already in the world, each is told of the world only once all are set up |
-| `installWorldMemory(agent, options)`, `installFairPlay(agent, options)` | World memory alone, and fair play alone (`runAlone`) |
+| `installWorldMemory(agent, options)`, `installFairPlay(agent, options)`, `installTickReflexes(agent, options)` | World memory alone, fair play alone, and the tick reflexes alone (`runAlone`) |
 | `runTogether([worldMemory, fairPlay], agent, options)` | Both, as a start sets them up (each manifest is its folder's default export). On a bot already in the world this is the way to have both: memory opens the world the moment it is set up, under the rules of sight in force then, so either one added after the other is refused, with the reason |
 
 `options.config` is the settings to go by, in place of `settings.js`. `tests/helpers/slots.js` answers a slot
@@ -363,5 +365,5 @@ there that you would run yourself.
 | `src/agent/self_prompting/points.js` | The agent's self-prompter, for whatever asks whether it has a goal, and `NO_SELF_PROMPTING`, the answer for an agent without the module |
 | `src/agent/vision/points.js` | The agent's camera, made by the vision module once the bot is in the world; null for an agent without vision |
 | `tests/framework/` | The tests of all of the above, the guard on what is imported of a module, the list of every point kept whole, and one module of every kind of point on an agent (`a_module_of_ones_own.test.js`) |
-| `tests/turn/` | The result's pipeline on the real action runner |
-| `tests/helpers/slots.js`, `tests/helpers/attach.js`, `tests/helpers/vision.js` | For a test: answers a slot, sets one piece of a module up, or gives its agent the vision module without a camera that draws |
+| `tests/turn/`, `tests/body/` | The result's pipeline on the real action runner; the body's pipelines over the item in the hand |
+| `tests/helpers/slots.js`, `tests/helpers/attach.js`, `tests/helpers/vision.js`, `tests/helpers/tick_reflexes.js` | For a test: answers a slot, sets one piece of a module up, gives its agent the vision module without a camera that draws, or sets the tick reflexes up on a bot that has no agent |
