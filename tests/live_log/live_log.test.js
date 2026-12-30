@@ -122,9 +122,12 @@ test('a call of the Brain\'s that was not carried out, or went wrong, says so', 
 
 test('a call of the Brain\'s made after a stop is cancelled, and one whose words begin like a failure is not one', async t => {
     const { agent, lines } = logged(t);
-    agent.agentSystem.apply = () => Promise.resolve('Failed goals: none.');
+    let stopped = false;
+    agent.agentSystem.apply = () => { stopped = true; return Promise.resolve('Failed goals: none.'); };
     agent.agentSystem.brain.processRequest = () => Promise.resolve({ operations: [call('viewGoals', {}, 'a'), call('wait', {}, 'b')] });
-    let asked = 0;
-    await agent.agentSystem.assess('Steve', 'hi', () => ++asked > 2); // stopped once the first has begun
-    assert.deepEqual(lines().filter(line => line.type === 'tool').map(line => line.status), ['ok', 'cancelled']);
+    const statuses = () => lines().filter(line => line.type === 'tool').map(line => line.status);
+    await agent.agentSystem.assess('Steve', 'hi', () => stopped); // stopped once the first has begun
+    assert.deepEqual(statuses(), ['ok', 'cancelled']);
+    await agent.agentSystem.assess('Steve', 'hi', () => stopped); // and while the Brain was still answering
+    assert.deepEqual(statuses(), ['ok', 'cancelled', 'cancelled', 'cancelled']);
 });
