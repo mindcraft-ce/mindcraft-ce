@@ -14,10 +14,10 @@ import { startTickPhase } from '../../src/utils/tick.js';
 
 const quiet = { log() {}, warn() {}, error() {} };
 /** Settings with every module off. */
-const ALL_OFF = { fair_play: 'off', world_memory: false, allow_vision: false };
+const ALL_OFF = { fair_play: 'off', world_memory: false, smelting: false, allow_vision: false };
 
 test('the modules are listed in the order they are set up in', () => {
-    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'vision', 'tick_reflexes', 'world_memory', 'fair_play']);
+    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'vision', 'tick_reflexes', 'world_memory', 'fair_play', 'smelting']);
     for (const module of MODULES) assert.ok(Object.isFrozen(module) && module.about, `${module.name} is a checked manifest that says what it does`);
 });
 
@@ -29,6 +29,7 @@ test('each module is off until its setting turns it on, but for the ones every a
     assert.deepEqual(on({ ...ALL_OFF, world_memory: true }), ['self_prompting', 'tick_reflexes', 'world_memory']);
     assert.deepEqual(on({ ...ALL_OFF, fair_play: 'strict' }), ['self_prompting', 'tick_reflexes', 'fair_play']);
     assert.deepEqual(on({ ...ALL_OFF, allow_vision: true }), ['self_prompting', 'vision', 'tick_reflexes']);
+    assert.deepEqual(on({ ...ALL_OFF, smelting: true }), ['self_prompting', 'tick_reflexes', 'smelting']);
     // The camera draws dark places lit, so fair play's limit on sight turns it off.
     assert.deepEqual(on({ allow_vision: true, fair_play: 'strict' }), ['self_prompting', 'tick_reflexes', 'fair_play']);
     // A profile can turn a module on or off for its own agent.

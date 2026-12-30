@@ -33,7 +33,7 @@ export const GROUND_Y = -60;
  * @returns {Promise<object>} the stage: `edition`; `settings`, to lay over the repo's own before a bot is made;
  *   `cmd(line)`, which types a line into the server's console and gives the server a moment; `join(bot)`;
  *   `block(name, states)`; `keepLoaded`, `letGo`, `clearEntities`, `freezeDay`, `noSpawning`, `noRandomTicks`,
- *   `summonStill`, `door`, `bed`, `sign`, `doubleChest`, `putInSlot`, `blast`, `isBlock`, `fillsFit` and `stop`
+ *   `summonStill`, `door`, `bed`, `sign`, `doubleChest`, `putInSlot`, `contents`, `blast`, `isBlock`, `fillsFit` and `stop`
  */
 export async function openStage({ port = 55950 } = {}) {
     const stage = STAGES[EDITION];
@@ -45,6 +45,18 @@ export async function openStage({ port = 55950 } = {}) {
 const javaBlock = (name, states = {}) => {
     const list = Object.entries(states).map(([state, value]) => `${state}=${value}`).join(',');
     return list ? `${name}[${list}]` : name;
+};
+
+// The items in a list as a Java console prints one, `[{Slot: 0b, id: "minecraft:sand", count: 3}, ...]`, one string
+// each. An item can hold braces of its own, so they are counted.
+const printedItems = text => {
+    const out = [];
+    let depth = 0, start = -1;
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === '{' && depth++ === 0) start = i;
+        else if (text[i] === '}' && --depth === 0) out.push(text.slice(start, i + 1));
+    }
+    return out;
 };
 
 async function javaStage(port) {
@@ -100,6 +112,23 @@ async function javaStage(port) {
         /** Puts `count` of an item in one slot of a container block. */
         async putInSlot(x, y, z, slot, item, count = 1) {
             await cmd(`item replace block ${x} ${y} ${z} container.${slot} with ${item} ${count}`);
+        },
+        /**
+         * What a container block really holds, slot by slot, as the server says and not as the bot believes:
+         * `{ name, count }` or null for each of its `slots`.
+         */
+        async contents(x, y, z, { slots = 27 } = {}) {
+            const mark = server.log.length;
+            await cmd(`data get block ${x} ${y} ${z} Items`);
+            const answer = () => server.log.slice(mark).match(/has the following block data: (.*)|is not a block entity|Found no elements matching|is not loaded/);
+            await waitFor(() => answer() !== null, 5000, () => `no answer about what is in the block at ${x}, ${y}, ${z}`);
+            const items = answer()[1];
+            assert.ok(items !== undefined, `no container at ${x}, ${y}, ${z}: the server says "${answer()[0]}"`);
+            const held = new Array(slots).fill(null);
+            for (const entry of printedItems(items)) {
+                held[Number(entry.match(/Slot: (\d+)b/)[1])] = { name: entry.match(/id: "minecraft:([a-z0-9_]+)"/)[1], count: Number(entry.match(/count: (\d+)/)?.[1] ?? 1) };
+            }
+            return held;
         },
         /** Sets off a creeper's blast at a spot, a second on. It breaks no blocks. */
         async blast(x, y, z) { await cmd(`summon creeper ${x} ${y} ${z} {Fuse:1s,ignited:1b,ExplosionRadius:0b,NoAI:1b}`); },

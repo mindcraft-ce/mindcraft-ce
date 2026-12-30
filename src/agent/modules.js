@@ -11,6 +11,7 @@ import vision from './vision/index.js';
 import tickReflexes from './tick_reflexes/index.js';
 import worldMemory from './memory/index.js';
 import fairPlay from './fairplay/index.js';
+import smelting from './smelting/index.js';
 
 /** The built-in modules, in order. Each is off unless its setting turns it on, but for those that say otherwise. */
 export const MODULES = Object.freeze([
@@ -24,6 +25,8 @@ export const MODULES = Object.freeze([
     worldMemory,
     // Every world search answers only from what the bot can see (`fair_play`).
     fairPlay,
+    // A furnace is loaded with its fuel, shut, and come back to (`smelting`).
+    smelting,
 ]);
 
 // How long the modules have to finish at the end. The MindServer kills a process it asked to stop after 5 s.

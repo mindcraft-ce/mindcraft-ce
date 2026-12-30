@@ -27,7 +27,8 @@ export function actionMessage(call, {complete = false, result} = {}) {
     if (movement(call)) return complete ? "I've reached the next spot." : "I'm heading to the next spot.";
     const messages = {
         craftRecipe: call?.arguments?.recipe_name === 'crafting_table' ? "I'm making a crafting table." : "I'm crafting what we need.",
-        smeltItem: "I'm waiting for the furnace to finish.",
+        smeltItem: "I'm waiting for the furnace to finish.", loadFurnace: "I'm loading the furnace.",
+        collectFurnace: "I'm collecting what's done in the furnaces.", furnaces: "I'm checking what's in the furnaces.",
         inventory: "I'm checking my supplies.", stats: "I'm checking how things look.",
         nearbyBlocks: "I'm looking around.", entities: "I'm checking what's nearby.",
         searchWiki: "I'm checking how to do this.", searchSkills: "I'm working out the next step.",

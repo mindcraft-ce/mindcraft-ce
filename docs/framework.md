@@ -5,8 +5,8 @@ a part of the agent that stands by itself, such as self-prompting or the tick re
 agent sets its modules up through a **kernel**, which also tells them when the moments of the bot's life come
 and undoes what they attached. This page is the contract between the two.
 
-Self-prompting (`!goal`), vision (`allow_vision`), the reflexes on the physics tick, world memory and fair play are
-the modules there are. The rest of the agent is as it was: a part of it becomes a module when something is gained by
+Self-prompting (`!goal`), vision (`allow_vision`), the reflexes on the physics tick, world memory, fair play and
+smelting are the modules there are. The rest of the agent is as it was: a part of it becomes a module when something is gained by
 it.
 
 ## At a Glance
@@ -273,6 +273,7 @@ THE LIFE: the bot's own moments
 | `src/agent/commands/points.js` | The registry `COMMANDS` |
 | `src/agent/body/points.js` | Pipelines over the bot's own methods: `OPEN_BLOCK`; the item in the hand, `ACTIVATE_ITEM`, `DEACTIVATE_ITEM`, `CONSUME`; and `EAT`, a meal the auto-eat starts |
 | `src/agent/library/world_queries.js` | The slot `WORLD_QUERIES`: every block and entity search of `world.js` |
+| `src/agent/library/points.js` | The slot `SMELT_WAY`: another way to smelt, asked by the smelting skills |
 | `src/agent/perception/points.js` | Slots `SIGHT_RULES`, `PERCEPTION` |
 | `src/agent/memory/points.js` | The slot `WORLD_MEMORY`: world memory's handle |
 | `src/agent/self_prompting/points.js` | The slot `SELF_PROMPTER`: the agent's own goal (`!goal`), asked by the turn, the conversations and the history |

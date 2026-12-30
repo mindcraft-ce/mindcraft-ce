@@ -37,6 +37,7 @@ Comparison with upstream Mindcraft on `develop` (upstream develops independently
 | Model providers | Standard provider set, including `claude-code`, Azure and LM Studio | Adds `andy` and `ollama_cloud` |
 | Fair play & perception | Bot queries all loaded chunks and tracked mobs | Opt-in `fair_play`: searches only find what a survival player could see ([fair play](docs/fair-play.md), [perception](docs/perception.md)) |
 | World memory | Summarized conversation memory only; no block, chest or place memory | Opt-in `world_memory`: remembers seen blocks, chests, places and changes ([world memory](docs/world-memory.md)) |
+| Smelting | Stands at one open furnace until it is done | Opt-in `smelting`: a free furnace loaded, shut and come back to, several at once for a big smelt, blast furnaces and smokers, or load and leave ([smelting](docs/smelting.md)) |
 | Vision & building | Legacy screenshot vision | Opt-in native vision tools, building and block-state inspection, explicit block-state placement and non-destructive walking ([native vision](docs/native-vision.md), [block states](docs/block-state-tools.md), [walking](docs/walking-tool.md)) |
 | Mapping | Not included | Optional [Cartography](docs/cartography.md) map service with terrain prompts, map commands and long-range routing |
 | Prompt caching | Not included | Stable prompt layout and Claude prompt caching ([prompt caching](docs/prompt-caching.md)) |
@@ -111,6 +112,7 @@ Default prompts remain in `_default.json`; XML templates are under `profiles/def
 
 - **Fair play and perception** (`fair_play`): searches answer only from what the bot can see, using a shared perception layer. See [docs/fair-play.md](docs/fair-play.md) and [docs/perception.md](docs/perception.md).
 - **World memory** (`world_memory`): remembers seen blocks, chest containers and places, and notices changes. Adds `!recall`, `!places` and `!namePlace`. See [docs/world-memory.md](docs/world-memory.md).
+- **Smelting** (`smelting`): `!smeltItem` uses only a furnace nobody is using, plans the fuel, shuts the furnace while it works, and shares a big smelt between several. `!loadFurnace` and `!collectFurnace` leave one working while the bot does something else. See [docs/smelting.md](docs/smelting.md).
 - **Native vision and building tools** (`native_vision`, `building_tools`): image-aware native tools, building and block-state inspection, explicit block-state placement, and non-destructive walking. See [docs/native-vision.md](docs/native-vision.md), [docs/block-state-tools.md](docs/block-state-tools.md) and [docs/walking-tool.md](docs/walking-tool.md).
 - **Prompt layout and caching** (`prompt_caching`): stable request layout and Claude prompt cache controls. See [docs/prompt-caching.md](docs/prompt-caching.md).
 - **Minecraft 26.1 support**: defaults to `26.1.2`; set `minecraft_version` to an older version or `"auto"`. Native vision screenshots still need a viewer-supported 1.21.x server (up to 1.21.4).

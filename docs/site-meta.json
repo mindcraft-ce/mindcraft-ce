@@ -80,6 +80,13 @@
       "order": 68
     },
     {
+      "source": "smelting.md",
+      "target": "smelting.md",
+      "title": "Smelting",
+      "description": "Load a furnace, leave it working and come back for what is done.",
+      "order": 69
+    },
+    {
       "source": "agent-system.md",
       "target": "agent-system.md",
       "title": "The agent system",
