@@ -1,6 +1,7 @@
 import OpenAIApi from 'openai';
 import { getKey, hasKey } from '../utils/keys.js';
 import { strictFormat } from '../utils/text.js';
+import { responsesParams } from './openai_responses.js';
 import { BRAIN_DISCONNECTED, VISION_UNSUPPORTED } from './failure_replies.js';
 import { extractQwenFinalAnswer } from './gpt_utils.js';
 
@@ -87,7 +88,7 @@ export class GPT {
                     model: model,
                     instructions: systemMessage,
                     input: messages,
-                    ...(this.params || {})
+                    ...responsesParams(this.params)
                 });
                 console.log('Received.');
                 res = response.output_text;

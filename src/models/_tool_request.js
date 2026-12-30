@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { markForCache } from './prompt_cache.js';
 import { defaultClaudeMaxTokens } from './claude_limits.js';
+import { readResponse, responsesRequest, usesResponses } from './openai_responses.js';
 import { readFile, stat } from 'node:fs/promises';
 import { parseBuildingSnapshot, buildingSnapshotSummary } from '../agent/building_inspections.js';
 import { extractQwenFinalAnswer } from './gpt_utils.js';
@@ -207,6 +208,10 @@ export async function sendToolRequest(provider, turns, systemMessage, tools = []
         if (response.promptFeedback?.blockReason || (reason && !['STOP','FINISH_REASON_UNSPECIFIED'].includes(reason)))
             throw new Error(`Provider blocked completion: ${response.promptFeedback?.blockReason || reason}`);
         return read(response.text, (response.functionCalls || []).map(call => ({ ...call, provider_content: response.candidates?.[0]?.content?.parts })));
+    }
+    if (usesResponses(provider)) {
+        const request = responsesRequest(model, params, history, systemMessage, tools, responseFormat);
+        return read(...readResponse(await provider.openai.responses.create(request, {signal})));
     }
     // DeepSeek, thinking, refuses a request with tools whose assistant turns don't all say what it thought there. One
     // kept without that (the bot's own history keeps a turn's text alone) says it was nothing.
