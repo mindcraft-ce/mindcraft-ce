@@ -1,6 +1,6 @@
 # Contributing to Mindcraft CE
 
-Thanks for helping improve Mindcraft CE. We are generally more responsive to pull requests than GitHub issues; join the [Discord](https://discord.gg/mindcraft-ce) for support and direction.
+Thanks for helping improve Mindcraft CE. We are generally more responsive to pull requests than GitHub issues; join the [Discord](https://discord.gg/XT6ZapM4rm) for support and direction.
 
 ## Code contributions
 

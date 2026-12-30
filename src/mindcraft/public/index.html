@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>mindcraft</title>
+    <title>Mindcraft CE</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <script src="/socket.io/socket.io.js"></script>
     <style>
@@ -91,7 +91,7 @@
             padding: 0;
         }
         .brand:hover { background: none !important; }
-        #brain { width: 50px; height: 43px; image-rendering: pixelated; } /* exact size set in sizeBrain() */
+        #brain { width: 33px; height: 38px; image-rendering: pixelated; } /* exact size set in sizeBrain() */
         .brand h1 {
             margin: 0;
             font-size: 26px;
@@ -617,8 +617,8 @@
 <body>
     <header>
         <button class="brand" id="brand" title="replay">
-            <canvas id="brain" width="16" height="14"></canvas>
-            <h1>mindcraft</h1>
+            <canvas id="brain" width="33" height="38"></canvas>
+            <h1>Mindcraft CE</h1>
         </button>
         <span class="server-status" id="serverStatus" title="connecting"><span class="dot wait" id="serverDot"></span></span>
         <button class="danger" onclick="confirmShutdown()">Shut down</button>
@@ -765,37 +765,58 @@
 
     <script>
         // ---- pixel brain ----
-        // . empty, o outline, D dark red, m red, s salmon, p pink, l highlight, b bright
+        // the Mindcraft CE logo, one letter to a block:
+        // . empty, o outline, D dark red, m red, r light red, s rose, c coral, p pink, l light, h highlight, b bright
         const BRAIN = [
-            '.......ooooooo.......',
-            '.....ooppmoolpoo.....',
-            '...oolmlmollpppmoo...',
-            '..olppppoplppmplpmo..',
-            '.ollmmpmoppmmpplpmo..',
-            '.opmmlpolpmllpmmpDmo.',
-            'ollpppmolmllpppmppmmo',
-            'opplpmoppmlppmDDmpmDo',
-            'oplsppopllsppDssoDDDo',
-            'ompslposlssmDssmDmmDo',
-            'oDsssmomssmDssmDDomDo',
-            '.ommmDoDmDssmmDDDmDo.',
-            '..ooDDooDmmmooDmmDDo.',
-            '....ooooooooDmmmDDo..',
-            '.........oDDoDDmoo...',
-            '..........oDDooo.....',
-            '...........obmo......',
-            '............ooo......',
+            '............oooo.oooo............',
+            '.........ooohhhooohhhooo.........',
+            '........ophhhbhlolhbhhhpo........',
+            '......ooolbhhlhpophlhhblooo......',
+            '......ohrphlcchpophcclhprho......',
+            '.....olpmchlmmccoccmmlhcmplo.....',
+            '....ollrhmcsphrrorrhpscmhrllo....',
+            '...osllmhhmclhhcochhlcmhhmllso...',
+            '...oscpmhhmcllccoccllcmhhmpcso...',
+            '...ommrDllpmllrrorrllmpllDrmmo...',
+            '..oohhmDrppmlhhhohhhlmpprDmhhoo..',
+            '..opphbhmmmmlhhhohhhlmmmmhbhppo..',
+            '..occpbllmhhhsssossshhhmllbpcco..',
+            '..oDDccccmlhsmmmommmshlmccccDDo..',
+            '.oshhmmmDmphhhhcochhhhpmDmmmhhso.',
+            '.oslhmhhDrplllhcochlllprDhhmhlso.',
+            '.ospllphDmmppplcoclpppmmDhpllpso.',
+            '.ossssppphDsrrpcocprrsDhpppsssso.',
+            '.ommmsccpshmmDrcocrDmmhspccsmmmo.',
+            'oshhmmmmlbhmhhmsosmhhmhblmmmmhhso',
+            'osphlllDhbbhhhpsosphhhbbhDlllhpso',
+            'orssplcDpllhlhmsosmhlhllpDclpssro',
+            'ormDppmlDllpphmsosmhppllDlmppDmro',
+            'oDmhmmrhDccmmmssossmmmccDhrmmhmDo',
+            '.orhmphcDmmDhllrorllhDmmDchpmhro.',
+            '.orlpmlDhhmlhplrorlphlmhhDlmplro.',
+            '.orcmmrDhblhhplrorlphhlbhDrmmcro.',
+            '..mmccDDlblsssssossssslblDDccmm..',
+            '..oDDDhhDllDDDDmomDDDDllDhhDDDo..',
+            '...ormlbpDDDhhcDoDchhDDDpblmro...',
+            '...ommpppppDhppmompphDpppppmmo...',
+            '...oomssDDDppcprorpcppDDDssmoo...',
+            '.....omDmpcpprDrorDrppcpmDmo.....',
+            '.....omrmrcmmmsmomsmmmcrmrmo.....',
+            '......ooorsDmmmDoDmmmDsrooo......',
+            '........ommDrrrmomrrrDmmo........',
+            '.........ooommmDoDmmmooo.........',
+            '............oooo.oooo............',
         ];
-        const BRAIN_COLORS = { o: '#5e1f20', D: '#8a3330', m: '#bb4e44', s: '#e9826c', p: '#f5977f', l: '#fdb8a0', b: '#ea6a58' };
+        const BRAIN_COLORS = { o: '#000000', D: '#7a0627', m: '#aa0836', r: '#cd334d', s: '#d85b5d', c: '#ea7a69', p: '#ed9889', l: '#efb59e', h: '#ffd2bf', b: '#e53262' };
         const brainCanvas = document.getElementById('brain');
         const brainCtx = brainCanvas.getContext('2d');
         // every block is a whole number of screen pixels: scaling the canvas by a fraction makes
-        // some blocks a pixel wider than others and warps the art. ~2.4 CSS px per block, and the
+        // some blocks a pixel wider than others and warps the art. ~1.15 CSS px per block, and the
         // canvas is drawn at screen resolution so a block can still pop from a point
         let BRAIN_SCALE = 4;
         function sizeBrain() {
             const dpr = window.devicePixelRatio || 1;
-            BRAIN_SCALE = Math.max(2, Math.round(2.4 * dpr));
+            BRAIN_SCALE = Math.max(1, Math.round(1.15 * dpr));
             brainCanvas.width = BRAIN[0].length * BRAIN_SCALE;
             brainCanvas.height = BRAIN.length * BRAIN_SCALE;
             brainCanvas.style.width = brainCanvas.width / dpr + 'px';

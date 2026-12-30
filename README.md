@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="docs/FAQ.md#common-issues">FAQ</a> | 
-  <a href="https://discord.gg/mindcraft-ce">Discord Support</a> | 
+  <a href="https://discord.gg/XT6ZapM4rm">Discord Support</a> | 
   <a href="https://mindcraft-ce.com">Website</a> | 
   <a href="https://docs.mindcraft-ce.com/">Docs</a> |
   <a href="https://andy.mindcraft-ce.com">Andy API</a>
@@ -167,7 +167,7 @@ See [docs/cartography.md](docs/cartography.md) for per-bot settings and how rout
 
 6. Run `node main.js` from the installed directory
 
-If you encounter issues, check the [FAQ](docs/FAQ.md#common-issues) or find support on [discord](https://discord.gg/mindcraft-ce). We are currently not very responsive to github issues.
+If you encounter issues, check the [FAQ](docs/FAQ.md#common-issues) or find support on [discord](https://discord.gg/XT6ZapM4rm). We are currently not very responsive to github issues.
 
 
 # Configuration
@@ -433,7 +433,7 @@ By default, the program will use the profiles specified in `settings.js`. You ca
 
 # Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for contribution and documentation guidelines. We welcome contributions to the project! We are generally less responsive to github issues, and more responsive to pull requests. Join the [discord](https://discord.gg/mindcraft-ce) for more active support and direction.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for contribution and documentation guidelines. We welcome contributions to the project! We are generally less responsive to github issues, and more responsive to pull requests. Join the [discord](https://discord.gg/XT6ZapM4rm) for more active support and direction.
 
 While AI generated code is allowed, please vet it carefully. Submitting tons of sloppy code and documentation actively harms development.
 
