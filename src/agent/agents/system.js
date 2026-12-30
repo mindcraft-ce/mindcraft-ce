@@ -205,8 +205,10 @@ export class AgentSystem {
         }
         if(call.name==='injectNote') {
             if(typeof a.note!=='string') throw new Error('injectNote requires a note');
-            if(!this.activeTask&&this.lastDirective?.outcome!=='stopped'&&this.lastDirective)
+            // A job that has ended reads no more, also while what follows from its end is still being seen to.
+            if(!this.currentDirective&&this.lastDirective?.outcome!=='stopped'&&this.lastDirective)
                 return await this.startDirective({...this.lastDirective,objective:this.lastDirective.objective,briefing:a.note},source,interrupted);
+            if(!this.currentDirective) return 'No job is under way, so nobody read the note. Give the job with directTask if there is one to do.';
             this.queue.enqueue({source,message:a.note,type:'context'});return 'Context queued without replacing work.';
         }
         if(call.name==='directTask') return await this.startDirective(a,source,interrupted);
@@ -251,6 +253,7 @@ export class AgentSystem {
         const active=this.task.performTask(directive.objective,[directive.briefing,directive.constraints].filter(Boolean).join('\n'),directive)
             .then(async result=>{
                 if(generation!==this.generation||this.task.cancelJob||this.currentDirective?.id!==directive.id) return;
+                const unread=this.takeUnread();
                 this.lastDirective={...directive,outcome:result.work_done?'done':result.blocked?'blocked':'paused',result};
                 this.currentDirective=null;this.brain.recordTaskOutcome(result);
                 if(this.agent.decisions?.enabled&&result.work_done) {
@@ -260,13 +263,14 @@ export class AgentSystem {
                 }
                 if(generation!==this.generation||this.task.cancelJob) return;
                 if(!result.work_done&&result.chat_response) await this.say(source,result.chat_response);
-                if(this.ready) this.wake(source,`Task ${this.lastDirective.outcome}: ${JSON.stringify(result)}\nRecent tools: ${JSON.stringify(this.task.lastResults)}`);
+                if(this.ready) this.wake(source,`Task ${this.lastDirective.outcome}: ${JSON.stringify(result)}\nRecent tools: ${JSON.stringify(this.task.lastResults)}${unread}`);
             }).catch(async error=>{
                 if(generation!==this.generation||this.task.cancelJob) return;
                 this.lastDirective={...directive,outcome:'blocked',error:error.message};this.currentDirective=null;
                 console.warn('Task failed:',error.stack||error);
+                const unread=this.takeUnread();
                 await this.reportProblem(source,error);
-                if(this.ready) this.wake(source,`Task error: ${error.message}`);
+                if(this.ready) this.wake(source,`Task error: ${error.message}${unread}`);
             }).finally(async()=>{
                 if(this.activeTask===active) this.activeTask=null;
                 await this.agent.history?.save();
@@ -275,6 +279,11 @@ export class AgentSystem {
             .catch(error=>console.error('Failed to finish up after the task:',error?.message??error));
         this.activeTask=active;
         return 'Task assigned.';
+    }
+    /** What the Brain sent to a job and the job had not read when it ended, in words for the Brain. The next job doesn't get it. */
+    takeUnread() {
+        const notes=this.queue.drain().map(item=>item.message);
+        return notes.length?`\nThe task ended before it read this from you: ${notes.join('\n')}`:'';
     }
     wake(source,message) {
         if(!this.ready||!this.agent.prompter.use_brain) return;

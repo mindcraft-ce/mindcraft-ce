@@ -101,6 +101,8 @@ Brain requires native tools. It manages goals and calls `directTask`,
 handoff or reply. Task executes tools and returns with `taskDone`/`taskBlocked`.
 Directives carry IDs, objectives, briefings, constraints, source players, tool
 grants and model IDs. `requestTools` only expands grants within normal permissions.
+A note (`injectNote`) is for the task it was sent to: when that ends before reading
+it, the Brain gets the note back with the result, and the next task never sees it.
 
 Similar corrections become context for healthy work. Explicit replacement
 cancels the old action/request before starting another. Plain `stop` (optionally
