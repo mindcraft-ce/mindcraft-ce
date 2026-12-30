@@ -7,7 +7,7 @@ class GenerateAugmentTool extends BaseTool {
     constructor() {
         super(
             "generateAugment",
-            "Generate a new reusable augment tool for future use. The augment will be saved and registered for immediate use in subsequent tasks.",
+            "Generate a new reusable augment tool. It can be called as soon as it is made, in this task and later ones, until the bot restarts: it is not kept over a restart.",
             [
                 new CommandProperty("name", "The name for the new augment tool (camelCase, no spaces).", "string", true),
                 new CommandProperty("description", "A clear description of what the augment does.", "string", true),
