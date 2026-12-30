@@ -405,7 +405,7 @@ export class Agent {
         const ended = () => checkInterrupt() || turn < this.legacyStoppedBefore;
         let just_stopped = false;
         // An answer whose commands get nowhere ends, however many max_commands allows, as one on native tools does.
-        const stallGuard = new ToolStallGuard(this);
+        const stallGuard = new ToolStallGuard(this, { isAction: name => isAction('!' + name, this) });
         let stallKind = null, progressed = false;
         const watch = async (command_name, command, result) => {
             const verdict = stallGuard.record({ name: command_name.substring(1), arguments: { command } }, result);
@@ -438,7 +438,7 @@ export class Agent {
                 res = truncCommandMessage(res, this); // everything after the command is ignored
                 await this.history.add(this.name, res);
                 if (ended()) break;
-                const command = res.substring(res.indexOf(command_name));
+                const command = res.slice(wordsBeforeCommand(res, this).length);
                 
                 if (!commandExists(command_name, this)) {
                     const missing = `Command ${command_name} does not exist.`;

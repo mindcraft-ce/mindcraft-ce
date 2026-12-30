@@ -24,6 +24,15 @@ for (const [what, reply, result] of [
     assert.match(history.at(-1), STUCK, 'and the model knows what it said');
 });
 
+test('a question between the tries does not start the count again, nor do other words that name the command', async t => {
+    const tries = ['!strike("zombie")', '!help', 'I will !strike it now. !strike("zombie")', '!help', 'Again: !strike("zombie")', '!help'];
+    const { Andy } = await startTalk(t, { Andy: textBot([...tries, ...tries]) });
+    await Andy.tell('Steve', 'Kill that zombie.');
+    const { calls, said } = await Andy.state();
+    assert.equal(calls.length, 5, 'ended at the third failure');
+    assert.match(said[0], STUCK);
+});
+
 test('commands that change nothing end the answer too, each different from the last', async t => {
     const { Andy } = await startTalk(t, { Andy: textBot(Array.from({ length: 30 }, (_, i) => `!strike("zombie ${i}")`)) });
     await Andy.tell('Steve', 'Kill the zombies.');
