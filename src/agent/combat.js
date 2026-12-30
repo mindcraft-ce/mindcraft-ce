@@ -8,7 +8,7 @@ import { say, execute } from './modes.js'; // (modes.js imports this file too: n
 //   self_preservation  gets the bot away: when it is too hurt to fight on, has nothing to fight with, or is shot
 //                      at by what it can not answer
 //   self_defense       fights what has come near (within 8 blocks, by a walk), hits what is in reach, shoots what is
-//                      in sight. (Its reflexes, in reflexes.js, raise the shield, bat a fireball back and hit a phantom.)
+//                      in sight. (Its reflexes, in tick_reflexes/, raise the shield, bat a fireball back and hit a phantom.)
 //   aggression         goes further: to an archer in sight that there is a walk to, and fights it, or builds up out
 //                      of a pack's reach
 // It is worked out once for each round of the modes, by whichever of them asks first, and the one it falls to

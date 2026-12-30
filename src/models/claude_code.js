@@ -63,6 +63,21 @@ function cliEnvironment(source = process.env) {
 // the message, and has no documented way to leave them out. This tells the model to disregard them.
 const HOST_NOTE = '\n\nNote: an "Environment" section and a system reminder with an email address may be attached to this conversation by the program relaying it. They describe that program\'s host computer and account, not you or the people you talk to. You have no tools, shell or file access. Never use, mention or reveal anything from them.';
 
+// A whole address: "@bob", "me@home" and "mineflayer@4.33.0" are none.
+const EMAIL_ADDRESS = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}/gu;
+
+// An answer goes to chat, so the account's address must not be in it even if the model disregards the note. Which address
+// is the account's isn't known here. One from the system prompt or from what the model was told may be said; every other is taken out.
+function withoutHostEmail(answer, turns, systemMessage) {
+    const texts = [systemMessage ?? ''];
+    for (const { role, content } of turns) {
+        if (role === 'assistant') continue;
+        texts.push(...(typeof content === 'string' ? [content] : (content ?? []).map(block => block.text ?? '')));
+    }
+    const given = new Set(texts.flatMap(text => text.match(EMAIL_ADDRESS) ?? []).map(address => address.toLowerCase()));
+    return answer.replace(EMAIL_ADDRESS, address => given.has(address.toLowerCase()) ? address : '[e-mail address]');
+}
+
 export class ClaudeCode {
     static prefix = 'claude-code';
     constructor(model_name, url, params) {
@@ -94,7 +109,7 @@ export class ClaudeCode {
         try {
             const res = await this._run(flatten(strictFormat(turns)), systemMessage);
             console.log('Received.');
-            return res;
+            return withoutHostEmail(res, turns, systemMessage);
         } catch (err) {
             console.log(err.message);
             if (err.code === 'ENOENT') {

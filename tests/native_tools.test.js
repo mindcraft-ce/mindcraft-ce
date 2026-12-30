@@ -153,7 +153,7 @@ test('Ollama sends object arguments rather than encoded JSON in tool history', a
 
 test('malformed tool arguments and truncated responses fail without executing anything', async () => {
     const provider = {model_name: 'test', openai: {chat: {completions: {create: () => Promise.resolve(completion('', [{function: {name: 'stats', arguments: '{bad'}}]))}}}};
-    await assert.rejects(sendToolRequest(provider, input, 'system', tools), SyntaxError);
+    await assert.rejects(sendToolRequest(provider, input, 'system', tools), /not valid JSON/);
     provider.openai.chat.completions.create = () => Promise.resolve({choices: [{finish_reason: 'length', message: {content: 'partial'}}]});
     await assert.rejects(sendToolRequest(provider, input, 'system', tools), /truncated/);
     await assert.rejects(sendToolRequest({model_name: 'test'}, input, 'system', tools), /not supported/);

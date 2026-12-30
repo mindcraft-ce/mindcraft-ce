@@ -19,6 +19,8 @@ player can still type them in chat.
 - Numbers and `true`/`false` are written bare: `!stay(30)`, `!followPlayer("Steve", 3, 60)`.
 - One command per message. Anything after it — extra commands, comments, prose —
   is ignored for that turn.
+- A command may be named in a sentence before it is called. "I will use !goToPlayer to get there. !goToPlayer("Steve", 3)" is
+  read as the call: a name without the arguments it takes gives way to a call that has them.
 - A command whose first argument is a string, and whose other arguments are all
   optional, also takes them without quotes or parentheses: `!rememberHere home`
   works the same as `!rememberHere("home")`, and `!attack zombie 3` the same as
@@ -32,6 +34,11 @@ Command !attack was given 0 args, but requires 1 to 2 args.
 Error: Param 'quantity' must be of type number.
 Invalid item type: oak_plank.
 ```
+
+A model that keeps giving commands that get it nowhere (the same one with the same
+result, the same few in a circle, or many that change nothing) is warned, and then its
+turn ends, also with `max_commands: -1`. The bot says that it is stuck, and waits to be
+told more.
 
 ## Finding the commands
 

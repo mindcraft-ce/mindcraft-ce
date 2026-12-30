@@ -367,7 +367,7 @@ const talkOverActions = ['stay', 'followPlayer', 'mode:']; // all mode actions
 const fastDelay = 200;
 const longDelay = 5000;
 async function _scheduleProcessInMessage(sender, received, convo, generation) {
-    let otherAgentBusy = containsCommand(received.message);
+    let otherAgentBusy = containsCommand(received.message, agent);
 
     const scheduleResponse = (delay) => {
         if (convo.responseGeneration !== generation || convo.ignore_until_start)
@@ -395,7 +395,9 @@ async function _scheduleProcessInMessage(sender, received, convo, generation) {
             scheduleResponse(fastDelay);
         }
         else {
-            let shouldRespond = await agent.prompter.promptShouldRespondToBot(received.message);
+            // Nobody waits for this answer, so a request that fails (the usage budget is reached) is a "no" here.
+            let shouldRespond = await agent.prompter.promptShouldRespondToBot(received.message)
+                .catch(error => { console.warn(`${agent.name} could not be asked whether to answer ${sender}:`, error.message); return false; });
             console.log(`${agent.name} decided to ${shouldRespond?'respond':'not respond'} to ${sender}`);
             if (shouldRespond)
                 scheduleResponse(fastDelay);

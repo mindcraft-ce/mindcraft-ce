@@ -96,17 +96,49 @@ export function addCommand(kernel, command, { action = false } = {}) {
 }
 
 const commandRegex = /!(\w+)(?:\(((?:-?\d+(?:\.\d+)?|true|false|"[^"]*")(?:\s*,\s*(?:-?\d+(?:\.\d+)?|true|false|"[^"]*"))*)\))?/
+const everyCommandRegex = new RegExp(commandRegex, 'g');
 const argRegex = /-?\d+(?:\.\d+)?|true|false|"[^"]*"/g;
 // What stands before a bare call: nothing on its line, or the end of a sentence.
 const beforeBareRegex = /(?:^|[\n:\p{Sentence_Terminal}])\s*$/u;
 // The numbers and booleans a bare call ends in, after its text.
 const trailingValuesRegex = /(?:[\s,]+(?:-?\d+(?:\.\d+)?|true|false))+$/;
 
-export function containsCommand(message) {
-    const commandMatch = message.match(commandRegex);
-    if (commandMatch)
-        return "!" + commandMatch[1];
-    return null;
+/**
+ * The command that words give, as a match of commandRegex: the first call in them. A command named in a sentence without
+ * the arguments it takes may only be spoken of ("I will use !collectBlocks to get logs"), so a call with arguments after
+ * it goes first, and so does a !stop; with neither, the name is taken for the call. Everything that looks for a command
+ * in words asks here, so they all find the same one.
+ * @param {string} message
+ * @param {object} [agent] - whose commands they are (see getCommands)
+ * @returns {RegExpMatchArray | null}
+ */
+function matchCommand(message, agent = null) {
+    let named = null;
+    for (const match of message.matchAll(everyCommandRegex)) {
+        const command = getCommand('!' + match[1], agent);
+        if (match[2] || bareArgument(message, match, command) || match[1] === 'stop') return match;
+        // Brackets that can't be read are a call all the same, with a mistake in it to tell of.
+        const complete = command && (!numParams(command) || message[match.index + match[0].length] === '('
+            || (commandParams(command).every(param => param.optional) && beforeBareRegex.test(message.slice(0, match.index))));
+        if (complete && !named) return match;
+        named ??= match;
+    }
+    return named;
+}
+
+/**
+ * The command in some words, with its `!`, or null.
+ * @param {string} message
+ * @param {object} [agent] - whose commands they are
+ */
+export function containsCommand(message, agent = null) {
+    const commandMatch = matchCommand(message, agent);
+    return commandMatch ? '!' + commandMatch[1] : null;
+}
+
+/** What stands before the command in some words; all of them when there is none. */
+export function wordsBeforeCommand(message, agent = null) {
+    return message.slice(0, matchCommand(message, agent)?.index);
 }
 
 export function commandExists(commandName, agent = null) {
@@ -195,7 +227,7 @@ function bareArgument(message, commandMatch, command) {
  * @returns {string | Object}
  */
 export function parseCommandMessage(message, agent = null) {
-    const commandMatch = message.match(commandRegex);
+    const commandMatch = matchCommand(message, agent);
     if (!commandMatch) return `Command is incorrectly formatted`;
 
     const commandName = "!"+commandMatch[1];
@@ -286,7 +318,7 @@ export function parseCommandMessage(message, agent = null) {
 }
 
 export function truncCommandMessage(message, agent = null) {
-    const commandMatch = message.match(commandRegex);
+    const commandMatch = matchCommand(message, agent);
     if (!commandMatch) return message;
     const bare = bareArgument(message, commandMatch, getCommand('!' + commandMatch[1], agent));
     return message.substring(0, commandMatch.index + commandMatch[0].length + (bare?.length ?? 0));
