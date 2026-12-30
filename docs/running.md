@@ -29,6 +29,8 @@ With a token set, open `http://localhost:8080/?token=<your-token>` once; MindSer
 
 ![The MindServer page in a browser, listing the running agents](https://docs.mindcraft-ce.com/img/screenshots/mindserver.png)
 
+[The MindServer page](mindserver-page.md) says what the page shows of each bot and what you can do from it, or from a terminal.
+
 ### Addresses it answers to
 
 MindServer accepts connections from its own page only, so that other websites open in your browser can't control your bots. Programs that aren't web pages connect as before.
@@ -38,8 +40,6 @@ MindServer accepts connections from its own page only, so that other websites op
 - **Behind a reverse proxy,** set `MINDCRAFT_CONTROL_TOKEN`, also when the proxy runs on the same computer, and have the proxy pass on the `Host` header as the browser sent it, with its port. In nginx: `proxy_set_header Host $http_host;`.
 
 A refused connection is logged once, with both addresses.
-
-[The MindServer page](mindserver-page.md) says what the page shows of each bot and what you can do from it, or from a terminal.
 
 ### Changing settings while a bot plays
 

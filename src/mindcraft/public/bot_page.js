@@ -63,7 +63,7 @@ function followLink() { showBot(botInLink(location.hash)); }
 /** The row over a bot's page: the way back, and the other bots. */
 function drawBotBar() {
     document.body.classList.toggle('one-bot', pageBot !== null);
-    document.title = pageBot === null ? 'mindcraft' : `${pageBot} · mindcraft`;
+    document.title = pageBot === null ? 'Mindcraft CE' : `${pageBot} · Mindcraft CE`;
     const known = currentAgents.some(agent => agent.name === pageBot);
     const html = pageBot === null ? '' : `<a class="nav-link" href="#">← All bots</a>
         ${currentAgents.map(({ name }) => `<a class="nav-link ${name === pageBot ? 'here' : ''}" href="${esc(botLink(name))}">${esc(name)}</a>`).join('')}
