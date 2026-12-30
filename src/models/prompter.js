@@ -19,6 +19,7 @@ import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_lay
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
 import { isFailureReply } from './failure_replies.js';
 import { selfPrompterOf } from '../agent/self_prompting/points.js';
+import { askForUsableReply } from './bad_reply.js';
 import { withoutThinking } from './thinking.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -469,12 +470,21 @@ export class Prompter {
     // with the turn (toolCallMessage).
     // `fresh`: the parts of the prompt's template it sends in the fresh block (layoutRequest), with the stats and
     // inventory; `examples` fills them in.
+    // A model that was offered tools and gives a reply that can't be used is told so and asked again (bad_reply.js).
     async requestTools(messages, prompt, tools = [], response_format = null, model = this.chat_model, role = 'task',
         { fresh = [], examples = null } = {}) {
         const epoch = this.cancelEpoch, roleEpoch = this.roleEpochs.get(role) || 0;
+        const cancelled = () => epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0);
+        const send = corrections => this.sendToolRequest(corrections.length ? [...messages, ...corrections] : messages,
+            prompt, tools, response_format, model, role, { fresh, examples, cancelled });
+        return tools.length ? await askForUsableReply(send, cancelled) : await send([]);
+    }
+
+    // One native tool request, sent once.
+    async sendToolRequest(messages, prompt, tools, response_format, model, role, { fresh, examples, cancelled }) {
         await this.checkCooldown();
         const requestMessages = await this.withFresh(messages, freshParts(fresh, TOOL_STATE), examples);
-        if (epoch !== this.cancelEpoch || roleEpoch !== (this.roleEpochs.get(role) || 0)) throw new Error('Request cancelled');
+        if (cancelled()) throw new Error('Request cancelled');
         const seconds = this.profile.request_timeout_seconds ?? settings.request_timeout_seconds ?? 120;
         if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('request_timeout_seconds must be positive');
         const controller = new AbortController();
