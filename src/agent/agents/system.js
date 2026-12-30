@@ -3,6 +3,7 @@ import { BrainAgent, brainTools } from './brain.js';
 import { validateArguments } from './structured.js';
 import { RPAgent } from './rp.js';
 import { TaskAgent } from './task.js';
+import { Deaths, deathNews } from './deaths.js';
 import { MessageQueue } from '../message_queue.js';
 import settings from '../settings.js';
 import { getToolDefinitions } from '../commands/tool_registry.js';
@@ -20,12 +21,29 @@ export class AgentSystem {
         this.rp=new RPAgent(agent);this.task=new TaskAgent(agent,this.queue);agent.taskAgent=this.task;
         this.pending=Promise.resolve();this.activeTask=null;this.generation=0;this.currentDirective=null;this.lastDirective=null;
         this.ready=false;this.lastCheck=now();this.retasks=0;this.lastFingerprint='';this.lastSaid=null;
+        // Whether a player stopped the work: a death does not bring it up again until someone asks for something.
+        this.held=false;
+        this.deaths=new Deaths(what=>this.wakeAfterDeath(what),{now});
     }
     cancelTask() {
         this.generation++;this.task.cancelTask();this.queue.clear();clearTimeout(this.wakeTimer);this.wakeTimer=null;
         this.agent.prompter?.cancelPending?.();this.pendingWake=null;
         if(this.currentDirective) this.lastDirective={...this.currentDirective,outcome:'stopped'};
         this.currentDirective=null;
+    }
+    /** A player has stopped the work: it ends, and stays stopped until someone asks for something. */
+    hold() {this.cancelTask();this.held=true;this.deaths.forget();}
+    /** The bot has died: its job ends, and is kept for when the bot is back. */
+    died() {
+        const cut=this.currentDirective;
+        this.cancelTask();
+        if(cut) this.lastDirective.outcome='died';
+        this.deaths.died(cut);
+    }
+    respawned() {this.deaths.respawned();}
+    /** Asks the Brain what comes next, now that the bot is back. A job begun meanwhile goes on undisturbed. */
+    wakeAfterDeath(what) {
+        if(!this.held&&!this.currentDirective) this.wake(what.cut?.source??'system',deathNews(what));
     }
     /** Halts the bot, and drops the action it would take up again by itself when idle, such as an endless follow. */
     async halt() {
@@ -39,7 +57,7 @@ export class AgentSystem {
     }
     /** A player's stop: ends the work in hand, what waits behind it and a goal the bot prompts itself with. */
     async stopEverything(source) {
-        this.cancelTask();
+        this.hold();
         const goal=selfPrompterOf(this.agent);
         // Not waited for: the goal's loop ends once the turn it is in has seen that it is cancelled.
         if(!goal.isStopped()) goal.stop(false).catch(error=>console.warn('Goal stop:',error.message));
@@ -75,6 +93,8 @@ export class AgentSystem {
                 if(!named&&triage?.addressed<=1-this.agent.decisions.config.min_probability) return false;
                 if(triage?.intent==='stop'&&triage.addressed>=this.agent.decisions.config.min_probability) return await this.stopEverything(source);
             }
+            // Someone asks the bot for something, which ends a stop. Words meant for another do not get here.
+            if(!supervision&&source!=='system') this.held=false;
             if(!this.agent.prompter.use_brain) {
                 const runner=new TaskAgent(this.agent);
                 this.task=runner;this.agent.taskAgent=runner;runner.source=source;
@@ -296,7 +316,7 @@ export class AgentSystem {
     }
     fingerprint() {return JSON.stringify(this.agent.bot?.inventory?.items()?.map(i=>[i.name,i.count])||[]);}
     snapshot() {return {version:1,goals:this.brain.goals.toJSON(),notes:this.rp.playerNotes,locations:this.agent.memory_bank?.getJson?.(),
-        directive:this.currentDirective,lastDirective:this.lastDirective,scope:this.scope()};}
+        directive:this.currentDirective,lastDirective:this.lastDirective,held:this.held,scope:this.scope()};}
     scope() {return `${settings.host}:${settings.port}/${settings.world_id||this.agent.bot?.worldIdentity||'unknown'}/${this.agent.bot?.game?.dimension||'unknown'}`;}
     restore(state, turns = []) {
         if (state?.version === 1) this.saved = state;
@@ -311,6 +331,7 @@ export class AgentSystem {
         this.ready=true;
         if(this.saved) {
             this.brain.goals.restore(this.saved.goals);
+            this.held=this.saved.held===true;
             this.rp.playerNotes=Object.assign(Object.create(null),this.saved.notes||{});
             if(this.saved.scope===this.scope()&&this.saved.locations) this.agent.memory_bank?.loadJson?.(this.saved.locations);
             if(this.saved.scope===this.scope()&&this.saved.directive) {

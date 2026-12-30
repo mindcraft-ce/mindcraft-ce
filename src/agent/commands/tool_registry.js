@@ -122,7 +122,7 @@ export async function executeTool(agent, name, args = {}, { ownJob = false } = {
     if (unavailable) return unavailable;
     // A model that calls stop in the middle of its work means what the bot is doing, not the work it was asked for:
     // it is told the bot has stopped and goes on. A stop from outside (the MindServer page) ends the work as well.
-    if (tool.name === 'stop' && !ownJob) agent.agentSystem?.cancelTask();
+    if (tool.name === 'stop' && !ownJob) agent.agentSystem?.hold();
     if (tool.name === 'help') return 'Available native tools (use function calls; requestTools can grant available actions):\n' + getToolDocs(agent);
     return await tool.execute(agent, ...values);
 }
