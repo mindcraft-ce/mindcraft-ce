@@ -106,3 +106,78 @@ test('splitting stacks does not count as inventory progress and progressActions 
     assert.equal(guard.record(query, ok('stone')).progressed, false);
     assert.equal(guard.record(call('breakBlockAt', {x: 1, y: 2, z: 3}), ok('Broke stone.')).progressed, true);
 });
+
+const failure = text => ({ status: 'failed', text });
+/** A guard on a bot that stands at `position`, which a test moves, with `items` in its bag. */
+function placedGuard(options = {}) {
+    const position = { x: 0.5, y: 64, z: 0.5 }, items = [];
+    const questions = new Set(['stats', 'inventory', 'nearbyBlocks']);
+    const guard = new ToolStallGuard({ bot: { inventory: { items: () => items }, entity: { position } } }, { isAction: name => !questions.has(name), ...options });
+    return { guard, position, items };
+}
+
+test('a call that fails three times in the same words ends the job, wherever the bot steps meanwhile', () => {
+    const { guard, position } = placedGuard();
+    const craft = call('craftRecipe', { recipe_name: 'iron_pickaxe', num: 1 });
+    const words = 'You do not have the resources to craft a iron_pickaxe.';
+    assert.equal(guard.record(craft, failure(words)).stalled, false);
+    position.x += 1;
+    const second = guard.record(craft, failure(words));
+    assert.equal(second.stalled, false);
+    assert.match(second.warning, /failed twice/, 'the model is told before it is ended');
+    position.x += 9; // chased off by a mob, say: a craft is no better there
+    const third = guard.record(craft, failure(words));
+    assert.equal(third.stalled, true);
+    assert.equal(third.stallKind, 'repeat');
+});
+
+test('questions and a step aside between do not start the count again', () => {
+    const { guard, position } = placedGuard();
+    const craft = call('craftRecipe', { recipe_name: 'stick', num: 1 });
+    guard.record(craft, failure('No.'));
+    guard.record(call('inventory'), ok('You have nothing.'));
+    guard.record(craft, failure('No.'));
+    position.z += 2;
+    guard.record(call('goToCoordinates', { x: 0, y: 64, z: 2 }), ok('You have reached 0, 64, 2.'));
+    assert.equal(guard.record(craft, failure('No.')).stalled, true);
+});
+
+test('other words, other arguments, new things in the bag or another action done start it again', () => {
+    const craft = call('craftRecipe', { recipe_name: 'stick', num: 1 });
+    const between = [
+        ({ items }) => items.push({ name: 'oak_planks', count: 1 + items.length }),
+        ({ guard }) => guard.record(call('equip', { item_name: 'stone_axe' }), ok('Equipped.')),
+        ({ guard, position }) => { position.x += 20; guard.record(call('goToPlayer', { player_name: 'Sam' }), ok('You have reached Sam.')); },
+    ];
+    for (const change of between) {
+        const placed = placedGuard();
+        for (let i = 0; i < 4; i++) { assert.equal(placed.guard.record(craft, failure('No.')).stalled, false); change(placed); }
+    }
+    const { guard } = placedGuard();
+    for (let i = 0; i < 6; i++) assert.equal(guard.record(call('craftRecipe', { recipe_name: 'stick', num: 1 }), failure(`No ${i}.`)).stalled, false);
+    const other = placedGuard().guard;
+    for (let i = 0; i < 6; i++) assert.equal(other.record(call('craftRecipe', { recipe_name: 'stick', num: i }), failure('No.')).stalled, false);
+});
+
+test('a walk or a dig that gets on, failing in the same words each time, is not cut short', () => {
+    for (const [name, step] of [['goToCoordinates', { x: 6 }], ['collectBlocks', { z: 5 }], ['digDown', { y: -4 }], ['goToCoordinates', { x: 2 }]]) {
+        const { guard, position } = placedGuard();
+        for (let i = 0; i < 12; i++) {
+            for (const [axis, by] of Object.entries(step)) position[axis] += by;
+            const verdict = guard.record(call(name, { x: 500, y: 64, z: 0 }), failure('Took too long to get there.'));
+            assert.equal(verdict.stalled, false, `${name}, ${JSON.stringify(step)}, try ${i + 1}`);
+        }
+    }
+    const { guard } = placedGuard();
+    for (let i = 0; i < 8; i++) assert.equal(guard.record(call('collectBlocks', { type: 'stone', num: 9 }), { status: 'partial', text: 'Broke one.' }).stalled, false);
+});
+
+test('a walk that goes back and forth over the same ground, failing alike, is ended', () => {
+    const { guard, position } = placedGuard();
+    let tries = 0;
+    for (; tries < 10; tries++) {
+        position.x = tries % 2 ? 0.5 : 12.5;
+        if (guard.record(call('goToCoordinates', { x: 500, y: 64, z: 0 }), failure('No path.')).stalled) break;
+    }
+    assert.ok(tries <= 3, `ended at try ${tries + 1}`);
+});

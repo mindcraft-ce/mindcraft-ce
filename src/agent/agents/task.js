@@ -51,7 +51,7 @@ export class TaskAgent {
         if(!Number.isSafeInteger(callLimit)||callLimit<1||!Number.isSafeInteger(batchLimit)||batchLimit<1) throw new Error('Tool call limits must be positive integers');
         const wasRunning=this.is_running;
         this.is_running=true;
-        const stallGuard=new ToolStallGuard(this.agent);
+        const stallGuard=new ToolStallGuard(this.agent,{isAction:name=>isToolAction(this.agent,name)});
         let attemptProgressed=false;
         let narrator;
         try {
@@ -144,7 +144,7 @@ export class TaskAgent {
                     if(!control) {
                         const verdict=stallGuard.record(call,result,ownContent);
                         if(verdict.progressed) {attemptProgressed=true;loopWarning=null;}
-                        else if(verdict.warning&&!loopWarning) loopWarning=verdict.warning;
+                        if(verdict.warning&&!loopWarning) loopWarning=verdict.warning;
                         if(verdict.stalled) {stalled=true;stallKind=stallKind||verdict.stallKind;}
                     }
                     history.push({role:'tool',name:call.name,tool_call_id:call.id,content,
