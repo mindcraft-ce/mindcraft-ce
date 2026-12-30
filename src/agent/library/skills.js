@@ -130,6 +130,34 @@ function withinReach(bot, block, reach = 4.5) {
 }
 
 /**
+ * Whether the inventory has room for what a craft makes: an empty slot, one its ingredients leave empty, or
+ * stacks of the same item with space for all of it. Without room the craft's result is thrown on the ground.
+ */
+function hasRoomForCraft(bot, recipe) {
+    const slots = 36;
+    const stacks = bot.inventory.items().map(({ name, count, stackSize }) => ({ name, count, stackSize }));
+    for (const [name, needed] of Object.entries(mc.ingredientsFromPrismarineRecipe(recipe))) {
+        let left = needed;
+        for (const stack of stacks.filter(stack => stack.name === name)) {
+            const used = Math.min(left, stack.count);
+            stack.count -= used;
+            left -= used;
+        }
+    }
+    const kept = stacks.filter(stack => stack.count > 0);
+    if (kept.length < slots) return true;
+    const spaceIn = stacks => stacks.reduce((sum, stack) => sum + stack.stackSize - stack.count, 0);
+    // The last ingredient placed is still in hand when the grid is full, and what is left of it goes back into its
+    // other stacks. That leaves a slot empty when they have space for all of it.
+    const grid = [...(recipe.inShape?.flat() ?? []), ...(recipe.ingredients ?? [])].filter(({ id }) => id !== -1);
+    const last = mc.getItemName(grid.at(-1).id);
+    const [inHand, ...others] = kept.filter(stack => stack.name === last);
+    if (inHand && spaceIn(others) >= inHand.count) return true;
+    const made = mc.getItemName(recipe.result.id);
+    return spaceIn(kept.filter(stack => stack.name === made)) >= recipe.result.count;
+}
+
+/**
  * Makes a crafting table in the inventory grid from planks the bot holds, if what is left after will still make
  * what the table is wanted for. recipes are the ones for that item which need a table.
  */
@@ -141,6 +169,10 @@ async function craftOwnTable(bot, recipes) {
         const enough = recipes.some(recipe => Object.entries(mc.ingredientsFromPrismarineRecipe(recipe))
             .every(([name, count]) => (have[name] ?? 0) - (table_needs[name] ?? 0) >= count));
         if (!enough) continue;
+        if (!hasRoomForCraft(bot, table_recipe)) {
+            log(bot, 'There is no room in the inventory for a crafting table.');
+            return false;
+        }
         try {
             reportSkillProgress(bot, 'Crafting a crafting table.');
             await withCraftProgress(bot, 'Crafting a crafting table', () => bot.craft(table_recipe, 1, null));
@@ -260,6 +292,9 @@ export async function craftRecipe(bot, itemName, num=1) {
     let crafted = 0;
     try {
         const oneAtATime = typeof bot._syncWindow === 'function';
+        const checkRoom = recipe => {
+            if (!hasRoomForCraft(bot, recipe)) throw new Error('there is no room in the inventory for it, so put something away or drop something first');
+        };
         for (const step of plan.crafts) {
             if (bot.interrupt_code) break;
             if (oneAtATime) {
@@ -267,6 +302,7 @@ export async function craftRecipe(bot, itemName, num=1) {
                 // craft before the server's replies to the last have arrived.
                 for (let i = 0; i < step.num; i++) {
                     if (bot.interrupt_code) break;
+                    checkRoom(recipes[step.recipe]);
                     reportSkillProgress(bot, `Crafting ${itemName} (${i + 1}/${step.num}).`);
                     await opening(bot, () => withCraftProgress(bot, `Crafting ${itemName} (${i + 1}/${step.num})`, () => bot.craft(recipes[step.recipe], 1, craftingTable)));
                     crafted++;
@@ -274,6 +310,7 @@ export async function craftRecipe(bot, itemName, num=1) {
                     if (i < step.num - 1) await syncInventory(bot);
                 }
             } else {
+                checkRoom(recipes[step.recipe]);
                 reportSkillProgress(bot, `Crafting ${step.num} ${itemName}.`);
                 await withCraftProgress(bot, `Crafting ${step.num} ${itemName}`, () => bot.craft(recipes[step.recipe], step.num, craftingTable));
                 crafted += step.num;
@@ -295,9 +332,9 @@ export async function craftRecipe(bot, itemName, num=1) {
     }
     if (plan.num < num) {
         const missing = plan.limitingResources.join(' and ');
-        log(bot, `Not enough ${missing} to craft ${num}, crafted ${plan.num}. You now have ${world.getInventoryCounts(bot)[itemName]} ${itemName}.`);
+        log(bot, `Not enough ${missing} to craft ${num}, crafted ${plan.num}. You now have ${world.getInventoryCounts(bot)[itemName] || 0} ${itemName}.`);
     }
-    else log(bot, `Successfully crafted ${itemName}, you now have ${world.getInventoryCounts(bot)[itemName]} ${itemName}.`);
+    else log(bot, `Successfully crafted ${itemName}, you now have ${world.getInventoryCounts(bot)[itemName] || 0} ${itemName}.`);
     if (placedTable) {
         await collectBlock(bot, 'crafting_table', 1);
     }
