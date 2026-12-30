@@ -35,6 +35,11 @@ Error: Param 'quantity' must be of type number.
 Invalid item type: oak_plank.
 ```
 
+A model that keeps giving commands that get it nowhere (the same one with the same
+result, the same few in a circle, or many that change nothing) is warned, and then its
+turn ends, also with `max_commands: -1`. The bot says that it is stuck, and waits to be
+told more.
+
 ## Finding the commands
 
 `!help` lists every command the bot has available, with a one-line description

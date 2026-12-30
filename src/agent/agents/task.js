@@ -5,7 +5,7 @@ import { asToolResult, toolResult, toolResultText } from '../tool_result.js';
 import { readByModel } from '../turn/result.js';
 import { ToolNarrator } from '../narration.js';
 import { parseObject, chatText, functionTool, validateArguments } from './structured.js';
-import { playerNarration, problemMessage } from '../user_messages.js';
+import { playerNarration, problemMessage, stallMessage } from '../user_messages.js';
 
 import { readFile } from 'node:fs/promises';
 import { parseBuildingSnapshot, buildingSnapshotSummary } from '../building_inspections.js';
@@ -172,12 +172,7 @@ export class TaskAgent {
                 if(loopWarning&&!stalled&&!handoff) history.push({role:'user',content:loopWarning});
                 await this.agent.history?.save();
                 if(handoff) return {...handoff,steps:step,usedTool,progressed:attemptProgressed};
-                if(stalled) {
-                    const message=stallKind==='no_progress'
-                        ?"I'm not making progress with this approach. Could you give me a smaller next step?"
-                        :"I'm stuck repeating the same step without making progress. Could you give me a smaller next step?";
-                    return {chat_response:message,steps:step,work_done:false,blocked:true,stalled:true,stallKind:stallKind||'stalled',progressed:attemptProgressed,usedTool};
-                }
+                if(stalled) return {chat_response:stallMessage(stallKind),steps:step,work_done:false,blocked:true,stalled:true,stallKind:stallKind||'stalled',progressed:attemptProgressed,usedTool};
                 if(executed>=callLimit) return {chat_response:"I'm having trouble finishing this. Could you give me a smaller next step?",steps:step,work_done:false,usedTool,progressed:attemptProgressed};
                 if(!calls.length) {
                     if(conversation) return {chat_response:visible,steps:step,work_done:true,usedTool,progressed:attemptProgressed};
