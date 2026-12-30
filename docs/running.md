@@ -23,6 +23,16 @@ With a token set, open `http://localhost:8080/?token=<your-token>` once; MindSer
 
 ![The MindServer page in a browser, listing the running agents](https://docs.mindcraft-ce.com/img/screenshots/mindserver.png)
 
+### Addresses it answers to
+
+MindServer accepts connections from its own page only, so that other websites open in your browser can't control your bots. Programs that aren't web pages connect as before.
+
+- **On the same computer,** open it as `localhost`, `127.0.0.1` or `[::1]`. Without a token it answers to no other name.
+- **From another computer,** with `MINDCRAFT_BIND_HOST` and a token, open it by the computer's name or address.
+- **Behind a reverse proxy,** set `MINDCRAFT_CONTROL_TOKEN`, also when the proxy runs on the same computer, and have the proxy pass on the `Host` header as the browser sent it, with its port. In nginx: `proxy_set_header Host $http_host;`.
+
+A refused connection is logged once, with both addresses.
+
 ## Docker
 
 If you enable `allow_insecure_coding`, run Mindcraft CE in a container to limit what generated code can reach. This is strongly recommended before connecting to remote servers, though it is not a complete guarantee.
