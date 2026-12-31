@@ -16,4 +16,6 @@ For a building containing multiple materials, `inspectBuilding` reads an inclusi
 
 The bot validates the requested properties against the server's block registry and reads the result back after placement. A mismatch or unloaded chunk is a failure, not a confirmed placement. Existing matching blocks need no change. In cheat mode, valid block states use `/setblock`. In normal mode, explicit `facing` and `half` are supported for stairs; other explicit properties are reported as unsupported. Reorienting an existing stair in normal mode may require breaking and replacing it, consuming an item and requiring a suitable support block. Neighboring blocks may affect stair shape.
 
+`!fillBlocks` takes states after the block's name, as in `oak_stairs[facing=north,half=top]`, whether or not `building_tools` is on. In normal mode it, too, can give only the `facing` and `half` of stairs, and refuses other states before it places anything.
+
 The inspection tools' descriptions steer the model away from using them on terrain; nothing enforces it. Whether the bot inspects and repairs its work is up to the model.

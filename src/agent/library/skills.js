@@ -9,6 +9,7 @@ import { holdHand } from '../hand.js';
 import { reportSkillProgress, withCraftProgress } from '../skill_progress.js';
 import { ask } from '../framework/index.js';
 import { SMELT_WAY } from './points.js';
+import { notByHand, stateValues, statesIn } from './block_states.js';
 export { reportSkillProgress };
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
@@ -468,7 +469,7 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
     /**
      * Fill a box with one block type. With cheats this is a single /fill, otherwise every block is placed by hand from the bottom layer up. Use "air" to clear a box.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
-     * @param {string} blockType, the type of block to fill with. In cheat mode it can include a block state, like "oak_stairs[facing=north]".
+     * @param {string} blockType, the type of block to fill with. It can include block states, like "oak_stairs[facing=north]". Outside cheat mode only the facing and half of stairs can be given.
      * @param {number} x1, the x coordinate of one corner of the box.
      * @param {number} y1, the y coordinate of one corner of the box.
      * @param {number} z1, the z coordinate of one corner of the box.
@@ -536,6 +537,22 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
         log(bot, `Cannot fill ${volume} blocks by hand, the limit is ${max_volume}. Fill a smaller box.`);
         return false;
     }
+    // The states in the type are kept by hand too, as /fill keeps them. Those that can't be are refused before a block
+    // is touched, and a block that stands there turned another way is not the one asked for.
+    const states = statesIn(blockType);
+    const wrong = Object.entries(states ?? {}).find(([key, value]) => !stateValues(bot.registry, block_name, key).includes(value));
+    if (!states || wrong) {
+        log(bot, `Cannot fill, ${wrong ? `${block_name} has no state ${wrong.join('=')}` : `${blockType} is not a block type with its states`}.`);
+        return false;
+    }
+    const unsettable = notByHand(block_name, states);
+    if (unsettable.length) {
+        log(bot, `Cannot fill, outside cheat mode only the facing and half of stairs can be given, not the ${unsettable.join(' and ')} of ${block_name}. Leave the states out to fill with ${block_name} as it comes.`);
+        return false;
+    }
+    const hasStates = Object.keys(states).length > 0;
+    const isThere = block => block?.name === block_name
+        && (!hasStates || Object.entries(states).every(([key, value]) => String(block.getProperties?.()[key]) === value));
     let placed = 0;
     let already = 0;
     let failed = [];
@@ -543,20 +560,20 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
         for (let x = min_x; x <= max_x; x++) {
             for (let z = min_z; z <= max_z; z++) {
                 if (bot.interrupt_code) return false;
-                const existing = queryBlock(bot, new Vec3(x, y, z));
-                if (existing && existing.name === block_name) {
+                if (isThere(queryBlock(bot, new Vec3(x, y, z)))) {
                     already++;
                     continue;
                 }
-                const success = await placeBlock(bot, block_name, x, y, z);
-                if (success) placed++;
-                else if (queryBlock(bot, new Vec3(x, y, z))?.name === block_name) already++; // something else placed it first
+                const success = await placeBlock(bot, block_name, x, y, z, 'bottom', false, states);
+                const now = queryBlock(bot, new Vec3(x, y, z));
+                if (success && (!hasStates || !now || isThere(now))) placed++;
+                else if (!success && isThere(now)) already++; // something else placed it first
                 else failed.push(`(${x}, ${y}, ${z})`);
             }
         }
     }
-    log(bot, `Filled ${placed} of ${volume} blocks with ${block_name}.`
-        + (already > 0 ? ` ${already} were already ${block_name}.` : '')
+    log(bot, `Filled ${placed} of ${volume} blocks with ${blockType}.`
+        + (already > 0 ? ` ${already} were already ${blockType}.` : '')
         + (failed.length > 0 ? ` Failed at ${failed.length} positions: ${failed.slice(0, 20).join(' ')}` : ''));
     return failed.length === 0;
 }
