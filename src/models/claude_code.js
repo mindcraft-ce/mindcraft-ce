@@ -107,9 +107,9 @@ export class ClaudeCode {
     async _respond(turns, systemMessage) {
         console.log(`Awaiting Claude Code response from ${this.model_name || 'the default model'}...`);
         try {
-            const res = await this._run(flatten(strictFormat(turns)), systemMessage);
+            const { text } = await this.send(flatten(strictFormat(turns)), systemMessage);
             console.log('Received.');
-            return withoutHostEmail(res, turns, systemMessage);
+            return withoutHostEmail(text, turns, systemMessage);
         } catch (err) {
             console.log(err.message);
             if (err.code === 'ENOENT') {
@@ -119,6 +119,12 @@ export class ClaudeCode {
             }
             return BRAIN_DISCONNECTED;
         }
+    }
+
+    // The one place a request goes out, so usage is counted here (usage.js), by the counts the CLI gives.
+    async send(content, systemMessage) {
+        const { result, usage } = await this._run(content, systemMessage);
+        return { text: result || '', usage }; // an empty response is treated as having nothing to say
     }
 
     async embed(text) {
@@ -209,7 +215,7 @@ export class ClaudeCode {
                     try { result = JSON.parse(line); } catch { /* not the result line */ }
                 }
                 if (result && !result.is_error) {
-                    resolve(result.result || ''); // an empty response is treated as having nothing to say
+                    resolve(result);
                 } else {
                     const reason = result?.result || result?.subtype || stderr.trim() || stdout.trim().slice(-500);
                     reject(new Error(`Claude Code failed (exit code ${code}): ${reason}`));

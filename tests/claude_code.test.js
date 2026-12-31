@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { selectAPI, createModel } from '../src/models/_model_map.js';
+import { UsageMeter } from '../src/models/usage.js';
 
 test('claude-code is discovered by its prefix and strips the provider from the model', () => {
     assert.deepEqual(selectAPI('claude-code/sonnet'), { model: 'sonnet', api: 'claude-code' });
@@ -151,16 +152,19 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
 });
 
 // Asks a CLI that answers with `reply`: what the provider hands on.
-async function answerOf(t, reply, turns = [{ role: 'user', content: 'Hi' }], system = 'SYSTEM', ask = 'sendRequest', ...more) {
+async function answerOf(t, reply, turns, system, ask, ...more) {
+    return await withFakeCLI(t, { is_error: false, result: reply }, model => model[ask ?? 'sendRequest'](turns ?? [{ role: 'user', content: 'Hi' }], system ?? 'SYSTEM', ...more));
+}
+async function withFakeCLI(t, result, use) {
     t.mock.method(console, 'log', () => {});
     const dir = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-claude-code-answer-'));
     const cliPath = path.join(dir, 'fake-claude');
     writeFileSync(cliPath, `#!/usr/bin/env node
 require('fs').readFileSync(0);
-console.log(${JSON.stringify(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: reply }))});
+console.log(${JSON.stringify(JSON.stringify({ type: 'result', subtype: 'success', ...result }))});
 `);
     chmodSync(cliPath, 0o755);
-    try { return await createModel(selectAPI({ model: 'claude-code/sonnet', params: { cli_path: cliPath } }))[ask](turns, system, ...more); }
+    try { return await use(createModel(selectAPI({ model: 'claude-code/sonnet', params: { cli_path: cliPath } }))); }
     finally { rmSync(dir, { recursive: true, force: true }); }
 }
 const posix = { skip: process.platform === 'win32' && 'fake CLI is a POSIX script' };
@@ -182,6 +186,28 @@ test('other uses of @ in an answer are left as they are', posix, async t => {
     for (const reply of ['@bob come here', 'Thanks @bob.smith!', 'me@home', 'Meet @ 100, 64, -20', '!say("/tp @p 0 64 0")', '/kill @e[type=minecraft:zombie,distance=..5]',
         'mineflayer@4.33.0 and vec3@0.1.10', '```js\n/** @param {number} n */\nconst mail = `${name}@${host}`;\n```', '', 'Nothing to report.'])
         assert.equal(await answerOf(t, reply), reply);
+});
+
+test('the tokens the CLI reports are counted, with what came from the cache and what was written to it', posix, async t => {
+    const meter = new UsageMeter({ tokens_per_hour: 10000 });
+    const usage = { input_tokens: 40, cache_read_input_tokens: 900, cache_creation_input_tokens: 60, output_tokens: 25 };
+    const ask = () => withFakeCLI(t, { is_error: false, result: 'Hello', usage, total_cost_usd: 0.5 }, model => {
+        meter.instrument(model);
+        return meter.run('brain', () => model.sendRequest([{ role: 'user', content: 'Hi' }], 'SYSTEM'));
+    });
+    assert.equal(await ask(), 'Hello');
+    const { calls, input, cached, written, output, cost, pricedCalls } = meter.byRole.brain;
+    assert.deepEqual({ calls, input, cached, written, output }, { calls: 1, input: 1000, cached: 900, written: 60, output: 25 });
+    assert.deepEqual({ cost, pricedCalls }, { cost: 0, pricedCalls: 0 }, 'what the plan would have cost by the token is no cost of the bot');
+    assert.equal(await ask(), 'Hello', 'a limit on tokens can be kept');
+    assert.equal(meter.snapshot().tokens_last_hour, 2050);
+});
+
+test('a request the CLI fails is counted as one request', posix, async t => {
+    const meter = new UsageMeter();
+    const answer = await withFakeCLI(t, { is_error: true, result: 'Overloaded' }, model => meter.instrument(model).sendRequest([{ role: 'user', content: 'Hi' }], 'SYSTEM'));
+    assert.equal(answer, 'My brain disconnected, try again.');
+    assert.equal(meter.calls, 1);
 });
 
 test('claude-code rejects unsafe model and effort values before spawning', () => {
