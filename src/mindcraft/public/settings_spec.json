@@ -6,31 +6,37 @@
     },
     "minecraft_version": {
         "type": "string",
+        "applies": "restart",
         "description": "The version of Minecraft to use. Set to 'auto' to automatically detect the version.",
         "default": "auto"
     },
     "host": {
         "type": "string",
+        "applies": "restart",
         "description": "The minecraft server host address to connect to",
         "default": "127.0.0.1"
     },
     "port": {
         "type": "number",
+        "applies": "restart",
         "description": "The minecraft server port to connect to. -1 for auto-detect.",
         "default": 55916
     },
     "mindserver_port": {
         "type": "number",
+        "applies": "app",
         "description": "Port for the MindServer that manages agents and hosts the UI.",
         "default": 8080
     },
     "auto_open_ui": {
         "type": "boolean",
+        "applies": "app",
         "description": "Open the MindServer UI in a browser on startup.",
         "default": false
     },
     "auth": {
         "type": "string",
+        "applies": "restart",
         "description": "The authentication method to use",
         "default": "offline",
         "options": [
@@ -40,6 +46,7 @@
     },
     "base_profile": {
         "type": "string",
+        "applies": "live",
         "description": "Allowed values: survival, assistant, creative, god_mode. Each has fine tuned settings for different game modes.",
         "default": "survival",
         "options": [
@@ -51,6 +58,7 @@
     },
     "profiles": {
         "type": "array",
+        "applies": "app",
         "description": "Profile files to load. Individual profiles override the base profile and settings.",
         "default": [
             "./andy.json"
@@ -58,6 +66,7 @@
     },
     "andy_data_sharing": {
         "type": "boolean",
+        "applies": "live",
         "label": "Share Andy requests for training",
         "description": "Allow Andy to keep this bot session's requests and replies for training. Requests without an Andy API key are always kept. With a key, Andy keeps requests you allow here or through your Andy account settings. Shared requests use less of your allowance.",
         "show_description": true,
@@ -65,71 +74,85 @@
     },
     "load_memory": {
         "type": "boolean",
+        "applies": "start",
         "description": "Whether to load bot's previous memory",
         "default": false
     },
     "init_message": {
         "type": "string",
+        "applies": "start",
         "description": "The initial message to send to the bot",
         "default": "Respond with hello world and your name"
     },
     "only_chat_with": {
         "type": "array",
+        "applies": "live",
         "description": "List of agents to only chat with. If empty, the bot will chat publicly",
         "default": []
     },
     "speak": {
         "type": "boolean",
+        "applies": "live",
         "description": "Whether to enable text-to-speech reading on the host machine",
         "default": false
     },
     "language": {
         "type": "string",
+        "applies": "live",
         "description": "The language to automatically translate to and from using google translate",
         "default": "en"
     },
     "allow_vision": {
         "type": "boolean",
+        "applies": "live",
         "description": "Give the bot a camera: the lookAtPlayer and lookAtPosition commands, whose pictures the vision model describes. Off while fair play limits sight.",
         "default": false
     },
     "building_tools": {
         "type": "boolean",
+        "applies": "live",
         "description": "Enable building inspections, explicit block-state placement and physical walking verification independently of native vision; profiles may override this.",
         "default": false
     },
     "native_vision": {
         "type": "boolean",
+        "applies": "live",
         "description": "Enable native vision tools when allow_vision is true; profiles may override this. When active, hides legacy lookAtPlayer and lookAtPosition in native tool calls. Requires a compatible model for native image input.",
         "default": false
     },
     "max_context_building_inspections": {
         "type": "number",
+        "applies": "live",
         "description": "Full recent building inspections attached per active tool request (integer 0-20); profiles can override this.",
         "default": 2
     },
     "max_context_images": {
         "type": "number",
+        "applies": "live",
         "description": "Maximum recent images in a native tool conversation (0-8); also controls screenshot retention when native vision is enabled. Profiles can override this.",
         "default": 4
     },
     "vision_image_width": {
         "type": "number",
+        "applies": "live",
         "description": "Screenshot width in pixels (128-1600); profiles can override this.",
         "default": 800
     },
     "vision_image_height": {
         "type": "number",
+        "applies": "live",
         "description": "Screenshot height in pixels (128-1024); profiles can override this.",
         "default": 512
     },
     "vision_image_quality": {
         "type": "number",
+        "applies": "live",
         "description": "Screenshot JPEG quality (1-100); profiles can override this.",
         "default": 85
     },
     "fair_play": {
         "type": "string",
+        "applies": "live",
         "default": "off",
         "options": [
             "strict",
@@ -140,66 +163,79 @@
     },
     "fair_play_custom": {
         "type": "object",
+        "applies": "live",
         "default": {},
         "description": "With fair_play set to custom: the rules to loosen, for example {\"ores_through_walls\": true}. The full list is in docs/fair-play.md."
     },
     "world_memory": {
         "type": "boolean",
+        "applies": "live",
         "default": false,
         "description": "World memory: the bot remembers every block it has seen, chests and their contents, and places, and notices when a place has changed. Adds !recall, !places and !namePlace. Works with fair play on or off, and records only what was in view either way. See docs/world-memory.md."
     },
     "smelting": {
         "type": "boolean",
+        "applies": "live",
         "default": false,
         "description": "Smelting: !smeltItem finds a furnace that isn't in use (or places the bot's own), loads it with the fuel it needs, shuts it and comes back for what is done. Adds !loadFurnace, !collectFurnace and !furnaces. Works with fair play on or off. See docs/smelting.md."
     },
     "extra_modules": {
         "type": "array",
+        "applies": "restart",
         "description": "Modules of your own, by name, from the extra_modules folder (names only, never paths; see docs/framework.md)",
         "default": []
     },
     "blocked_actions": {
         "type": "array",
+        "applies": "live",
         "description": "List of actions that are blocked",
         "default": []
     },
     "relevant_docs_count": {
         "type": "number",
+        "applies": "live",
         "description": "Number of relevant function documents to include in the prompt for LLM code writing",
         "default": 5
     },
     "max_messages": {
         "type": "number",
+        "applies": "live",
         "description": "Maximum number of recent messages to keep in context for LLM",
         "default": 15
     },
     "max_memory_chars": {
         "type": "number",
+        "applies": "live",
         "description": "Length the agent is asked to keep its memory summary under. A summary is cut off at 1.5 times this",
         "default": 4000
     },
     "num_examples": {
         "type": "number",
+        "applies": "live",
         "description": "Number of examples to select to help prompt better LLM responses",
         "default": 2
     },
     "max_commands": {
         "type": "number",
+        "applies": "live",
         "description": "Maximum number of commands allowed in consecutive responses. -1 for no limit",
         "default": -1
     },
     "narrate_behavior": {
         "type": "boolean",
+        "applies": "live",
         "description": "Whether to openly chat automatic behavior like 'Picking up item!'",
         "default": true
     },
     "log_all_prompts": {
         "type": "boolean",
+        "applies": "live",
         "description": "Whether to log all prompts to file. Can be very verbose.",
         "default": false
     },
     "log_level": {
         "type": "string",
+        "applies": "live",
         "description": "Minimum log level for all modules.",
         "default": "info",
         "options": [
@@ -212,11 +248,13 @@
     },
     "log_module_levels": {
         "type": "object",
+        "applies": "live",
         "description": "Per-module log level overrides, keyed by module name.",
         "default": {}
     },
     "show_command_syntax": {
         "type": "string",
+        "applies": "live",
         "description": "Whether to show \"full\" command syntax, \"shortened\" command syntax, or \"none\"",
         "default": "full",
         "options": [
@@ -227,91 +265,121 @@
     },
     "chat_ingame": {
         "type": "boolean",
+        "applies": "live",
         "description": "Whether to show bot's chat messages in game chat",
         "default": true
     },
     "chat_bot_messages": {
         "type": "boolean",
+        "applies": "live",
         "description": "Whether to publicly chat messages to and from other bots",
         "default": true
     },
     "max_ingame_chat_chars": {
         "type": "number",
+        "applies": "live",
         "description": "Longest message a bot says in game chat, in characters; longer ones are cut short. Servers split chat into 256 character messages and kick for sending many at once. -1 for no limit.",
         "default": 1000
     },
     "render_bot_view": {
         "type": "boolean",
+        "applies": "live",
         "description": "Whether to render bot view for user observation. Does not give bot vision.",
+        "default": false
+    },
+    "live_log": {
+        "type": "boolean",
+        "applies": "live",
+        "description": "Live log: the bot's card shows what it does as it happens: the tools its models call and what came of them, what was said to it and what it said. See docs/mindserver-page.md",
+        "default": true
+    },
+    "pause_before_tools": {
+        "type": "boolean",
+        "applies": "start",
+        "description": "Start with the pause before each tool call on: each call waits for you to run, skip or change it on the bot's card, while the page is open. The switch is in the card's Activity section",
         "default": false
     },
     "allow_insecure_coding": {
         "type": "boolean",
+        "applies": "live",
         "description": "Whether to allow newAction command that let's LLM write/run code on host computer. Despite sandboxxing, it is potentially insecure.",
         "default": false
     },
     "code_timeout_mins": {
         "type": "number",
+        "applies": "live",
         "description": "Number of minutes to allow code execution. -1 for no timeout",
         "default": 10
     },
     "block_place_delay": {
         "type": "number",
+        "applies": "live",
         "description": "Delay in milliseconds between block placements when using native actions.",
         "default": 0
     },
     "restrict_to_inventory": {
         "type": "boolean",
+        "applies": "live",
         "description": "In cheat or creative mode, place only blocks the bot carries, as in survival, instead of making them out of nothing.",
         "default": false
     },
     "listen_cooldown": {
         "type": "number",
+        "applies": "live",
         "description": "Milliseconds to wait after a player's message before answering, so that several messages sent in a row are answered together. 0 answers each at once.",
         "default": 1000
     },
     "bot_view_distance": {
         "type": "number",
+        "applies": "live",
         "description": "Chunks around the bot that it asks the server for. The server's own view distance caps it. 0 for the default, 12.",
         "default": 8
     },
     "spawn_timeout": {
         "type": "number",
+        "applies": "start",
         "description": "Number of seconds allowed for the bot to spawn before throwing an error. Increase when spawning takes a while.",
         "default": 30
     },
     "use_function_calling": {
         "type": "boolean",
+        "applies": "restart",
         "default": true,
         "description": "Use native function calls. Turn off explicitly for legacy text commands."
     },
     "use_brain_agent": {
         "type": "boolean",
+        "applies": "restart",
         "default": false,
         "description": "Use Brain supervision with a Task executor and optional RP voice."
     },
     "use_rp_agent": {
         "type": "boolean",
+        "applies": "live",
         "default": true,
         "description": "Use RP to voice Brain replies; action narration is delivered directly."
     },
     "brain_model": {
         "type": "string",
+        "applies": "live",
         "default": "",
         "description": "Brain provider/model override; empty uses the profile's main model."
     },
     "task_model": {
         "type": "string",
+        "applies": "live",
         "default": "",
         "description": "Task provider/model override; empty uses the profile's main model."
     },
     "rp_model": {
         "type": "string",
+        "applies": "live",
         "default": "",
         "description": "RP provider/model override; empty uses the profile's main model."
     },
     "prompt_format": {
         "type": "string",
+        "applies": "live",
         "default": "auto",
         "options": [
             "auto",
@@ -321,36 +389,43 @@
     },
     "world_id": {
         "type": "string",
+        "applies": "restart",
         "default": "",
         "description": "Optional world identity override for servers that reuse an address with hidden world identity."
     },
     "brain_check_in_seconds": {
         "type": "number",
+        "applies": "live",
         "default": 60,
         "description": "Seconds between supervision checks during active work; zero disables timed checks."
     },
     "request_timeout_seconds": {
         "type": "number",
+        "applies": "live",
         "default": 120,
         "description": "Maximum duration of a native model request."
     },
     "agent_max_steps": {
         "type": "number",
+        "applies": "live",
         "default": 50,
         "description": "Maximum model turns for a task."
     },
     "agent_max_tool_calls": {
         "type": "number",
+        "applies": "live",
         "default": 80,
         "description": "Maximum tool calls for a task."
     },
     "max_tool_calls_per_response": {
         "type": "number",
+        "applies": "live",
         "default": 12,
         "description": "Maximum calls executed from a single response."
     },
     "tool_narration": {
         "type": "string",
+        "applies": "live",
         "default": "periodic",
         "options": [
             "all",
@@ -361,16 +436,19 @@
     },
     "tool_narration_every": {
         "type": "number",
+        "applies": "live",
         "default": 3,
         "description": "Completed tool calls per periodic update; used only in periodic mode."
     },
     "tool_narration_max_silence_seconds": {
         "type": "number",
+        "applies": "live",
         "default": 30,
         "description": "Maximum silence during active work in periodic mode."
     },
     "model_selection": {
         "type": "object",
+        "applies": "live",
         "default": {
             "enabled": false,
             "default_task_model": "",
@@ -380,6 +458,7 @@
     },
     "decisions": {
         "type": "object",
+        "applies": "live",
         "default": {
             "enabled": false,
             "provider": "openrouter",
@@ -395,6 +474,7 @@
     },
     "usage_budget": {
         "type": "object",
+        "applies": "live",
         "default": {
             "usd_per_session": null,
             "usd_per_day": null,
@@ -404,11 +484,13 @@
     },
     "model_pricing": {
         "type": "object",
+        "applies": "live",
         "default": {},
         "description": "Optional input_per_million, output_per_million, cached_input_per_million, cache_write_per_million USD pricing when usage has no cost."
     },
     "prompt_caching": {
         "type": "string",
+        "applies": "live",
         "default": "5m",
         "options": [
             "5m",
@@ -419,31 +501,37 @@
     },
     "cartography_enabled": {
         "type": "boolean",
+        "applies": "live",
         "default": false,
         "description": "Enable the optional Cartography map service and its terrain tools."
     },
     "cartography_service_url": {
         "type": "string",
+        "applies": "live",
         "default": "",
         "description": "Cartography service base URL. Empty uses CARTOGRAPHY_SERVICE_URL, then http://127.0.0.1:8090."
     },
     "cartography_token": {
         "type": "string",
+        "applies": "live",
         "default": "",
         "description": "Bearer token for the Cartography service, when it requires one."
     },
     "topography_perception": {
         "type": "boolean",
+        "applies": "live",
         "default": true,
         "description": "Add the TOPOGRAPHY terrain block to prompts while Cartography is enabled."
     },
     "topography_seen_only": {
         "type": "boolean",
+        "applies": "live",
         "default": true,
         "description": "Send the service the chunks this bot has loaded so unseen ground stays unexplored."
     },
     "topography_feed": {
         "type": "string",
+        "applies": "live",
         "default": "bot",
         "description": "Chunk feed mode: bot forwards loaded chunks, off disables the feed.",
         "options": [
@@ -453,41 +541,49 @@
     },
     "topography_debug": {
         "type": "boolean",
+        "applies": "live",
         "default": false,
         "description": "Log Cartography request timing and failures."
     },
     "topography_far_line": {
         "type": "boolean",
+        "applies": "live",
         "default": true,
         "description": "Include the far-features line from previously seen ground in the TOPOGRAPHY block."
     },
     "topography_routing": {
         "type": "boolean",
+        "applies": "live",
         "default": true,
         "description": "Route far !goToCoordinates and !goToRememberedPlace targets over the map. Only applies when cartography_enabled is on."
     },
     "topography_handback": {
         "type": "object",
+        "applies": "live",
         "default": {},
         "description": "Overrides for the limits at which a routed trip hands back to the model, keyed as HANDBACK in route_travel.js (for example lowHealth, lowFood, playerNear, nightLongTrip). A number replaces the default; null or false turns that check off. Unknown keys are ignored."
     },
     "topography_max_chars": {
         "type": "number",
+        "applies": "live",
         "default": 1200,
         "description": "Maximum characters for the TOPOGRAPHY prompt block."
     },
     "topography_render_chunks": {
         "type": "number",
+        "applies": "live",
         "default": 16,
         "description": "Width in chunks of the TOPOGRAPHY window."
     },
     "topography_perception_materials": {
         "type": "boolean",
+        "applies": "live",
         "default": false,
         "description": "Ask the service for material composition in perception responses."
     },
     "topography_perception_timeout_ms": {
         "type": "number",
+        "applies": "live",
         "default": 1500,
         "description": "Timeout in milliseconds for one perception request."
     }

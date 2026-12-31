@@ -4,8 +4,6 @@ import { readFileSync } from 'node:fs';
 import { AgentProcess, buildAgentArgs } from '../src/process/agent_process.js';
 import * as mindcraft from '../src/mindcraft/mindcraft.js';
 import { speechEnvironment } from '../src/agent/speak.js';
-import { addBrowserViewer } from '../src/agent/vision/browser_viewer.js';
-import settings from '../src/agent/settings.js';
 
 const indexHtml = readFileSync(new URL('../src/mindcraft/public/index.html', import.meta.url), 'utf8');
 
@@ -82,33 +80,6 @@ test('speech subprocess environment strips MindServer tokens and provider keys b
     assert.equal(env.PATH, '/usr/bin');
     for (const key of ['MINDCRAFT_AGENT_TOKEN', 'MINDCRAFT_CONTROL_TOKEN', 'OPENAI_API_KEY', 'ANDY_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
         assert.equal(Object.hasOwn(env, key), false, key);
-    }
-});
-
-test('optional browser viewer reports failures and successes instead of silently advertising a dead port', () => {
-    const saved = settings.render_bot_view;
-    settings.render_bot_view = true;
-    try {
-        const reports = [];
-        const missing = Object.assign(new Error("Cannot find module 'prismarine-viewer'"), { code: 'MODULE_NOT_FOUND' });
-        const failed = addBrowserViewer({}, 0, {
-            loadViewer: () => { throw missing; },
-            report: status => reports.push(status),
-        });
-        assert.equal(failed.available, false);
-        assert.equal(reports.at(-1).available, false);
-        assert.match(reports.at(-1).error, /prismarine-viewer|not installed/i);
-
-        let started = false;
-        const ok = addBrowserViewer({}, 1, {
-            loadViewer: () => ({ mineflayer: (_bot, options) => { started = options.port === 3001; } }),
-            report: status => reports.push(status),
-        });
-        assert.equal(ok.available, true);
-        assert.equal(started, true);
-        assert.equal(reports.at(-1).available, true);
-    } finally {
-        settings.render_bot_view = saved;
     }
 });
 

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as skills from './library/skills.js';
 import * as world from './library/world.js';
 import * as mc from '../utils/mcdata.js';
@@ -6,6 +7,7 @@ import convoManager from './conversation.js';
 import { actOnCombat, TRAVEL } from './combat.js';
 import { worldQueries } from './library/world_queries.js';
 import { selfPrompterOf } from './self_prompting/points.js';
+import { Facts } from '../utils/facts.js';
 
 // What modes say goes to game chat at most once every 2 seconds, and the same line at most once every
 // 30 seconds. Modes update every 300 ms and a reflex that keeps failing fires again on each update, while
@@ -17,8 +19,33 @@ const narrationByAgent = new WeakMap();
 // Decision-relevant local block probes go through world.js's provider, so fair play's sight rules apply.
 const localBlock = (bot, pos) => worldQueries(bot).believedAt(bot, pos);
 
+// What the modes say, told as `said` ({ message }) facts (src/utils/facts.js) to whoever listens, in the order said.
+// Held here and not on the modes, which the model's code can reach.
+const sayings = new WeakMap();
+
+/**
+ * Where an agent's modes tell what they say.
+ * @param {object} modes - the agent's modes (`bot.modes`)
+ * @returns {Facts}
+ */
+export function modeSayingsOf(modes) {
+    let facts = sayings.get(modes);
+    if (!facts) sayings.set(modes, facts = new Facts());
+    return facts;
+}
+
+// The turn a mode is having: its `update`, and the action that starts in it, to its end.
+const turns = new AsyncLocalStorage();
+/** Runs `fn` as a turn of a mode's. */
+export const inTurnOf = (mode, fn) => turns.run({ mode, spoke: false }, fn);
+/** The mode's turn that the code running now is part of, as `{ mode, spoke }` (whether it said something in it), or null. */
+export const turnOfMode = () => turns.getStore() ?? null;
+
 export function say(agent, message) {
+    const turn = turnOfMode();
+    if (turn) turn.spoke = true;
     agent.bot.modes.behavior_log += message + '\n';
+    modeSayingsOf(agent.bot.modes).tell('said', { message });
     agent.bot._last_say = message;
     if (agent.shut_up || !settings.narrate_behavior) return;
     const now = Date.now();
@@ -635,7 +662,7 @@ class ModeController {
             if (mode.on && !mode.paused && !mode.active && (_agent.isIdle() || interruptible)) {
                 // a mode that throws is passed over this time: the ones after it still run
                 try {
-                    await mode.update(_agent);
+                    await inTurnOf(mode.name, () => mode.update(_agent));
                 } catch (err) {
                     console.error(`Error in mode ${mode.name}:`, err);
                 }
@@ -668,13 +695,19 @@ class ModeController {
     }
 }
 
+/**
+ * In cheat or creative mode the bot can place blocks it doesn't have. With restrict_to_inventory it places
+ * only what it carries, as in survival. A profile can set it for one bot.
+ */
+export function limitToInventory(agent) {
+    agent.bot.restrict_to_inventory = Boolean(agent.prompter.profile?.restrict_to_inventory ?? settings.restrict_to_inventory ?? false);
+}
+
 export function initModes(agent) {
     _agent = agent;
     // the mode controller is added to the bot object so it is accessible from anywhere the bot is used
     agent.bot.modes = new ModeController();
-    // In cheat or creative mode the bot can place blocks it doesn't have. With restrict_to_inventory it places
-    // only what it carries, as in survival. A profile can set it for one bot.
-    agent.bot.restrict_to_inventory = Boolean(agent.prompter.profile?.restrict_to_inventory ?? settings.restrict_to_inventory ?? false);
+    limitToInventory(agent);
     let modes_json = agent.prompter.getInitModes();
     if (modes_json) {
         agent.bot.modes.loadJson(modes_json);

@@ -5,13 +5,13 @@ import { initModes } from './modes.js';
 import { initBot } from '../utils/mcdata.js';
 import { escapeSpawnWater } from '../utils/spawn_safety.js';
 import { containsCommand, wordsBeforeCommand, commandExists, executeCommand, truncCommandMessage, isAction, unblockableAmong } from './commands/index.js';
+import { carryOutCommand } from './commands/tool_call.js';
 import { ActionManager } from './action_manager.js';
 import { MemoryBank } from './memory_bank.js';
 import { selfPrompterOf } from './self_prompting/points.js';
 import convoManager from './conversation.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
 import { keepChatPiecesPlain } from '../utils/text.js';
-import { addBrowserViewer } from './vision/browser_viewer.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
 import { isFailureReply } from '../models/failure_replies.js';
@@ -25,8 +25,10 @@ import { log, validateNameFormat, handleDisconnection } from './connection_handl
 import { SERVER_AWAY } from '../process/exit_codes.js';
 import { pushPositionIfMoved } from './topography/service.js';
 import { Feed } from './topography/feed.js';
+import { LiveSettings } from './live_settings.js';
 import { listModules, startModules, endModules, endModulesNow } from './modules.js';
 import { readByModel } from './turn/result.js';
+import { offerMessage, sayReply, takeTurn } from './turn/message.js';
 import { nameAtStart } from '../utils/names.js';
 
 /** The chat command that applies a profile's skin, or null when the profile doesn't set one. */
@@ -71,6 +73,7 @@ export class Agent {
 
         // Initialize components
         this.actions = new ActionManager(this);
+        this.liveSettings = new LiveSettings(this); // before the prompter fills the profile in with its defaults
         this.prompter = new Prompter(this, settings.profile);
         this.name = (this.prompter.getName() || '').trim();
         console.log(`Initializing agent ${this.name}...`);
@@ -97,10 +100,7 @@ export class Agent {
         if (load_mem) {
             save_data = this.history.load();
         }
-        this.blocked_actions = settings.blocked_actions || [];
-        // The commands are read through this list from here on (commands/index.js), so it holds for a command a
-        // module adds later as well.
-        for (const name of unblockableAmong(this.blocked_actions)) console.warn(`Command ${name} is unblockable`);
+        this.takeBlockedActions();
 
         // The modules are read before the bot is made: they are set up in the same tick as it, before its plugins load.
         const modules = await listModules();
@@ -109,10 +109,7 @@ export class Agent {
         this.bot = initBot(this.name);
         this.bot.on('mining_progress', ({message}) => this.actions.reportProgress(message));
         this.actions.attachSkillProgress(this.bot);
-        // The feed owns the chunk events and the seen ledger (see topography/feed.js).
-        this.feed = new Feed(this, { source: this.feedSource });
-        this.seen = this.feed.seen;
-        try { this.feed.attach(this.bot); } catch (e) { console.warn('[topography] chunk feed:', e?.message || e); }
+        this.startFeed();
         
         // Bind events
         this.bot.once('kicked', (reason) => this.onDisconnect('Kicked', reason));
@@ -134,7 +131,7 @@ export class Agent {
 
         this.bot.on('login', () => {
             console.log(this.name, 'logged in!');
-            this.joined = true;
+            this.joined = true; // the server takes the bot's client settings from here on (live_settings.js)
             serverProxy.login();
             
             // Set skin for profile, requires Fabric Tailor. (https://modrinth.com/mod/fabrictailor)
@@ -148,7 +145,7 @@ export class Agent {
             const msg = `Bot has not spawned after ${spawnTimeoutDuration} seconds. Exiting.`;
             log(this.name, msg);
             // a server that was asked and has let nobody in by now is away
-            this.exit(!this.joined && this.bot._client?.socket ? SERVER_AWAY : 1);
+            this.exit(!this.joined && this.bot._client?.socket ? SERVER_AWAY : 1, msg);
         }, spawnTimeoutDuration * 1000);
         // A bot can spawn underwater and be stuck or drowning before it does anything.
         // Recover during spawn only, so intentional underwater movement later is not interrupted.
@@ -167,7 +164,6 @@ export class Agent {
                 await this.spawnSettled;
                 // From here on the session's history is worth saving if the connection drops.
                 this.spawned = true;
-                addBrowserViewer(this.bot, count_id);
 
                 // wait for a bit so stats are not undefined
                 await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -180,9 +176,26 @@ export class Agent {
 
             } catch (error) {
                 console.error('Error in spawn event:', error);
-                this.exit(0);
+                this.exit(0, `Error in spawn event: ${error?.message || error}`);
             }
         });
+    }
+
+    /** The commands the agent is not to have, as the settings say now. */
+    takeBlockedActions() {
+        this.blocked_actions = settings.blocked_actions || [];
+        // The commands are read through this list from here on (commands/index.js), so it holds for a command a
+        // module adds later as well.
+        for (const name of unblockableAmong(this.blocked_actions)) console.warn(`Command ${name} is unblockable`);
+    }
+
+    /** Feeds the map from now on, by the settings as they are, in place of the feed there was. */
+    startFeed() {
+        this.feed?.stop();
+        // The feed owns the chunk events and the seen ledger (see topography/feed.js).
+        this.feed = new Feed(this, { source: this.feedSource });
+        this.seen = this.feed.seen;
+        try { this.feed.attach(this.bot); } catch (e) { console.warn('[topography] chunk feed:', e?.message || e); }
     }
 
     async _setupEventHandlers(save_data, init_message, note=null) {
@@ -303,7 +316,13 @@ export class Agent {
             console.warn('Received empty message from', source);
             return false;
         }
+        if (await offerMessage(this, source, message)) return true;
+        return await this._handleMessage(source, message, max_responses, onResult, legacyStopGeneration, selfPrompter);
+    }
 
+    /** handleMessage once no module has taken the message, which was offered where it came in. */
+    async _handleMessage(source, message, max_responses=null, onResult=null, legacyStopGeneration=this.legacyStopGeneration,
+        selfPrompter=selfPrompterOf(this)) {
         const self_prompt = source === 'system' || source === this.name;
         const from_other_bot = convoManager.isOtherAgent(source);
 
@@ -346,7 +365,7 @@ export class Agent {
 
     /**
      * Prompts the model to answer source's message, which is already in history, and carries out the commands
-     * it gives.
+     * it gives. It is the agent's turn at the message (TURN, turn/points.js), which the modules stand round.
      * @param {number|null} max_responses - how many model turns it may take; null for settings.max_commands.
      * @param {number} legacyStopGeneration - legacyStopGeneration when the message came in; a stop since then
      * ends the answer.
@@ -355,8 +374,13 @@ export class Agent {
      * through the one that began it, which the slot no longer answers with once the module is off the agent.
      * @returns {Promise<boolean>} whether the model used a command.
      */
-    async answerMessage(source, message, max_responses=null, legacyStopGeneration=this.legacyStopGeneration, onResult=null,
+    answerMessage(source, message, max_responses=null, legacyStopGeneration=this.legacyStopGeneration, onResult=null,
         selfPrompter=selfPrompterOf(this)) {
+        this._answerTurn ??= (...args) => this._answerMessage(...args);
+        return takeTurn(this, this._answerTurn, source, message, max_responses, legacyStopGeneration, onResult, selfPrompter);
+    }
+
+    async _answerMessage(source, message, max_responses, legacyStopGeneration, onResult, selfPrompter) {
         let used_command = false;
         if (max_responses === null) {
             max_responses = settings.max_commands === -1 ? Infinity : settings.max_commands;
@@ -456,7 +480,7 @@ export class Agent {
                     this.legacyStoppedBefore = Math.max(this.legacyStoppedBefore, turn);
                 }
                 just_stopped = command_name === '!stop';
-                let execute_res = await executeCommand(this, res);
+                let execute_res = await carryOutCommand(this, command_name, res, ended);
 
                 console.log('Agent executed:', command_name, 'and got:', execute_res);
                 used_command = true;
@@ -500,14 +524,20 @@ export class Agent {
     }
 
     /**
-     * Runs one command for a player or the MindServer page without asking the model.
+     * Runs one command for a player or the MindServer page without asking the model. It is the agent's turn (TURN,
+     * turn/points.js), for whoever gave it.
      * @param {string} source - who gave it.
      * @param {string} commandName - the command's name, with its '!'.
      * @param {() => Promise<any>} run - runs the command and returns what it reported.
      * @param {string|null} message - what was typed, for a newAction's prompt context.
      * @returns {Promise<any>} what the command reported.
      */
-    async runUserCommand(source, commandName, run, message = null) {
+    runUserCommand(source, commandName, run, message = null) {
+        this._commandTurn ??= (...args) => this._runUserCommand(...args);
+        return takeTurn(this, this._commandTurn, source, commandName, run, message);
+    }
+
+    async _runUserCommand(source, commandName, run, message) {
         this.cancelWaitingAnswer();
         if (commandName === '!stop') this.agentSystem?.hold();
         else if (['!restart', '!clearChat'].includes(commandName)) this.agentSystem?.cancelTask();
@@ -550,23 +580,42 @@ export class Agent {
         return convoManager.isOtherAgent(to_player) && convoManager.inConversation(to_player) ? to_player : null;
     }
 
-    async routeResponse(to_player, message) {
-        if (this.shut_up) return;
+    /**
+     * Says an answer to whoever it is for: to another bot's conversation when one is going on, else in open chat.
+     * It goes out through REPLY (turn/points.js), which the modules stand round.
+     * @returns {Promise<'chat'|'bot'|null>} where the words went; null when the bot is to be quiet
+     */
+    routeResponse(to_player, message) {
+        this._routeReply ??= (...args) => this._routeResponse(...args);
+        return sayReply(this, this._routeReply, to_player, message);
+    }
+
+    async _routeResponse(to_player, message) {
+        if (this.shut_up) return null;
         const bot = this.botListening(to_player);
         if (bot) {
             // if we're in an ongoing conversation with the other bot, send the response to it
             convoManager.sendToBot(bot, message);
+            return 'bot';
         }
-        else {
-            // otherwise, use open chat
-            this.openChat(message);
-            // note that to_player could be another bot, but if we get here the conversation has ended
-        }
+        // otherwise, use open chat
+        // note that to_player could be another bot, but if we get here the conversation has ended
+        this._openChat(message);
+        return 'chat';
     }
 
-    // Says something in open chat. Most callers do not wait for it, so a failure (the translation, or a chat the
+    /**
+     * Says words in open chat, to no one in particular, through REPLY (turn/points.js).
+     * @returns {Promise<'chat'|null>}
+     */
+    openChat(message) {
+        this._openReply ??= async (_to, words) => { await this._openChat(words); return 'chat'; };
+        return sayReply(this, this._openReply, null, message);
+    }
+
+    // Most callers do not wait for it, so a failure (the translation, or a chat the
     // connection can't take) is logged here and never rejects: a message that was not said stops nothing else.
-    async openChat(message) {
+    async _openChat(message) {
         try {
             await this._sendOpenChat(message);
         } catch (error) {
@@ -608,7 +657,8 @@ export class Agent {
 
     /**
      * The one way in for what players say: in-game chat, whispers, and chat sent from the MindServer page.
-     * Each message passes here once, in the order it was said. Chat goes into history at once, and the
+     * Each message passes here once, in the order it was said, and is offered to the modules first (MESSAGE,
+     * turn/points.js): one may take it, and it goes no further. Other chat goes into history at once, and the
      * listen_cooldown only decides when the model answers: settings.listen_cooldown milliseconds after the
      * first message, once, for everything said in that time. A typed !command runs at once, and so does a plain
      * "stop" on native tools, which needs no model. A command from a player or the MindServer page cancels an
@@ -618,14 +668,20 @@ export class Agent {
      * @returns {Promise<any>} settles once the message is handled; for a command, once it has run.
      */
     async receiveMessage(source, message) {
-        // Translating can take a while; the chain makes each message wait for the one said before it.
-        const translated = this.intake.then(() => handleEnglishTranslation(message));
-        this.intake = translated.catch(() => {});
-        message = await translated;
+        // Translating, and the modules' look at it, can take a while; the chain makes each message wait for the
+        // one said before it.
+        const offered = this.intake.then(async () => {
+            const text = await handleEnglishTranslation(message);
+            return { text, taken: await offerMessage(this, source, text) };
+        });
+        this.intake = offered.catch(() => {});
+        const { text, taken } = await offered;
+        if (taken) return true;
+        message = text;
 
         if (containsCommand(message, this)) {
             this.cancelWaitingAnswer();
-            return await this.handleMessage(source, message);
+            return await this._handleMessage(source, message);
         }
         console.log('received message from', source, ':', message);
         this.storeMessage(source, message);
@@ -813,12 +869,13 @@ export class Agent {
                 console.error(`[onDisconnect] ${this.name}: failed to save before exiting`, error?.message || error);
             }
         }
-        return this.exit(!this.joined && !isFatal ? SERVER_AWAY : 1);
+        return this.exit(!this.joined && !isFatal ? SERVER_AWAY : 1, msg);
     }
 
     // Ends the process, once the modules have done what they must first (saving their files), which is waited
-    // for up to a deadline. The first call decides the exit code; a later one waits for the same exit.
-    exit(code = 1) {
+    // for up to a deadline. The first call decides the exit code and the reason the modules are
+    // told; a later one waits for the same exit.
+    exit(code = 1, reason = null) {
         if (this._exiting) return this._exiting;
         // Held before anything is stopped or ended: a module that reaches the exit again from its own end (through
         // cleanKill, say) waits for this one, and its exit code does not get in first.
@@ -830,7 +887,7 @@ export class Agent {
             this.actions?.cancelResume?.();
             this.actions?.stop?.()?.catch?.(() => {});
         } catch (error) { console.error(`[exit] ${this.name}: could not stop the action running`, error?.message || error); }
-        begun(endModules(this)
+        begun(endModules(this, { reason })
             .catch(error => console.error(`[exit] ${this.name}: the modules did not end cleanly`, error?.message || error))
             .then(() => process.exit(code)));
         return this._exiting;
@@ -849,7 +906,7 @@ export class Agent {
     // crashed and started again. A bot that never spawned has no history to save, and only its modules end.
     exitOnStopSignals(proc = process) {
         for (const signal of ['SIGINT', 'SIGTERM']) {
-            proc.once(signal, () => (this.spawned ? this.cleanKill(`Stopped (${signal}).`, 0) : this.exit(0)));
+            proc.once(signal, () => (this.spawned ? this.cleanKill(`Stopped (${signal}).`, 0) : this.exit(0, `Stopped (${signal}).`)));
         }
     }
 
@@ -869,6 +926,6 @@ export class Agent {
         }
         // Runs the save now, so the file is written before the exit starts; a failed one does not stop the exit.
         fireAndForget(() => this.history.save(), 'Failed to save history');
-        return this.exit(code);
+        return this.exit(code, msg);
     }
 }

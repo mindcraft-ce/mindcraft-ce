@@ -64,16 +64,18 @@ class MindServerProxy {
         // conversation.js, full_state.js and the commands pull in runtime modules that
         // read settings at module initialization time. Delay their import chains until
         // after the settings handshake has populated the child-process settings objects.
-        const [{ default: convoManager }, { getFullState }, commands, tools] = await Promise.all([
+        const [{ default: convoManager }, { getFullState }, commands, tools, page] = await Promise.all([
             import('./conversation.js'),
             import('./library/full_state.js'),
             import('./commands/index.js'),
             import('./commands/tool_registry.js'),
+            import('./page/points.js'),
         ]);
         this.convoManager = convoManager;
         this.getFullState = getFullState;
         this.commands = commands;
         this.tools = tools;
+        this.page = page;
 
         this._registerSocketHandlers();
         this.connected = true;
@@ -108,6 +110,23 @@ class MindServerProxy {
             console.log(`Restarting agent: ${agentName}`);
             this.agent?.cleanKill();
         });
+
+        // settings changed on the page, to be taken up without a restart (live_settings.js): all of them as they are to
+        // be, and the names of those that changed. Answered once they are, or with why they can't be. An agent that is
+        // leaving doesn't answer: the MindServer keeps them for its next start
+        this.socket.on('apply-settings', async (settings, changed, callback) => {
+            try {
+                const live = this.agent?.liveSettings;
+                if (!live?.ready) throw new Error(`${this.name} is still starting. Try again in a moment.`);
+                await live.apply(settings, changed);
+                callback?.({ success: true });
+            } catch (error) {
+                if (!this.agent?._exiting) callback?.({ success: false, error: error.message });
+            }
+        });
+
+        // whoever asked for a change has thought better of it. One that is waiting is then answered as turned down
+        this.socket.on('call-off-settings', () => this.agent?.liveSettings?.callOff());
 
         this.socket.on('send-message', (data) => {
             try {
@@ -156,6 +175,9 @@ class MindServerProxy {
                 callback?.({ error: error.message });
             }
         });
+
+        // a request of the page's that a module answers (PAGE_REQUESTS, src/agent/page/points.js)
+        this.socket.on('ask-bot', async (name, args, callback) => { callback?.(await this.page.answerPage(this.agent, name, args)); });
 
         // a command picked in the MindServer page, as {name, params}. answers once it has finished, with what it reported
         this.socket.on('run-command', async (from, command, callback) => {
@@ -290,6 +312,11 @@ class MindServerProxy {
             available: status.available !== false,
             error: typeof status.error === 'string' ? status.error : null,
         });
+    }
+
+    /** Tells the MindServer one line of the bot's live log (src/agent/live_log/), new or changed. */
+    tellLog(line) {
+        this.socket?.emit('bot-log', line);
     }
 
     getSocket() {

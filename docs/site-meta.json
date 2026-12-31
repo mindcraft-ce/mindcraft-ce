@@ -52,6 +52,13 @@
       "nav_title": "Servers and Docker"
     },
     {
+      "source": "mindserver-page.md",
+      "target": "mindserver-page.md",
+      "title": "The MindServer page",
+      "description": "What the page shows of each bot, how its settings are laid out, and what you can do from it or from a terminal.",
+      "order": 61
+    },
+    {
       "source": "fair-play.md",
       "target": "fair-play.md",
       "title": "Fair play",
@@ -109,6 +116,13 @@
       "description": "Image-aware tools, building inspection and block-state placement.",
       "order": 76,
       "nav_title": "Native vision and building"
+    },
+    {
+      "source": "browser-view.md",
+      "target": "browser-view.md",
+      "title": "The browser view",
+      "description": "A page that shows you what the bot sees, live.",
+      "order": 74
     },
     {
       "source": "block-state-tools.md",

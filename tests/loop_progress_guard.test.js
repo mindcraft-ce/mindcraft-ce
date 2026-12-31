@@ -191,3 +191,10 @@ test('a stalled call stops the rest of its tool batch', async t => {
     assert.equal(requests,2);
     assert.equal(calls.length,5, 'only calls up to the stall in the second batch should execute');
 });
+
+test('a tool that breaks off with an error did not do anything', async t => {
+    const {agent,stats}=setupAgent(t,'promptTools',history=>Promise.resolve(history.at(-1).role==='tool'?['That went wrong.',[]]:['',[{id:'a',name:'stats',arguments:{}}]]));
+    stats.perform=()=>{throw new Error('no bot');};
+    const result=await new TaskAgent(agent).runLoop([{role:'user',content:'Check status'}],null,true,()=>false,10);
+    assert.equal(result.usedTool,false);
+});

@@ -6,15 +6,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const SOURCE = 'src/agent';
-const FRAMEWORK = path.join(SOURCE, 'framework');
+const SOURCES = ['src/agent', 'src/models'];
+const FRAMEWORK = path.join('src/agent', 'framework');
 const KINDS = ['slot', 'pipeline', 'registry'];
 const DEFINES = /\bdefine(Slot|Pipeline|Registry)\(/;
 
 /** The files that define points: every one under the source that calls a `define...`, the framework's own aside. */
 function pointFiles() {
-    return readdirSync(SOURCE, { recursive: true })
-        .filter(file => file.endsWith('.js')).map(file => path.join(SOURCE, file))
+    return SOURCES.flatMap(source => readdirSync(source, { recursive: true })
+        .filter(file => file.endsWith('.js')).map(file => path.join(source, file)))
         .filter(file => !file.startsWith(FRAMEWORK + path.sep) && DEFINES.test(readFileSync(file, 'utf8')))
         .sort();
 }

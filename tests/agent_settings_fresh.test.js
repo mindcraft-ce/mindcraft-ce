@@ -79,7 +79,8 @@ function pageSocket(server_settings) {
         emit(event, ...args) {
             sent.push([event, ...args]);
             const callback = args.at(-1);
-            if (event === 'get-settings') callback(server_settings[args[0]] ? { settings: structuredClone(server_settings[args[0]]) } : { error: `Agent '${args[0]}' not found.` });
+            const { entered, ...settings } = structuredClone(server_settings[args[0]] ?? {});
+            if (event === 'get-settings') callback(server_settings[args[0]] ? { settings, entered } : { error: `Agent '${args[0]}' not found.` });
             if (event === 'get-profile-defaults') callback({ defaults: {} });
         },
     };
@@ -142,6 +143,11 @@ test('the Save dialog shows the world the save will have, the first agent\'s as 
     server_settings.andy.host = 'b.example';
     await scope.openSaveDialog();
     assert.match(els.saveWorld.textContent, /b\.example:25570/);
+    // it is saved as it was set, so that is what the dialog says, not the server found this time
+    server_settings.andy.port = 51234;
+    server_settings.andy.entered = { host: 'b.example', port: -1, minecraft_version: 'auto' };
+    await scope.openSaveDialog();
+    assert.equal(els.saveWorld.textContent, 'b.example, port searched for · auto · offline');
 
     // the session's world is worked out from the agents on every save, so the dialog offers no world to type
     const dialog = html.slice(html.indexOf('<dialog id="saveDialog"'), html.indexOf('</dialog>', html.indexOf('<dialog id="saveDialog"')));

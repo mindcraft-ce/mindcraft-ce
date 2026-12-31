@@ -15,6 +15,7 @@ import { getToolDefinitions, needsGeneratedCode } from '../agent/commands/tool_r
 import { responseFormatSchema } from './_response_format.js';
 import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
+import { callModel } from './model_call.js';
 import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_layout.js';
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
 import { isFailureReply } from './failure_replies.js';
@@ -119,7 +120,8 @@ function newActionPromptFromMessage(message) {
 }
 
 export class Prompter {
-    constructor(agent, profile) {
+    // `usage` is the meter its models are counted by, for a prompter that takes another's place (renew_prompter.js).
+    constructor(agent, profile, { usage = null } = {}) {
         this.agent = agent;
         this.profile = profile;
         // The NPC system that acted on this block was removed; say so rather than quietly drop its goals.
@@ -174,6 +176,7 @@ export class Prompter {
 
         this.convo_examples = null;
         this.coding_examples = null;
+        this.num_examples = settings.num_examples;
         
         let name = this.profile.name;
         this.cooldown = this.profile.cooldown ? this.profile.cooldown : 0;
@@ -210,8 +213,8 @@ export class Prompter {
         this.pendingControllers = new Set();
         this.cancelEpoch = 0;
         this.roleEpochs = new Map();
-        this.usage = new UsageMeter(this.profile.usage_budget ?? settings.usage_budget,
-            {file:`./bots/${this.profile.name}/usage.json`});
+        this.usage = usage ?? new UsageMeter(this.profile.usage_budget ?? settings.usage_budget,
+            {file:`./bots/${this.profile.name}/usage.json`, agent});
         for (const model of [this.chat_model,this.brain_model,this.task_model,this.rp_model]) {
             this.usage.instrument(model, this.profile.model_pricing ?? settings.model_pricing);
         }
@@ -273,12 +276,14 @@ export class Prompter {
 
         this.skill_libary = new SkillLibrary(agent, this.embedding_model);
         mkdirSync(`./bots/${name}`, { recursive: true });
-        writeFileSync(`./bots/${name}/last_profile.json`, JSON.stringify(this.profile, null, 4), (err) => {
-            if (err) {
-                throw new Error('Failed to save profile:', err);
-            }
-            console.log("Copy profile saved.");
-        });
+        // One that is to take another's place writes it once it has (src/agent/live_settings.js).
+        if (!usage) this.keepProfile();
+    }
+
+    /** Writes down the profile in use, for whoever wants to look at it. A disk that takes no more keeps no bot from playing. */
+    keepProfile() {
+        try { writeFileSync(`./bots/${this.profile.name}/last_profile.json`, JSON.stringify(this.profile, null, 4)); }
+        catch (error) { console.warn('Failed to save profile:', error.message); }
     }
 
     getName() {
@@ -301,8 +306,8 @@ export class Prompter {
 
     async initExamples() {
         try {
-            this.convo_examples = new Examples(this.embedding_model, settings.num_examples, example => this.missingCommand(example));
-            this.coding_examples = new Examples(this.embedding_model, settings.num_examples);
+            this.convo_examples = new Examples(this.embedding_model, this.num_examples, example => this.missingCommand(example));
+            this.coding_examples = new Examples(this.embedding_model, this.num_examples);
             
             // Wait for both examples to load before proceeding
             await Promise.all([
@@ -501,7 +506,8 @@ export class Prompter {
         // requests must not overwrite it.
         if (role === 'conversation') this.last_system_prompt = prompt;
         try {
-            [text, calls, reasoning] = await this.usage.run(role, () => Promise.race([
+            const request = { role, kind: 'tools', model, system: prompt, tools, messages };
+            [text, calls, reasoning] = await callModel(this.agent, request, () => this.usage.run(role, () => Promise.race([
                 askShorterWhenTooLong(messages, turns => sendToolRequest(model, [...turns, ...freshTurns], prompt, tools, response_format,
                     {signal, role, nativeVision:vision.nativeVision, buildingTools:vision.buildingTools, maxContextImages:vision.maxContextImages, maxContextBuildingInspections:vision.maxContextBuildingInspections})),
                 new Promise((_, reject) => {
@@ -509,7 +515,7 @@ export class Prompter {
                     signal.addEventListener('abort', abort, {once:true});
                     if (signal.aborted) abort();
                 }),
-            ]));
+            ])));
         } finally {
             signal.removeEventListener('abort', abort);
             this.pendingControllers.delete(controller);

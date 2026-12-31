@@ -215,3 +215,31 @@ test('a process killed after an explicit stop is not automatically restarted', (
     assert.equal(agent.restartTimer, null);
     assert.equal(agent.running, false);
 });
+
+test('an automatic restart waits for what must be found first, and a stop meanwhile calls it off', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { agent, children } = makeAgent();
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    let found;
+    agent.beforeRestart = () => new Promise((resolve, reject) => { found = { resolve, reject }; });
+    agent.start();
+    exit(children[0]);
+    t.mock.timers.tick(1000);
+    assert.equal(children.length, 1, 'the server is being looked for');
+    found.resolve();
+    await settle();
+    assert.equal(children.length, 2);
+
+    exit(children[1]);
+    t.mock.timers.tick(2000);
+    found.reject(new Error('nobody answers'));
+    await settle();
+    assert.equal(children.length, 3, 'one not found is tried as it is set');
+
+    exit(children[2]);
+    t.mock.timers.tick(4000);
+    agent.stop();
+    found.resolve();
+    await settle();
+    assert.equal(children.length, 3);
+});

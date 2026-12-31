@@ -1,6 +1,8 @@
 import { withAction, withoutAction, releaseAction } from './action_context.js';
 import { ProgressTracker } from './progress.js';
 import { toolResult } from './tool_result.js';
+import { run } from './framework/index.js';
+import { ACTION } from './action/points.js';
 import { selfPrompterOf } from './self_prompting/points.js';
 
 export class ActionManager {
@@ -29,6 +31,8 @@ export class ActionManager {
         this.waitingOn = null;
         // Mode starts under way that cut in ahead of a waiting command.
         this.cuttingIn = 0;
+        // What waits for a moment with no action running (betweenActions).
+        this.between = [];
     }
     /**
      * True while an action has asked to start and has not taken over yet, or a stop is under way. The bot is
@@ -92,6 +96,43 @@ export class ActionManager {
         bot.on('skill_progress', listener);
         return () => bot.off?.('skill_progress', listener);
     }
+    /**
+     * Does `work` at a moment when no action is running and none is about to start:
+     * now, or as soon as the action under way has ended, before anyone hears that the bot is idle. An action that is
+     * taken up again by itself, such as an endless follow, may never end, so that one is stopped for it, as a mode
+     * stops one, and goes on after it. Another that goes on and on is waited for `within` milliseconds: the work is
+     * done in the middle of it then.
+     * @param {() => any} work - done at once, not async
+     * @param {{within?: number, signal?: AbortSignal}} [options] - `signal` gives the wait up: the work is not done, and
+     *   the promise rejects with the signal's reason
+     * @returns {Promise<any>} what it returned
+     */
+    async betweenActions(work, { within = 60000, signal } = {}) {
+        signal?.throwIfAborted();
+        if (!this.executing && !this.waitingToStart) return work();
+        const done = new Promise((resolve, reject) => {
+            const leave = () => { this.between = this.between.filter(other => other !== due); };
+            const giveUp = () => { clearTimeout(timer); leave(); reject(signal.reason); };
+            const due = () => {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', giveUp);
+                try { resolve(work()); } catch (error) { reject(error); }
+            };
+            const timer = setTimeout(() => { leave(); due(); }, within);
+            signal?.addEventListener('abort', giveUp, { once: true });
+            this.between.push(due);
+        });
+        if (this.executing && !this.waitingToStart && this.resume_func && this.resume_func === this.currentActionFn) {
+            await this._stopCurrent();
+            if (!this.executing && !this.waitingToStart) this.agent.bot.emit('idle');
+        }
+        return done;
+    }
+    /** Does what waits for a moment between actions, when this is one. */
+    _makeRoom() {
+        if (this.executing || this.waitingToStart) return;
+        for (const work of this.between.splice(0)) work();
+    }
     resumeAction() {
         if (!this.resume_func || this.executing || selfPrompterOf(this.agent).isActive()) return Promise.resolve({success: false});
         return this.runAction(this.resume_name, this.resume_func, {timeout: this.resume_timeout, resume: true});
@@ -103,8 +144,15 @@ export class ActionManager {
      * @param {{timeout?: number, resume?: boolean, cutIn?: boolean}} options - timeout in minutes (0 or less for none);
      *   resume to run it again when the bot is idle; cutIn for a mode ranked above the one a waiting command waits
      *   on, which starts ahead of that command instead of after it.
+     *
+     * Every action runs through the action pipeline, where the agent's modules stand (action/points.js), over the
+     * same base each time, so the pipeline is put together once and not at every action.
      */
-    async runAction(label, fn, {timeout = 10, resume = false, cutIn = false} = {}) {
+    runAction(label, fn, options) {
+        this._actionBase ??= (...args) => this._runAction(...args);
+        return run(this.agent, ACTION, this._actionBase, label, fn, options);
+    }
+    async _runAction(label, fn, {timeout = 10, resume = false, cutIn = false} = {}) {
         if (resume) {
             this.resume_func = fn;
             this.resume_name = label;
@@ -149,6 +197,7 @@ export class ActionManager {
         } finally {
             this.waiting--;
             if (cuts_in) this.cuttingIn--;
+            this._makeRoom();
         }
         const timeUp = () => {
             if (this.owner === owner && !owner.signal.aborted) {
@@ -202,6 +251,7 @@ export class ActionManager {
                 // what the action paused was paused for the action: modes must come back even when it was
                 // cancelled or threw (an aborted action does not emit idle)
                 this.agent.bot?.modes?.unPauseAll?.();
+                this._makeRoom();
                 if (!owner.signal.aborted) this.agent.bot.emit('idle');
             }
         }
@@ -227,6 +277,7 @@ export class ActionManager {
             await this._stopCurrent();
         } finally {
             this.waiting--;
+            this._makeRoom();
         }
     }
     async _stopCurrent() {

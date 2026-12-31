@@ -1,0 +1,21 @@
+// What the agent asks of models, as a pipeline a module can stand in (docs/framework.md).
+import { definePipeline } from '../agent/framework/index.js';
+
+/**
+ * One request to a model, from the moment it is put together to its answer. Run by `callModel` (model_call.js) with
+ * `(request, send)`: the prompter's native tool requests (`requestTools`), and every plain completion and picture
+ * request the usage meter sees (a model's `sendRequest` and `sendVisionRequest`, usage.js). A request made inside
+ * another of the same model (a picture request that sends a plain one) is the outer's, and is not run here again.
+ * It answers what the model answered, raw, with any `<think>` text still in it (thinking.js): the text for a plain
+ * request, and `[text, calls]` for a tool request.
+ *
+ * `request` is `{ role, kind, model, system, tools, messages }`:
+ * - `role`: who asks (`brain`, `task`, `rp`, `conversation`, `coding`, `vision`, `summary`, `classifier`, or `text`
+ *   for none); `kind`: `tools` for the native tool path, `text` for a plain completion.
+ * - `model`: the model object. `system`: the system prompt as sent. `tools`: the tool list offered, in order.
+ * - `messages`: the conversation, before what is sent fresh with it.
+ *
+ * `send()` sends it. An interceptor passes both on as they are.
+ * - `record`: what lasts while the call is out.
+ */
+export const MODEL_CALL = definePipeline({ name: 'model_call', about: 'A request sent to a model, until its answer', bands: ['record'] });

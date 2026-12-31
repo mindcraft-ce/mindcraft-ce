@@ -54,6 +54,9 @@ Most of these can be overridden per profile in a bot profile.
 | `allow_vision` | `false` | Give the agent a camera: `!lookAtPlayer` and `!lookAtPosition`, whose screenshots the vision model interprets. Off, the agent has neither command |
 | `native_vision` | `false` | Enable native vision tools while `allow_vision` is on. See [Native vision and building tools](native-vision.md) |
 | `building_tools` | `false` | Building and block-state inspection, explicit block-state placement and non-destructive walking. See [Block states](block-state-tools.md) and [Walking tool](walking-tool.md) |
+| `live_log` | `true` | Show what a bot does on its card of the MindServer page, as it happens. See [The MindServer page](mindserver-page.md#activity) |
+| `pause_before_tools` | `false` | Start with each tool call waiting for you on the MindServer page. See [The MindServer page](mindserver-page.md#looking-at-each-tool-call-before-it-is-made) |
+| `render_bot_view` | `false` | A page that shows you what the bot sees. See [The browser view](browser-view.md) |
 | `cartography_enabled` | `false` | Enable the optional Cartography map service. See [Cartography](cartography.md) |
 | `prompt_caching` | `"5m"` | Claude prompt cache lifetime: `5m`, `1h` or `off`. See [Prompt caching](prompt-caching.md) |
 | `andy_data_sharing` | `false` | Share official Andy requests and replies for training; keyless requests are kept regardless |

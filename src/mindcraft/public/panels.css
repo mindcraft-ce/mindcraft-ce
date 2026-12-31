@@ -1,0 +1,110 @@
+/* What panels.js adds to an agent's card, in the page's own colors (index.html). */
+.panel { padding: 2px 8px 8px; font-size: 13px; line-height: 1.4; }
+.panel[hidden] { display: none; }
+.panel .none { color: var(--faint); }
+
+/* goals */
+.goal { padding: 6px 8px; background: var(--panel); border-radius: 6px; }
+.goal + .goal { margin-top: 4px; }
+.goal-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.goal-name { font-weight: 650; overflow-wrap: anywhere; min-width: 0; }
+.goal-status { font-size: 12px; color: var(--muted); }
+.goal-status.active { color: var(--green); }
+.goal-status.blocked, .goal-status.failed { color: var(--red); }
+.goal-status.waiting, .goal-status.paused { color: var(--amber); }
+.goal.completed .goal-name { color: var(--muted); font-weight: 400; }
+.goal-count { margin-left: auto; font-variant-numeric: tabular-nums; }
+.goal-about, .goal-log { color: var(--muted); overflow-wrap: anywhere; }
+.goal-log { font-size: 12px; }
+.goal-waiting { color: var(--amber); overflow-wrap: anywhere; }
+.goal ul { list-style: none; margin: 2px 0; padding: 0; }
+.goal li { overflow-wrap: anywhere; }
+.goal li::before { content: '○ '; color: var(--faint); }
+.goal li.done { color: var(--muted); }
+.goal li.done::before { content: '✓ '; color: var(--green); }
+.bar { height: 4px; margin: 4px 0 2px; background: var(--panel-3); border-radius: 2px; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--green); border-radius: 2px; }
+
+/* map */
+.map-frame { max-width: 460px; margin: 0 auto; border-radius: 6px; overflow: hidden; background: #0c0d0e; aspect-ratio: 1; }
+.map-frame[hidden], .map-bar[hidden] { display: none; }
+.map-frame canvas { display: block; width: 100%; height: 100%; }
+.map-note { color: var(--muted); font-size: 12px; text-align: center; padding-top: 4px; min-height: 22px; }
+.map-bar { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center; font-size: 12px; color: var(--muted); }
+.map-bar label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.map-bar select { padding: 2px 6px; }
+
+/* usage */
+.usage-row { display: flex; justify-content: space-between; gap: 10px; }
+.usage-amount { font-variant-numeric: tabular-nums; }
+.bar.near > i { background: var(--amber); }
+.bar.full > i { background: var(--red); }
+.usage-roles { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.limits { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 10px; margin-top: 8px; }
+.limits[hidden] { display: none; }
+.limits label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; flex: 1 1 120px; min-width: 0; }
+.limits input { width: 100%; padding: 4px 7px; }
+.limits-note { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+.limits-note.error { color: var(--red); }
+.limits-note:empty { display: none; }
+
+/* activity: a line for each thing the bot did */
+.inv-toggle [data-part="logMeta"] { flex: 1; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log { max-height: 380px; overflow: auto; background: var(--panel); border-radius: 6px; padding: 4px 0; }
+.log > .none { padding: 4px 8px; }
+.line { display: flex; gap: 8px; padding: 2px 8px; cursor: pointer; border-left: 2px solid transparent; }
+.line:hover { background: var(--panel-2); }
+.line-at { flex: none; width: 74px; color: var(--faint); font-size: 11px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.line-main { min-width: 0; flex: 1; }
+.line-head, .line-text { overflow-wrap: anywhere; }
+.line-text { color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; }
+.line.whole .line-text { display: block; white-space: pre-wrap; }
+.line-head b { font-weight: 650; }
+.line-args { color: var(--muted); }
+.line-state { color: var(--faint); font-size: 12px; }
+.line-tool { border-color: var(--line); }
+.line-tool b { color: var(--blue); }
+.line.running { border-color: var(--amber); }
+.line.ok { border-color: var(--green-dark); }
+.line.failed, .line.blocked, .line.cancelled { border-color: var(--red-dark); }
+.line.failed .line-state, .line.blocked .line-state, .line-error b { color: var(--red); }
+.line-heard .line-text, .line-said .line-text, .line-thought .line-text { color: var(--text); }
+.line-wake b, .line-mode b { color: var(--amber); }
+.line-start, .line-end, .line-death { color: var(--faint); }
+.log-output { margin-top: 6px; }
+.log-output summary { color: var(--muted); cursor: pointer; font-size: 12px; }
+.log-output pre { margin: 4px 0 0; padding: 6px 8px; max-height: 260px; overflow: auto; background: var(--bg); border-radius: 6px; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .line { flex-wrap: wrap; gap: 0 8px; } .line-at { width: 100%; line-height: 14px; } }
+
+/* a tool call that waits for the person at the page */
+.pause-switch { display: flex; align-items: center; gap: 8px; padding: 2px 0 6px; color: var(--muted); cursor: pointer; }
+.pause-switch[hidden], .held[hidden], .held form[hidden] { display: none; }
+.held { margin: 4px 8px 0; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--amber); border-radius: 6px; font-size: 13px; }
+.held-call { overflow-wrap: anywhere; }
+.held-call b { color: var(--blue); }
+.held-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.held form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; justify-content: flex-end; }
+.held textarea { min-height: 90px; }
+.held input { flex: 1 1 160px; }
+.agent.asks { border-color: var(--amber); }
+
+/* what still has to be set up */
+.setup { margin-bottom: 10px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--amber); border-radius: var(--radius); font-size: 13px; }
+.setup[hidden] { display: none; }
+.setup-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.setup-head strong { margin-right: auto; }
+.setup ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.setup li { display: flex; gap: 8px; padding: 3px 0; line-height: 1.4; align-items: baseline; overflow-wrap: anywhere; }
+.setup-bot { flex: none; padding: 1px 6px; font-weight: 650; color: var(--text); }
+.setup-fix { color: var(--muted); }
+
+/* a model that was tried */
+.create-main .test-model { flex: none; }
+.tested-box { margin-top: 0; }
+.tested { padding: 4px 8px; border-left: 2px solid var(--line); line-height: 1.4; }
+.tested + .tested { margin-top: 4px; }
+.tested b { color: var(--text); }
+.tested.good { border-color: var(--green); }
+.tested.so-so { border-color: var(--amber); }
+.tested.bad { border-color: var(--red); }
+.tested-for { color: var(--faint); }

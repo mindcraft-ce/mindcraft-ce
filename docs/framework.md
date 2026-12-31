@@ -5,9 +5,9 @@ a part of the agent that stands by itself, such as self-prompting or the tick re
 agent sets its modules up through a **kernel**, which also tells them when the moments of the bot's life come
 and undoes what they attached. This page is the contract between the two.
 
-Self-prompting (`!goal`), vision (`allow_vision`), the reflexes on the physics tick, world memory, fair play and
-smelting are the modules there are. The rest of the agent is as it was: a part of it becomes a module when something is gained by
-it.
+Self-prompting (`!goal`), vision (`allow_vision`), the reflexes on the physics tick, world memory, fair play, smelting,
+and what the MindServer page can do to a bot and shows of it (`src/agent/page/`, `render_bot_view`, `live_log`) are the
+modules there are. The rest of the agent is as it was: a part of it becomes a module when something is gained by it.
 
 ## At a Glance
 
@@ -41,6 +41,9 @@ export default defineModule({
 | `about` | No | One line on what the module does, for the listing |
 | `enabled(config, profile)` | No | Whether the module runs for this agent. Left out, it always runs |
 | `shares` | No | Files of the module's folder that code outside it may import, besides `index.js` and `points.js` |
+| `settings` | No | The settings (and keys of the profile) the module goes by for as long as it is set up. When one changes while the agent plays, the module is set up afresh: see "Settings That Change" |
+| `follows` | No | The modules whose answer at a slot this one asks for once and keeps. When one of them is set up afresh, so is this one |
+| `onlyWatches` | No | The module has no part in anything the bot does, so a change of its settings is taken up at once, in the middle of an action. Another module's waits for the action to end |
 | `setup(ctx)` | Yes | Attaches the module. Runs once, when the agent starts. What it returns is kept as the module's handle |
 
 The rules:
@@ -88,7 +91,7 @@ own: what it attaches through that one lasts until the lifetime comes again.
 | `firstSpawn` | The bot first stands in the world | Once |
 | `scope` | The bot is in another world or dimension than at the spawn before. Handed the scope's name | Each change |
 | `spawn` | Every spawn, a respawn after a death included | Every time |
-| `end` | Before the process exits | Once |
+| `end` | Before the process exits. Handed `{ reason }`, in words, or null when none was given | Once |
 
 - **At a spawn the order is** `firstSpawn` (the first time), `scope` (when it changed), then `spawn`.
 - **A respawn is not a new scope.** What is built per world or dimension (world memory's files, what the
@@ -269,19 +272,32 @@ THE LIFE: the bot's own moments
 
 | Where | What is there |
 |---|---|
-| `src/agent/turn/points.js` | The pipeline `RESULT`: the words of a result the model is about to read |
-| `src/agent/commands/points.js` | The registry `COMMANDS` |
+| `src/agent/turn/points.js` | Pipelines `MESSAGE` (a message that came in, which a module may take), `TURN` (the agent answering one, or running a player's command), `REPLY` (words the bot says) and `RESULT` (the words of a result the model is about to read) |
+| `src/agent/commands/points.js` | The registry `COMMANDS`, and the pipeline `TOOL_CALL`: each call the model makes of a tool |
+| `src/agent/action/points.js` | The pipeline `ACTION`: every action the bot takes, a mode's included |
+| `src/models/points.js` | The pipeline `MODEL_CALL`: each request a model is sent |
 | `src/agent/body/points.js` | Pipelines over the bot's own methods: `OPEN_BLOCK`; the item in the hand, `ACTIVATE_ITEM`, `DEACTIVATE_ITEM`, `CONSUME`; and `EAT`, a meal the auto-eat starts |
 | `src/agent/library/world_queries.js` | The slot `WORLD_QUERIES`: every block and entity search of `world.js` |
 | `src/agent/library/points.js` | The slot `SMELT_WAY`: another way to smelt, asked by the smelting skills |
 | `src/agent/perception/points.js` | Slots `SIGHT_RULES`, `PERCEPTION` |
 | `src/agent/memory/points.js` | The slot `WORLD_MEMORY`: world memory's handle |
 | `src/agent/self_prompting/points.js` | The slot `SELF_PROMPTER`: the agent's own goal (`!goal`), asked by the turn, the conversations and the history |
+| `src/agent/page/points.js` | The registry `PAGE_REQUESTS`: what the MindServer page may ask of the bot |
 | `src/agent/vision/points.js` | The slot `VISION`: the agent's camera, asked by the look commands and native vision's tools |
 
 Each point's own file says what it is handed, what it answers, and what each band decides.
 `tests/framework/points_catalog.test.js` keeps this table whole: a point that is defined and not listed here
 fails it, and so does one listed that is gone.
+
+### Facts
+
+A part of the agent also tells what happened in it, for whoever listens: `ctx.listen(emitter, name, fn)`. The code that
+tells a fact (`src/utils/facts.js`) goes on as it would with no one listening, and never sees a listener fail.
+
+| Who tells | What it tells |
+|---|---|
+| `agent.agentSystem.events` | `directive`, `interrupt`, `brain_tool`, `tool_end`, `goal` (`src/agent/agents/system.js` says what each holds) |
+| `modeSayingsOf(bot.modes)` (`src/agent/modes.js`) | `said`: what a mode says of what it does |
 
 ## The Order
 
@@ -292,6 +308,33 @@ what a module needs, so changing an order means changing that list.
 In a pipeline the band comes first, and the list orders the modules inside a band.
 
 Modules named in `extra_modules` come after the built-in ones, in the order named.
+
+## Settings That Change
+
+A setting can change while the agent plays. `ctx.config` is always the settings as they are, so what a module reads
+each time it needs it needs nothing more. What it reads once, as it is set up, it names:
+
+```js
+export default defineModule({
+    name: 'fair_play',
+    enabled: (config, profile) => resolvePolicy({ ...config, ...profile }).mode !== 'off',
+    settings: ['fair_play', 'fair_play_custom'],  // read at setup: a change of one sets the module up afresh
+    follows: ['world_memory'],                    // it asks memory's slot once in each world, and goes by the answer
+    setup,
+});
+```
+
+- **`kernel.affectedBy(keys)`** names the modules a change reaches: those that name one of the keys, those whose
+  `enabled` answers otherwise now, and those that follow one of these.
+- **`kernel.renew(names)`** takes those off and sets them up again together, each in its own place in the order, as a
+  start does. The agent ends up as a start with those settings would have it. When one fails, none of them is on, and
+  whoever asked puts the settings back and asks again.
+- **What a module holds goes with it,** as when it is taken off at the end: so it saves what is worth keeping in what
+  it gives `ctx.own`. The others are left alone, and so is a goal under way, since self-prompting names no settings.
+- A module that names nothing is set up afresh only when its `enabled` answers otherwise.
+
+A built-in module's setting also says in `src/mindcraft/public/settings_spec.json` when a change of it is taken up
+(`applies`), and has a place in the page's forms, in `src/mindcraft/public/settings_sections.js`.
 
 ## Finding the Kernel
 
@@ -352,15 +395,17 @@ there that you would run yourself.
 | `src/agent/framework/index.js` | The framework's public face: what modules and hosts import |
 | `src/agent/framework/module.js` | `defineModule`: the manifest and its checks |
 | `src/agent/framework/points.js` | `defineSlot`, `definePipeline`, `defineRegistry`, `Refusal`: the kinds of point modules meet at |
-| `src/agent/framework/kernel.js` | The kernel: setup, lifetimes, slots, pipelines, the end, the listing, `kernelOf`, `ask`, `run` |
+| `src/agent/framework/kernel.js` | The kernel: setup, setting up afresh, lifetimes, slots, pipelines, the end, the listing, `kernelOf`, `ask`, `run` |
 | `src/agent/framework/pipeline.js` | One pipeline's interceptors put together into one function |
 | `src/agent/framework/alone.js` | `runAlone` and `runTogether`: one module, or several together, set up by hand on an agent |
 | `src/agent/framework/scope.js` | Scopes: what is attached for a stretch, undone when it ends |
 | `src/agent/framework/bot_lifetimes.js` | Reads the lifetimes off a mineflayer bot's events |
 | `src/agent/framework/extra_modules.js` | Loads the modules named in `extra_modules` |
 | `src/agent/body/points.js` | The pipelines over the bot's own methods, and what each band decides |
-| `src/agent/commands/points.js` | The registry of the commands the model has |
-| `src/agent/turn/points.js`, `src/agent/turn/result.js` | The result as the model reads it, and `readByModel`, which runs its pipeline |
+| `src/agent/commands/points.js`, `src/agent/commands/tool_call.js` | The registry of the commands the model has, and the calls it makes of its tools, with `carryOut`, which runs their pipeline |
+| `src/agent/action/points.js` | The pipeline over the agent's action runner |
+| `src/models/points.js`, `src/models/model_call.js` | The requests a model is sent, and `callModel`, which runs their pipeline |
+| `src/agent/turn/points.js`, `src/agent/turn/message.js`, `src/agent/turn/result.js` | A message, the turn at it, the reply and the result as the model reads it, and what runs their pipelines |
 | `src/agent/perception/points.js` | What the bot may know: the rules of sight in force, answered by fair play, and what it perceives, answered by world memory or by fair play |
 | `src/agent/memory/points.js` | World memory's handle, for the modules that ask what the bot remembers |
 | `src/agent/self_prompting/points.js` | The agent's self-prompter, for whatever asks whether it has a goal, and `NO_SELF_PROMPTING`, the answer for an agent without the module |

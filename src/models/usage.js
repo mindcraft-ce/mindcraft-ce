@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
+import { callModel } from './model_call.js';
 
 const roles=new AsyncLocalStorage();
 const requests=new AsyncLocalStorage();
@@ -15,6 +16,14 @@ export function normalizeUsage(response={}) {
     // written: input tokens written to a prompt cache (Claude), which cost more than plain input.
     return {input:valid(input),output:valid(output),cached:Math.min(valid(input),valid(cached)),
         written:Math.min(Math.max(valid(input)-valid(cached),0),valid(write)),cost:Number.isFinite(u.cost)&&u.cost>=0?u.cost:null};
+}
+/** What can be limited, as in the setting `usage_budget`. */
+export const LIMITS=['usd_per_session','usd_per_day','tokens_per_hour'];
+/** A `usage_budget` setting, once each limit in it is a number or left out. */
+export function checkedBudget(config) {
+    for(const key of LIMITS)
+        if(config?.[key]!=null&&(!Number.isFinite(config[key])||config[key]<0)) throw new Error(`Invalid usage_budget.${key}`);
+    return config||{};
 }
 /**
  * Whether the provider turned a request away before any model ran (a rate limit, a bad request, a wrong key). A tool
@@ -45,13 +54,12 @@ class KnownRates {
     }
 }
 export class UsageMeter {
-    constructor(config={}, {now=Date.now,file=null}={}) {
-        this.config=config||{};this.now=now;this.file=file;this.sessionCost=0;this.calls=0;this.events=[];this.byRole={};this.instrumented=new WeakSet();
+    // agent: the agent whose models are metered, whose modules stand round each request (MODEL_CALL, points.js).
+    constructor(config={}, {now=Date.now,file=null,agent=null}={}) {
+        this.config=checkedBudget(config);this.now=now;this.file=file;this.agent=agent;this.sessionCost=0;this.calls=0;this.events=[];this.byRole={};this.instrumented=new WeakSet();
         this.rates=new Map();
         this.day=this.dayKey();this.dayCost=0;
         this.earlierUnpriced=0; // today's replies without a price from before the bot was started, whoever's they were
-        for(const key of ['usd_per_session','usd_per_day','tokens_per_hour'])
-            if(this.config[key]!=null&&(!Number.isFinite(this.config[key])||this.config[key]<0)) throw new Error(`Invalid usage_budget.${key}`);
         this.unsaved=false; // whether the last save failed: that is warned of once, until one works again
         if(file&&existsSync(file)) {
             try {const saved=JSON.parse(readFileSync(file,'utf8'));if(saved.day===this.day) {this.dayCost=saved.dayCost||0;this.earlierUnpriced=saved.dayUnpriced||0;}this.events=(saved.events||[]).filter(e=>now()-e.at<3600000);}
@@ -80,6 +88,16 @@ export class UsageMeter {
             (c.usd_per_day!=null&&this.dayCost>=c.usd_per_day)||
             (c.tokens_per_hour!=null&&this.events.reduce((n,e)=>n+e.tokens,0)>=c.tokens_per_hour);
         if(exceeded) throw Object.assign(new Error('Model usage budget reached; raise the configured limit or wait for its window to reset.'),{code:'budget_exhausted'});
+    }
+    /** Takes a whole `usage_budget` setting while the bot runs. */
+    setBudget(config) {this.config=checkedBudget(config);}
+    /**
+     * Leaves behind what earlier models never gave a price for, once the models or their prices are others: no reply to
+     * come can settle it. As a restart does, it clears the run's limit and keeps the day's.
+     */
+    leaveUnpriced() {
+        this.earlierUnpriced=this.dayUnpriced;
+        for(const rates of this.rates.values()) rates.unpriced={run:0,day:0};
     }
     // `model`: whose request it was (its role, when left out). `error`: what it failed with, when it gave no reply.
     record(response,role='text',pricing=null,latencyMs=0,{model=role,error=null}={}) {
@@ -141,6 +159,12 @@ export class UsageMeter {
     }
     addCost({totals,day},cost) {this.sessionCost+=cost;totals.cost+=cost;if(day===this.day) this.dayCost+=cost;}
     run(role,fn) {return roles.run(role,fn);}
+    // A plain completion or a picture request goes out through MODEL_CALL, as a request of the role it runs under. An
+    // embedding is no question put to a model.
+    send(model,key,send,[turns,system]) {
+        if(key.startsWith('embed')) return send();
+        return callModel(this.agent,{role:roles.getStore()||'text',kind:'text',model,system:system??'',tools:[],messages:Array.isArray(turns)?turns:[]},send);
+    }
     snapshot() {this.refresh();return {calls:this.calls,session_cost_usd:this.sessionCost,day_cost_usd:this.dayCost,
         tokens_last_hour:this.events.reduce((n,e)=>n+e.tokens,0),unmetered_calls:this.events.filter(e=>e.unknownTokens).length,
         unpriced_calls:this.unpricedCalls,roles:structuredClone(this.byRole)};}
@@ -162,7 +186,7 @@ export class UsageMeter {
                 return await requests.run(request,async()=>{
                     const start=meter.now();
                     try {
-                        const result=await original.apply(this,args);
+                        const result=await meter.send(model,key,()=>original.apply(this,args),args);
                         if(!request.recorded) meter.record(result&&typeof result==='object'?result:{},roles.getStore()||'text',pricing,meter.now()-start,{model});
                         return result;
                     } catch(error) {

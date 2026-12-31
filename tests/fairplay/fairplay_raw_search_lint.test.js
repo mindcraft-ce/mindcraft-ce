@@ -8,10 +8,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { localImportsOf } from '../helpers/local_imports.js';
 
 const ROOT = 'src';
 // Perception and fair play are the boundary itself: perception is the one place that may read raw data.
 const SKIP = ['src/agent/perception/', 'src/agent/fairplay/', 'src/agent/library/world_queries.js'];
+// The browser view draws the world the server sent for the person at the page. It may read all of it because nothing it
+// reads comes back to the bot, which a test here holds it to.
+const FOR_THE_PERSON = 'src/agent/browser_view/';
 
 // Raw ways of asking mineflayer what is out there.
 const RAW_SEARCH = [
@@ -104,7 +108,7 @@ test('nothing outside the fair-play boundary searches the raw world', () => {
     const found = [];
     const used = new Set();
     for (const file of sourceFiles(ROOT)) {
-        if (SKIP.some(prefix => file.startsWith(prefix))) continue;
+        if ([...SKIP, FOR_THE_PERSON].some(prefix => file.startsWith(prefix))) continue;
         readFileSync(file, 'utf8').split('\n').forEach((text, index) => {
             const line = text.trim();
             if (line.startsWith('//') || line.startsWith('*')) return; // comments and doc examples
@@ -119,6 +123,17 @@ test('nothing outside the fair-play boundary searches the raw world', () => {
     }
     assert.deepEqual(found, [], 'Use world.* instead (see docs/fair-play.md), or add the line to ALLOWED with a reason:\n' + found.join('\n'));
     assert.deepEqual(ALLOWED.filter(a => !used.has(a)).map(a => a.line), [], 'these ALLOWED entries no longer match anything; remove them');
+});
+
+test('what the browser view reads of the world never comes back to the bot', () => {
+    const ways = [];
+    for (const file of sourceFiles(ROOT)) {
+        const inside = file.startsWith(FOR_THE_PERSON);
+        // A module reaches the bot and its model by a slot it answers, an entry it adds or a pipeline it stands in.
+        for (const [, call] of inside ? readFileSync(file, 'utf8').matchAll(/\b(?:ctx|life)\.(provide|register|intercept|observe)\(/g) : []) ways.push(`${file} uses ${call}`);
+        if (!inside && file !== 'src/agent/modules.js') ways.push(...localImportsOf(file).filter(target => target.startsWith(FOR_THE_PERSON)).map(target => `${file} imports ${target}`));
+    }
+    assert.deepEqual(ways, []);
 });
 
 test('the world queries are always asked for a bot', () => {

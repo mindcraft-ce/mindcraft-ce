@@ -28,6 +28,9 @@ export const fairPlay = defineModule({
     enabled: (config, profile) => resolvePolicy({ ...config, ...profile }).mode !== 'off',
     // Whether the camera is fair under the settings, which the command list and the vision settings read.
     shares: ['vision_rule.js'],
+    settings: ['fair_play', 'fair_play_custom'],
+    // Whether memory opens each world or fair play does is asked as the bot comes to it.
+    follows: ['world_memory'],
     setup,
 });
 

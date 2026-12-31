@@ -22,6 +22,8 @@ import { memoryList, withNotes } from './commands.js';
 import { createRecorder } from './recorder.js';
 import { openMemory } from './store.js';
 import { RECORDER, STORE, memoryQuestions } from './handle.js';
+import { fromAbove } from './from_above.js';
+import { PAGE_REQUESTS } from '../page/points.js';
 
 /**
  * Opens the memory for a scope, and makes the recorder that fills it and the perception that answers
@@ -61,6 +63,9 @@ export const worldMemory = defineModule({
     enabled: (config, profile) => ({ ...config, ...profile }).world_memory === true,
     // The two files that only know about blocks: what a chest, a door or a crop is, and block states by name.
     shares: ['kinds.js', 'block_state.js'],
+    settings: ['world_memory'],
+    // The rules of sight it records under are asked for once, as it opens a world.
+    follows: ['fair_play'],
     setup,
 });
 
@@ -158,6 +163,15 @@ function setup(ctx) {
 
     // The model's ways to ask what the bot remembers: this agent's, for as long as it has memory.
     for (const command of memoryList) ctx.register(COMMANDS, command);
+
+    // What it remembers round the bot, drawn on the MindServer page while its map is open there.
+    ctx.register(PAGE_REQUESTS, { name: 'memory_map', async answer(_agent, { radius, cut = false } = {}) {
+        const memory = handle[STORE], here = bot.entity?.position;
+        if (!memory || !here) throw new Error('The bot is not in the world yet.');
+        const picture = await fromAbove(memory, here, { radius: Number(radius), top: cut === true ? Math.floor(here.y) + 1 : null,
+            minY: bot.game?.minY, height: bot.game?.height });
+        return { ...picture, bot: { x: here.x, y: here.y, z: here.z, yaw: bot.entity.yaw ?? 0 }, dimension: bot.game?.dimension ?? null };
+    } });
 
     agent.worldMemory = handle;
     ctx.own(() => { if (agent.worldMemory === handle) delete agent.worldMemory; });

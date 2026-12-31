@@ -18,7 +18,7 @@ export const LIFETIMES = Object.freeze({
     firstSpawn: Object.freeze({ repeats: false, about: 'once, when the bot first stands in the world' }),
     scope: Object.freeze({ repeats: true, holds: 'spawn', about: 'each time the bot is in another world or dimension than before' }),
     spawn: Object.freeze({ repeats: true, about: 'every spawn, a respawn after a death included' }),
-    end: Object.freeze({ repeats: false, about: 'before the process exits; waited for, up to a deadline' }),
+    end: Object.freeze({ repeats: false, about: 'before the process exits, told why ({ reason }); waited for, up to a deadline' }),
 });
 
 /** The order of two places (see `placesFrom` in the kernel): number by number, and a place before those under it. */
@@ -197,7 +197,7 @@ export function createKernel({ agent = null, config = {}, profile = {}, onFailur
         if (!open) throw new Error(`"${record.name}" cannot add to "${registry.name}" now: a registry takes a module's entries while the module is set up, and at no lifetime`);
         const undo = registry.put({ agent, by: record.name, kernel }, entry, options);
         if (typeof undo !== 'function') throw new TypeError(`registry "${registry.name}": put answers the function that takes the entry out again`);
-        const held = { by: record.name, label: registry.label(entry) };
+        const held = { record, by: record.name, label: registry.label(entry) };
         registered.set(registry, [...(registered.get(registry) ?? []), held]);
         scope.own(() => {
             registered.set(registry, registered.get(registry).filter(other => other !== held));
@@ -292,6 +292,67 @@ export function createKernel({ agent = null, config = {}, profile = {}, onFailur
         };
     }
 
+    /** Sets one module up (`add`) at a place in the order, after the others when none is given. */
+    function put(manifest, { config: ownConfig = config, ...options } = {}, at = records.length) {
+        manifest = defineModule(manifest);
+        if (ending) throw new Error(`Module "${manifest.name}" cannot be added to an agent that is ending`);
+        if (records.some(record => record.name === manifest.name)) throw new Error(`Two modules are called "${manifest.name}"`);
+        const record = { name: manifest.name, manifest, config: ownConfig, options, on: false, handle: null, scope: null };
+        records.splice(at, 0, record);
+        try { record.on = kernel.enables(manifest, { config: ownConfig }); }
+        catch (error) {
+            records.splice(records.indexOf(record), 1);
+            throw failure(record, 'to say whether it is on', error);
+        }
+        if (!record.on) return kernel.module(record.name);
+        record.scope = root.child();
+        record.settingUp = true;
+        try {
+            record.handle = manifest.setup(makeCtx(record, record.scope));
+            if (typeof record.handle?.then === 'function') throw new Error('setup(ctx) returned a promise; set up at once, and do what must wait at a lifetime');
+        } catch (error) {
+            record.scope.end();
+            record.on = false;
+            records.splice(records.indexOf(record), 1);
+            throw failure(record, 'to set up', error);
+        } finally { record.settingUp = false; }
+        return kernel.module(record.name);
+    }
+
+    /**
+     * Sets several modules up together: all of them or none. `setUp(added)` sets each one up and calls `added` with its
+     * name.
+     */
+    function together(setUp) {
+        // On a bot whose lifetimes have come already, every module is set up before any is told of them, as
+        // at a real start: the handlers for what has come are called after the last setup, lifetime by
+        // lifetime, in the modules' order.
+        const waiting = caughtUpLater = [];
+        const added = [];
+        try {
+            setUp(name => added.push(name));
+            // What a handler attaches for a lifetime that has come waits its turn too: a spawn handler
+            // attached at "scope" is called with the other spawn handlers, after every scope handler.
+            const next = lifetime => inOrder(waiting.filter(due => due.lifetime === lifetime).map(due => due.handler))[0];
+            for (let told = true; told;) {
+                told = false;
+                for (const lifetime of Object.keys(LIFETIMES)) {
+                    for (let handler = next(lifetime); handler; handler = next(lifetime)) {
+                        waiting.splice(waiting.findIndex(due => due.handler === handler), 1);
+                        if (handlers[lifetime].includes(handler) && entered.has(lifetime)) call(handler, lifetime, entered.get(lifetime));
+                        told = true;
+                    }
+                }
+            }
+        } catch (error) {
+            // All of them or none: the ones set up before the failure have not been told of every lifetime
+            // that has come, and would be on with half of what they attach.
+            caughtUpLater = null;
+            for (const name of added.reverse()) kernel.remove(name);
+            throw error;
+        } finally { caughtUpLater = null; }
+    }
+
     const kernel = {
         /**
          * Adds one module and, when it is enabled for this agent, sets it up. A setup that throws stops here, with
@@ -302,31 +363,7 @@ export function createKernel({ agent = null, config = {}, profile = {}, onFailur
          *   when it has one, is this module's settings in place of the agent's
          * @returns {{name: string, on: boolean, handle: any}}
          */
-        add(manifest, { config: ownConfig = config, ...options } = {}) {
-            manifest = defineModule(manifest);
-            if (ending) throw new Error(`Module "${manifest.name}" cannot be added to an agent that is ending`);
-            if (records.some(record => record.name === manifest.name)) throw new Error(`Two modules are called "${manifest.name}"`);
-            const record = { name: manifest.name, manifest, config: ownConfig, options, on: false, handle: null, scope: null };
-            records.push(record);
-            try { record.on = kernel.enables(manifest, { config: ownConfig }); }
-            catch (error) {
-                records.splice(records.indexOf(record), 1);
-                throw failure(record, 'to say whether it is on', error);
-            }
-            if (!record.on) return kernel.module(record.name);
-            record.scope = root.child();
-            record.settingUp = true;
-            try {
-                record.handle = manifest.setup(makeCtx(record, record.scope));
-                if (typeof record.handle?.then === 'function') throw new Error('setup(ctx) returned a promise; set up at once, and do what must wait at a lifetime');
-            } catch (error) {
-                record.scope.end();
-                record.on = false;
-                records.splice(records.indexOf(record), 1);
-                throw failure(record, 'to set up', error);
-            } finally { record.settingUp = false; }
-            return kernel.module(record.name);
-        },
+        add: (manifest, options) => put(manifest, options),
 
         /**
          * Whether a module would run for this agent: what its `enabled` says of the settings and the profile.
@@ -363,34 +400,48 @@ export function createKernel({ agent = null, config = {}, profile = {}, onFailur
          * @param {Object<string, object>} [options.options] - `ctx.options` for the modules named
          */
         load(manifests, { options = {} } = {}) {
-            // On a bot whose lifetimes have come already, every module is set up before any is told of them, as
-            // at a real start: the handlers for what has come are called after the last setup, lifetime by
-            // lifetime, in the modules' order.
-            const waiting = caughtUpLater = [];
-            const added = [];
-            try {
-                for (const manifest of manifests) added.push(kernel.add(manifest, options[manifest?.name]).name);
-                // What a handler attaches for a lifetime that has come waits its turn too: a spawn handler
-                // attached at "scope" is called with the other spawn handlers, after every scope handler.
-                const next = lifetime => inOrder(waiting.filter(due => due.lifetime === lifetime).map(due => due.handler))[0];
-                for (let told = true; told;) {
-                    told = false;
-                    for (const lifetime of Object.keys(LIFETIMES)) {
-                        for (let handler = next(lifetime); handler; handler = next(lifetime)) {
-                            waiting.splice(waiting.findIndex(due => due.handler === handler), 1);
-                            if (handlers[lifetime].includes(handler) && entered.has(lifetime)) call(handler, lifetime, entered.get(lifetime));
-                            told = true;
-                        }
-                    }
-                }
-            } catch (error) {
-                // All of them or none: the ones set up before the failure have not been told of every lifetime
-                // that has come, and would be on with half of what they attach.
-                caughtUpLater = null;
-                for (const name of added.reverse()) kernel.remove(name);
-                throw error;
-            } finally { caughtUpLater = null; }
+            together(added => { for (const manifest of manifests) added(kernel.add(manifest, options[manifest?.name]).name); });
             return kernel;
+        },
+
+        /**
+         * The modules a change of settings reaches, in order: those that name one of them (`settings`), those the
+         * settings as they are now turn on or off, and those that follow one of these (`follows`).
+         * @param {string[]} keys - the settings that changed, and the profile's keys that did
+         * @returns {string[]} their names
+         */
+        affectedBy(keys) {
+            // Every module is asked whether it is on, so that settings it can't go by are thrown here, before any is undone.
+            const reached = new Set(records.filter(({ manifest, config: ownConfig, on }) => kernel.enables(manifest, { config: ownConfig }) !== on
+                || manifest.settings?.some(key => keys.includes(key))).map(record => record.name));
+            for (let before = -1; before !== reached.size;) {
+                before = reached.size;
+                for (const { name, manifest } of records) if (manifest.follows?.some(other => reached.has(other))) reached.add(name);
+            }
+            return records.map(record => record.name).filter(name => reached.has(name));
+        },
+
+        /** Whether none of these modules has a part in what the bot does, so that they can be set up afresh at any moment. */
+        onlyWatch: names => names.every(name => records.find(record => record.name === name)?.manifest.onlyWatches),
+
+        /**
+         * Sets modules up afresh under the settings as they are now, each in its own place in the order: everything
+         * they attached is undone, and those that are enabled are set up together, as `load` does. A module that was
+         * off can come on this way, and one that was on go off. When one fails, none of them is on, the failure is
+         * thrown, and the same call can be made again.
+         * @param {string[]} names - modules the kernel has (`affectedBy`)
+         */
+        renew(names) {
+            const places = records.flatMap((record, at) => (names.includes(record.name) ? [{ record, at }] : []));
+            for (const { record } of [...places].reverse()) kernel.remove(record.name);
+            try {
+                together(added => {
+                    for (const { record, at } of places) added(put(record.manifest, { config: record.config, ...record.options }, at).name);
+                });
+            } catch (error) {
+                for (const { record, at } of places) records.splice(at, 0, Object.assign(record, { on: false, handle: null, scope: null }));
+                throw error;
+            }
         },
 
         /**
@@ -512,14 +563,16 @@ export function createKernel({ agent = null, config = {}, profile = {}, onFailur
         entered: lifetime => entered.has(lifetime),
 
         /**
-         * The end: every module's "end" handler is called, in order and at once, and the promises they return are
-         * waited for, up to a deadline. Call it before the process exits. A handler that fails is reported and
-         * does not stop the others. A second call returns the first one's promise.
+         * The end: every module's "end" handler is called, in order and at once, with why the agent is ending
+         * (`{ reason }`), and the promises they return are waited for, up to a deadline. Call it before the process
+         * exits. A handler that fails is reported and does not stop the others. A second call returns the first
+         * one's promise, and the first call's reason is the one told.
          * @param {object} [options]
          * @param {number} [options.deadlineMs]
+         * @param {string|null} [options.reason] - in words: the shutdown message, say. Null when none was given
          * @returns {Promise<{late: string[]}>} the modules that had not finished at the deadline
          */
-        end({ deadlineMs = 3000 } = {}) {
+        end({ deadlineMs = 3000, reason = null } = {}) {
             if (ending) return ending;
             // Set before any handler runs: one that reaches the end again (through the agent's exit) gets this
             // same promise, and nothing is added or entered from here on.
@@ -529,7 +582,7 @@ export function createKernel({ agent = null, config = {}, profile = {}, onFailur
             for (const handler of inOrder(handlers.end)) {
                 const { record } = handler;
                 try {
-                    const result = handler.fn(makeCtx(record, handler.owner, { setup: false, path: handler.place }));
+                    const result = handler.fn(makeCtx(record, handler.owner, { setup: false, path: handler.place }), { reason });
                     if (typeof result?.then !== 'function') continue;
                     const waited = Promise.resolve(result).then(null, error => log.error(`[framework] ${failure(record, 'at "end"', error).message}`))
                         .then(() => pending.delete(waited));
@@ -600,7 +653,9 @@ export function createKernel({ agent = null, config = {}, profile = {}, onFailur
                 const listWidth = Math.max(0, ...lists.map(([registry]) => registry.name.length));
                 for (const [registry, held] of lists) {
                     const by = new Map();
-                    for (const { by: who, label } of held) by.set(who, [...(by.get(who) ?? []), label]);
+                    // In the modules' order, as everywhere: one set up afresh adds its entries after the others'.
+                    const listed = [...held].sort((a, b) => records.indexOf(a.record) - records.indexOf(b.record));
+                    for (const { by: who, label } of listed) by.set(who, [...(by.get(who) ?? []), label]);
                     lines.push(`${registry.name.padEnd(listWidth)}  ${[...by].map(([who, labels]) => `${who}: ${labels.join(', ')}`).join('; ')}`);
                 }
             }

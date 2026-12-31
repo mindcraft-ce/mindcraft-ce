@@ -1,3 +1,4 @@
+import { carryOut } from '../commands/tool_call.js';
 import { executeTool, getToolDefinitions, isToolAction } from '../commands/tool_registry.js';
 import { toolCallMessage, supportsToolImages } from '../../models/_tool_request.js';
 import settings from '../settings.js';
@@ -28,8 +29,9 @@ const ANYWHERE=/^(?:stop|stfu|restart|clearChat|setMode|goal|endGoal|startConver
 const forThatPlace=call=>!ANYWHERE.test(call.name)&&(call.arguments?.x??call.arguments?.x1)===undefined;
 
 export class TaskAgent {
-    constructor(agent, messageQueue) {
-        this.agent=agent;this.messageQueue=messageQueue;this.is_running=false;this.cancelJob=false;
+    // events: where the Task tells of each tool's result as the model gets it (`tool_end`), the agent system's (system.js)
+    constructor(agent, messageQueue, {events=null}={}) {
+        this.agent=agent;this.messageQueue=messageQueue;this.events=events;this.is_running=false;this.cancelJob=false;
         this.currentTaskDescription=null;this.currentStep=0;this.allowedTools=null;this.lastResults=[];
         this.pendingVisionRequest=null;
     }
@@ -101,6 +103,7 @@ export class TaskAgent {
                         if(executed>=callLimit||batchExecuted>=batchLimit) {
                             result=toolResult('blocked','This call was NOT executed because the tool-call budget was reached.','tool_budget');
                             history.push({role:'tool',name:call.name,tool_call_id:call.id,content:toolResultText(result)});
+                            this.events?.tell('tool_end',{call,result});
                             continue;
                         }
                         if(control) validateArguments(control,call.arguments);
@@ -123,10 +126,15 @@ export class TaskAgent {
                             result=toolResult('ok',`Available: ${requested.join(', ')}. Unavailable: ${call.arguments.names.filter(n=>!allowed.has(n)).join(', ')||'none'}.`);
                         } else {
                             if(!definitions.some(t=>t.function.name===call.name)) throw new Error(`Tool ${call.name} is not granted; use requestTools`);
-                            await narrator.beforeTool(call);
-                            selfPrompterOf(this.agent).handleUserPromptedCmd(this.source==='system'||this.source===this.agent.name,isToolAction(this.agent,call.name));
-                            console.log(`[TaskAgent] Calling tool ${call.name}`,call.arguments);
-                            result=asToolResult(await executeTool(this.agent,call.name,call.arguments,{ownJob:true}));usedTool=true;
+                            const stopped=()=>Boolean(this.cancelJob||shouldInterrupt());
+                            result=asToolResult(await carryOut(this.agent,call,{by:this.requestRole,stopped,perform:async call=>{
+                                await narrator.beforeTool(call);
+                                selfPrompterOf(this.agent).handleUserPromptedCmd(this.source==='system'||this.source===this.agent.name,isToolAction(this.agent,call.name));
+                                console.log(`[TaskAgent] Calling tool ${call.name}`,call.arguments);
+                                const answer=await executeTool(this.agent,call.name,call.arguments,{ownJob:true});
+                                usedTool=true;
+                                return answer;
+                            }}));
                         }
                     } catch(error) {result=toolResult('failed',error.message,error.code||'error');}
                     if(this.cancelJob||shouldInterrupt()) break;
@@ -163,6 +171,7 @@ export class TaskAgent {
                     }
                     history.push({role:'tool',name:call.name,tool_call_id:call.id,content,
                         ...(visionSettings(this.agent.prompter.profile, settings).nativeVision && result.attachments?.length ? {attachments:result.attachments} : {})});
+                    this.events?.tell('tool_end',{call,result});
                     await this.agent.history?.add('system',`${call.name}: ${recordedContent}`);
                     if(this.cancelJob||shouldInterrupt()) break;
                     this.lastResults.push({name:call.name,...result,...(snapshot ? {text:recordedContent} : {})});this.lastResults=this.lastResults.slice(-8);

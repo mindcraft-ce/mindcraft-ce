@@ -1,0 +1,44 @@
+/* One bot's page (bot_page.js): its card over the whole window, in the page's own colors (index.html). */
+
+/* on every card, the name leads to the bot's page */
+a.agent-name { color: inherit; text-decoration: none; }
+a.agent-name:hover, a.agent-name:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+body:not(.one-bot) a.agent-name::after { content: ' ›'; color: var(--faint); font-weight: 400; }
+
+.bot-bar { display: none; }
+.one-bot .bot-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 10px; }
+.bot-bar .here { background: var(--panel-3); color: var(--text); }
+.bot-bar .warn { margin: 0 0 0 8px; }
+
+/* what acts on all the bots, or arranges their cards, has no place here */
+.one-bot .group-bar, .one-bot .agent-head .grip, .one-bot .agent-head [data-part="minBtn"] { display: none; }
+.one-bot .agent-head { cursor: default; }
+
+/* wide enough: how the bot is on the left, what it does beside that, and what is said on the right. The two on the
+   right stay in the window while the left is scrolled, each scrolling by itself */
+@media (min-width: 960px) {
+    .one-bot .agent:not([hidden]) {
+        --first: 2; /* the row the columns start in: under the head, and under a call that waits for an answer */
+        --tall: max(280px, calc(100vh - 345px)); /* the window less all that is over and under a tall column's own list */
+        overflow: visible; /* clipped, nothing in it could stay in the window */
+        display: grid;
+        grid-template-columns: minmax(340px, 2fr) minmax(0, 3fr);
+        /* the row before the last takes the height the tall columns have over the left one, so that the left has no gaps */
+        grid-template-rows: repeat(14, auto) 1fr auto;
+        align-items: start;
+    }
+    .one-bot .agent:has(> .held:not([hidden])) { --first: 3; }
+    .one-bot .agent > * { grid-column: 1; min-width: 0; }
+    .one-bot .agent > .agent-head, .one-bot .agent > .message-row, .one-bot .agent > .held { grid-column: 1 / -1; }
+    .one-bot .agent > .held { grid-row: 2; }
+    .one-bot .agent > .agent-body { grid-row: var(--first); }
+    .one-bot .section:has(> [data-part="map"]) { grid-row: calc(var(--first) + 1); } /* where it is comes before what it has */
+    .one-bot .agent > .message-row { grid-row: 16; position: sticky; bottom: 46px; z-index: 5; background: var(--panel); border-radius: 0 0 var(--radius) var(--radius); }
+    .one-bot .section:has(> [data-part="log"]) { grid-column: 2; grid-row: var(--first) / 16; position: sticky; top: 8px; }
+    .one-bot .section:has(> [data-part="log"]) .log { max-height: none; height: var(--tall); }
+}
+@media (min-width: 1400px) {
+    .one-bot .agent:not([hidden]) { grid-template-columns: minmax(340px, 2fr) minmax(0, 3fr) minmax(0, 3fr); }
+    .one-bot .section:has(> [data-part="historyWrap"]) { grid-column: 3; grid-row: var(--first) / 16; position: sticky; top: 8px; }
+    .one-bot .section:has(> [data-part="historyWrap"]) .history { max-height: none; height: var(--tall); }
+}

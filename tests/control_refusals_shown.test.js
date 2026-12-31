@@ -102,7 +102,7 @@ test('settings the MindServer turns down keep the dialog open with the reason', 
         settingsSpec: { load_memory: { default: false } },
         readProfileForm: () => ({ name: 'andy', model: 'm' }), readForm: () => ({ host: 'h' }),
         closed: 0, settingsDialog: { close() { scope.closed++; } },
-        onSettingsInput() {},
+        onSettingsInput() {}, askSetup() {},
     };
     const els = new Proxy({}, { get: (all, id) => all[id] ??= element() });
     scope.byId = (id) => els[id];

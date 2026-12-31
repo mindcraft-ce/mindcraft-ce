@@ -8,6 +8,7 @@
 // What comes out of here is raw: cells the bot may have no way of seeing. So nothing that decides what the
 // bot does may call it: perception puts every cell through the rules of sight before returning anything,
 // and a caller that looks around with the same eyes must keep only the cells perception says are in view.
+// The browser view calls it too, to draw the world for the person at the page: nothing it reads comes back to the bot.
 import { editionOf } from '../edition/index.js';
 
 // Distance along one axis from a point to a row of 16 cells starting at `low` (0 when the point is

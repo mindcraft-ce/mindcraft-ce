@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import { createWriteStream, mkdirSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { logoutAgent, startAgentWatchdog } from '../mindcraft/mindserver.js';
+import { getBindHost, logoutAgent, startAgentWatchdog } from '../mindcraft/mindserver.js';
 import { dirs } from '../mindcraft/sessions.js';
 import { SERVER_AWAY } from './exit_codes.js';
 
@@ -80,6 +80,8 @@ export class AgentProcess {
         this.pipeOutput = pipeOutput;
         this.startWatchdog = startAgentWatchdog;
         this.logoutAgent = logoutAgent;
+        // Asked before an automatic restart: a promise to wait for, or null when there is nothing to.
+        this.beforeRestart = null;
         this.restartRequested = false;
         // undefined means no restart message was set: a restart uses the default wording. null/'' means an
         // intentional empty first message, which must start without -m instead of falling back to the default.
@@ -126,6 +128,9 @@ export class AgentProcess {
 
         const agentEnv = { ...process.env, MINDCRAFT_AGENT_TOKEN: this.process_token };
         delete agentEnv.MINDCRAFT_CONTROL_TOKEN;
+        // What the agent serves itself, its browser view, is to be reached from where the MindServer is and no further.
+        const host = getBindHost();
+        if (host) agentEnv.MINDCRAFT_BIND_HOST = host;
         const agentProcess = this.spawnProcess(process.execPath, args, {
             stdio: ['inherit', 'pipe', 'pipe'],
             env: agentEnv,
@@ -159,8 +164,13 @@ export class AgentProcess {
             this.restartTimer = setTimeout(() => {
                 this.restartTimer = null;
                 // A manual stop/restart may have superseded this timer while the agent was down.
-                if (this.stopping || this.restartRequested || this.running) return;
-                this._restart(true);
+                const superseded = () => this.stopping || this.restartRequested || this.running;
+                if (superseded()) return;
+                // what must be found first is waited for. Not found, it is tried all the same
+                const finding = this.beforeRestart?.();
+                if (!finding) return this._restart(true);
+                finding.catch(error => console.warn(`Before restarting ${this.name}: ${error.message}`))
+                    .then(() => { if (!superseded()) this._restart(true); });
             }, delay);
             this.restartTimer.unref?.();
         };

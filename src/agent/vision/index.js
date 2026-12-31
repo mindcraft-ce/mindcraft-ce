@@ -17,9 +17,10 @@ export const vision = defineModule({
     about: 'The camera: pictures from the bot\'s eye, described by the vision model or seen by the model itself',
     enabled: (config, profile) => hasCamera(profile, config),
     // What the rest of the agent reads of vision without the module: the settings native vision's tools and the
-    // prompt are shaped by, and the browser view of what the bot sees (`render_bot_view`), which is no camera, with
-    // the check of its optional packages that it loads by.
-    shares: ['vision_settings.js', 'browser_viewer.js', 'viewer_packages.js'],
+    // prompt are shaped by, and the check of the optional packages that the browser view (src/agent/browser_view/)
+    // draws with too.
+    shares: ['vision_settings.js', 'viewer_packages.js'],
+    settings: ['allow_vision', 'fair_play', 'fair_play_custom', 'native_vision', 'vision_image_width', 'vision_image_height', 'vision_image_quality'],
     setup,
 });
 

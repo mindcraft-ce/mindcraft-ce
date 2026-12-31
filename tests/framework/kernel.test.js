@@ -415,3 +415,12 @@ test('the end is gone through once, even when a handler reaches it again, and ta
     assert.deepEqual(await outer, { late: [] });
     assert.deepEqual(seen, ['a end', 'b end']);
 });
+
+test('a module\'s lists are its own: those it was described with can still be changed', () => {
+    const settings = ['one'], shares = ['thing.js'];
+    const module = defineModule({ name: 'lists', settings, shares, setup() {} });
+    settings.push('two');
+    shares.push('other.js');
+    assert.deepEqual([module.settings, module.shares], [['one'], ['thing.js']]);
+    assert.ok(Object.isFrozen(module.settings));
+});

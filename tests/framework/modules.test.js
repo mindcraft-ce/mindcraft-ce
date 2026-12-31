@@ -14,24 +14,28 @@ import { startTickPhase } from '../../src/utils/tick.js';
 
 const quiet = { log() {}, warn() {}, error() {} };
 /** Settings with every module off. */
-const ALL_OFF = { fair_play: 'off', world_memory: false, smelting: false, allow_vision: false };
+const ALL_OFF = { fair_play: 'off', world_memory: false, smelting: false, allow_vision: false, render_bot_view: false, live_log: false };
+/** The modules every agent has, with those between them that a test turns on, in the order of the list. */
+const always = (...names) => MODULES.map(module => module.name).filter(name => ['self_prompting', 'tick_reflexes', 'page_controls', ...names].includes(name));
 
 test('the modules are listed in the order they are set up in', () => {
-    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'vision', 'tick_reflexes', 'world_memory', 'fair_play', 'smelting']);
+    assert.deepEqual(MODULES.map(module => module.name), ['self_prompting', 'vision', 'tick_reflexes', 'world_memory', 'fair_play', 'smelting', 'page_controls', 'render_bot_view', 'live_log']);
     for (const module of MODULES) assert.ok(Object.isFrozen(module) && module.about, `${module.name} is a checked manifest that says what it does`);
 });
 
 test('each module is off until its setting turns it on, but for the ones every agent has', () => {
     const on = config => MODULES.filter(module => !module.enabled || module.enabled(config, {})).map(module => module.name);
-    // Self-prompting and the tick reflexes are every agent's: no setting turns them off.
-    assert.deepEqual(on(ALL_OFF), ['self_prompting', 'tick_reflexes']);
-    assert.deepEqual(on({}), ['self_prompting', 'tick_reflexes']);
-    assert.deepEqual(on({ ...ALL_OFF, world_memory: true }), ['self_prompting', 'tick_reflexes', 'world_memory']);
-    assert.deepEqual(on({ ...ALL_OFF, fair_play: 'strict' }), ['self_prompting', 'tick_reflexes', 'fair_play']);
-    assert.deepEqual(on({ ...ALL_OFF, allow_vision: true }), ['self_prompting', 'vision', 'tick_reflexes']);
-    assert.deepEqual(on({ ...ALL_OFF, smelting: true }), ['self_prompting', 'tick_reflexes', 'smelting']);
+    // Self-prompting and the tick reflexes are every agent's: no setting turns them off. So is what the MindServer page
+    // can ask.
+    assert.deepEqual(on(ALL_OFF), always());
+    assert.deepEqual(on({}), always());
+    assert.deepEqual(on({ ...ALL_OFF, world_memory: true }), always('world_memory'));
+    assert.deepEqual(on({ ...ALL_OFF, fair_play: 'strict' }), always('fair_play'));
+    assert.deepEqual(on({ ...ALL_OFF, allow_vision: true }), always('vision'));
+    assert.deepEqual(on({ ...ALL_OFF, smelting: true }), always('smelting'));
     // The camera draws dark places lit, so fair play's limit on sight turns it off.
-    assert.deepEqual(on({ allow_vision: true, fair_play: 'strict' }), ['self_prompting', 'tick_reflexes', 'fair_play']);
+    assert.deepEqual(on({ allow_vision: true, fair_play: 'strict' }), always('fair_play'));
+    assert.deepEqual(on({ ...ALL_OFF, live_log: true }), always('live_log'));
     // A profile can turn a module on or off for its own agent.
     const [worldMemory, fairPlay] = ['world_memory', 'fair_play'].map(name => MODULES.find(module => module.name === name));
     assert.equal(fairPlay.enabled({ fair_play: 'off' }, { fair_play: 'strict' }), true);
@@ -57,7 +61,7 @@ test('starting the modules gives the agent a kernel, found from the agent and it
     } }], { config: { ...ALL_OFF, world_id: 'home' } });
     assert.equal(kernelOf(agent), kernel);
     assert.equal(kernelOf(bot), kernel);
-    assert.deepEqual(kernel.modules.filter(module => module.on).map(module => module.name), ['self_prompting', 'tick_reflexes', 'watch']);
+    assert.deepEqual(kernel.modules.filter(module => module.on).map(module => module.name), [...always(), 'watch']);
     bot.emit('inject_allowed');
     bot.emit('spawn');
     assert.deepEqual(seen, [['setup', 'andy'], 'plugins', 'world:home/overworld']);
