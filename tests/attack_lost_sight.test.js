@@ -22,7 +22,7 @@ function fightingBot(target, onAttack) {
         entities: { [target.id]: target },
         inventory: { items: () => [] },
         stops: 0,
-        pvp: { attacking: false, attack(entity) { this.attacking = true; onAttack(entity); }, stop() { this.attacking = false; bot.stops++; } },
+        pvp: { attackRange: 3.5, attacking: false, attack(entity) { this.attacking = true; onAttack(entity); }, stop() { this.attacking = false; bot.stops++; } },
         pathfinder: { movements: null, setMovements() {} },
         nearestEntity: () => null,
     };
@@ -97,6 +97,40 @@ test('a fallen mob the bot saw lying there is a kill, whichever way it looked as
     delete bot.entities[target.id];
     assert.equal(await fight, true, bot.output);
     assert.match(bot.output, /Successfully killed zombie\./);
+});
+
+// Runs a fight on a clock of its own, for a while, and says whether it ended by then and with what.
+async function fightFor(t, seconds, start) {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
+    let ended = null;
+    start().then(won => { ended = { won }; });
+    for (let i = 0; i < seconds * 2 && !ended; i++) {
+        t.mock.timers.tick(500);
+        for (let turns = 0; turns < 5; turns++) await new Promise(resolve => setImmediate(resolve));
+    }
+    return ended;
+}
+
+test('a mob that stays out of reach, with no way nearer, is given up, and the bot says so', async t => {
+    // A cow in a pen, knocked back by the first hit to where the bot at the fence can't reach it.
+    const target = { ...zombie(), position: new Vec3(4.2, 64, 0) };
+    const bot = fightingBot(target, () => {});
+    const ended = await fightFor(t, 60, () => attackEntity(bot, target, true));
+    assert.deepEqual(ended, { won: false }, 'it does not stand there for good');
+    assert.match(bot.output, /Could not get to the zombie/);
+    assert.equal(bot.pvp.attacking, false);
+});
+
+test('a mob the bot is getting nearer to, or has in reach, is not given up', async t => {
+    // A chase of twenty seconds, then a long fight within reach.
+    const target = { ...zombie(), position: new Vec3(15, 64, 0) };
+    const bot = fightingBot(target, () => {});
+    const ended = await fightFor(t, 40, () => {
+        setInterval(() => { const p = bot.entity.position; if (target.position.x - p.x > 3) bot.entity.position = p.offset(0.3, 0, 0); }, 500);
+        return attackEntity(bot, target, true);
+    });
+    assert.equal(ended, null, bot.output);
+    bot.interrupt_code = true;
 });
 
 test('a mob in plain view that the server takes away without its dying is not claimed as killed', async () => {
