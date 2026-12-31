@@ -20,6 +20,7 @@ import { EventEmitter } from 'events';
 import { createRequire } from 'module';
 import { Vec3 } from 'vec3';
 import { makeMembrane } from './membrane.js';
+import { makeLog } from './printed.js';
 import * as skills from './skills.js';
 import * as world from './world.js';
 
@@ -84,7 +85,7 @@ export function makeSandbox(bot) {
     const endowments = {
         skills: membrane.wrap(skills),
         world: membrane.wrap(world),
-        log: membrane.wrap(skills.log),
+        log: makeLog(membrane.wrap(line => skills.log(bot, line))),
         Vec3: membrane.wrap(Vec3),
         require: membrane.wrap((name) => load(String(name))),
     };

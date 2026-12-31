@@ -471,3 +471,50 @@ test('Date, RegExp, Set, errors and typed arrays are usable through the membrane
     assert.deepEqual(seen.error, [true, 'bad', 'Error: bad']);
     assert.deepEqual(seen.bytes, [true, 3, 1, 6]);
 });
+
+test('all that the code prints reaches the output, objects by what is in them', async () => {
+    const bot = makeBot();
+    await run(bot, `
+        log(bot, 'distance:', (3.7).toFixed(2));
+        log(bot, 'block now:', { facing: 'south' }, [1, { half: 'top' }], new Map([['oak_log', 3]]));
+        log(bot, 'at', new Vec3(1, 2, 3), bot.entity.position, bot.blockAt(new Vec3(0, 1, 2)));
+        log(bot, true, null, undefined, 5n, new Error('no path'), function dig() {});
+        log(bot, 'plain');
+        log(bot);
+        skills.log(bot, 'logs:', 4);
+    `);
+    assert.deepEqual(bot.output.split('\n'), [
+        'distance: 3.70',
+        'block now: {"facing":"south"} [1,{"half":"top"}] [["oak_log",3]]',
+        'at (1, 2, 3) (1, 64, 1) {"name":"stone","position":{"x":0,"y":1,"z":2}}',
+        'true null undefined 5 Error: no path [function dig]',
+        'plain', '', 'logs: 4', '',
+    ]);
+});
+
+test('printing an object shows no more of it than the code can read', async () => {
+    const bot = makeBot();
+    await run(bot, `
+        log(bot, bot);
+        log(bot, { mine: bot.pathfinder });
+        log(bot, mcData);
+        const ring = {}; ring.ring = ring; log(bot, 'ring', ring);
+        log(bot, { toJSON() { throw new Error('no'); } }, { toString() { throw 1; } }, 'and on');
+    `);
+    assert.doesNotMatch(bot.output, /SECRET/);
+    const unprintable = "[an object that can't be printed]";
+    assert.deepEqual(bot.output.split('\n').slice(-3), [`ring ${unprintable}`, `${unprintable} ${unprintable} and on`, '']);
+    // a bot small enough to be printed whole
+    const small = makeBot();
+    delete small.pathfinder;
+    delete small.registry;
+    small._client.socket = null;
+    await run(small, `log(bot, { it: { bot } });`);
+    assert.match(small.output, /"position"/);
+    assert.doesNotMatch(small.output, /SECRET/);
+});
+
+test('the code can not swap or change its log', async () => {
+    const bot = makeBot();
+    await assert.rejects(run(bot, `'use strict'; log.extra = 1;`), TypeError);
+});
