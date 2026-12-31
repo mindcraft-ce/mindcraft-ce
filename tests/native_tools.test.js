@@ -17,6 +17,18 @@ const tools = [{ type: 'function', function: { name: 'stats', description: 'Get 
 const input = [{ role: 'user', content: 'Where am I?' }];
 const completion = (content, tool_calls = []) => ({ choices: [{ finish_reason: 'stop', message: { content, tool_calls } }] });
 
+test('a number outside its range is refused with the range it may have', async () => {
+    const refused = (name, args) => executeTool({}, name, args).then(() => assert.fail(`${name} was taken`), error => error.message);
+    assert.equal(await refused('searchForEntity', { type: 'sheep', search_range: 600 }), "Param 'search_range' is outside its allowed range: at least 1 and under 512");
+    assert.equal(await refused('breakBlockAt', { x: 1, y: 400, z: 0 }), "Param 'y' is outside its allowed range: at least -64 and under 320");
+    assert.equal(await refused('digDown', { distance: 0 }), "Param 'distance' is outside its allowed range: 1 or more");
+});
+
+test('a mob can be looked for close by', () => {
+    const [min] = getCommand('!searchForEntity').params.search_range.domain;
+    assert.ok(min <= 8, `from ${min} blocks`);
+});
+
 test('native schemas retain develop commands, optional arguments and per-agent restrictions', () => {
     setSettings({ allow_insecure_coding: true });
     const names = getToolDefinitions({}).map(t => t.function.name);
