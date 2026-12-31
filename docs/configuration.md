@@ -52,6 +52,7 @@ Most of these can be overridden per profile in a bot profile.
 | `world_memory` | `false` | Remember seen blocks, chests, places and changes. See [World memory](world-memory.md) |
 | `smelting` | `false` | Smelt in a furnace that isn't in use, with the fuel planned and the window shut, or load one and come back later. See [Smelting](smelting.md) |
 | `owner_notes` | `true` | What you write in `bots/notes/` is part of what your bots go by. With no notes nothing is added. See [Notes for your bots](owner-notes.md) |
+| `situation` | `false` | Tell the model what is worth acting on: a full bag, little food, nightfall, worn tools, the way home. See [How things stand](agent-system.md#how-things-stand) |
 | `allow_vision` | `false` | Give the agent a camera: `!lookAtPlayer` and `!lookAtPosition`, whose screenshots the vision model interprets. Off, the agent has neither command |
 | `native_vision` | `false` | Enable native vision tools while `allow_vision` is on. See [Native vision and building tools](native-vision.md) |
 | `building_tools` | `false` | Building and block-state inspection, explicit block-state placement and non-destructive walking. See [Block states](block-state-tools.md) and [Walking tool](walking-tool.md) |
