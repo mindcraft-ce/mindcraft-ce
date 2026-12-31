@@ -10,6 +10,8 @@
 const SETTING_SECTIONS = [
     { id: 'rules', title: 'Rules and memory', about: 'What it may know and do, and what it remembers of the world',
         keys: ['fair_play', 'fair_play_custom', 'world_memory', 'smelting', 'blocked_actions', 'restrict_to_inventory'] },
+    { id: 'told', title: 'What the model is told', about: 'What is added to the words its models read',
+        keys: ['owner_notes'] },
     { id: 'brain', title: 'Brain', about: 'Planning and goals over the model that does the work', parent: 'use_brain_agent', value: true,
         keys: ['use_rp_agent', 'brain_model', 'task_model', 'brain_check_in_seconds'] },
     { id: 'map', title: 'Map service', about: 'Cartography, a map program beside the bot', parent: 'cartography_enabled', value: true,

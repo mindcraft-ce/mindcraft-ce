@@ -12,6 +12,7 @@ import tickReflexes from './tick_reflexes/index.js';
 import worldMemory from './memory/index.js';
 import fairPlay from './fairplay/index.js';
 import smelting from './smelting/index.js';
+import ownerNotes from './owner_notes/index.js';
 import pageControls from './page/index.js';
 import browserView from './browser_view/index.js';
 import liveLog from './live_log/index.js';
@@ -30,6 +31,8 @@ export const MODULES = Object.freeze([
     fairPlay,
     // A furnace is loaded with its fuel, shut, and come back to (`smelting`).
     smelting,
+    // What the bot's owner wrote for it is in the instructions of its models (`owner_notes`).
+    ownerNotes,
     // What a person can do to the bot from the MindServer page. Always on, and it does nothing by itself.
     pageControls,
     // A page that shows a person what the bot sees (`render_bot_view`). It does nothing to the bot.

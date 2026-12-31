@@ -160,6 +160,10 @@ const settings = {
     // needs, shuts it and comes back for what is done. Adds !loadFurnace, !collectFurnace and !furnaces, to load a
     // furnace and do something else meanwhile. Works with fair play on or off. See docs/smelting.md.
     "smelting": false,
+    // Owner's notes: what you write in .md files under bots/notes/ is part of what your bots go by, such as a server's
+    // rules and commands, or what belongs to whom. bots/notes/<server>/ is for one server alone, bots/<name>/notes/ for
+    // one bot. Changes are read while the bot runs, and with no notes nothing is added. See docs/owner-notes.md.
+    "owner_notes": true,
 
     // Modules of your own, by name, set up after the built-in ones in the order listed. Each name is looked for
     // in the extra_modules/ folder at the repository's root (not committed): extra_modules/<name>/index.js or

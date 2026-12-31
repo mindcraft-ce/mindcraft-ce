@@ -6,8 +6,9 @@ agent sets its modules up through a **kernel**, which also tells them when the m
 and undoes what they attached. This page is the contract between the two.
 
 Self-prompting (`!goal`), vision (`allow_vision`), the reflexes on the physics tick, world memory, fair play, smelting,
-and what the MindServer page can do to a bot and shows of it (`src/agent/page/`, `render_bot_view`, `live_log`) are the
-modules there are. The rest of the agent is as it was: a part of it becomes a module when something is gained by it.
+the owner's notes, and what the MindServer page can do to a bot and shows of it (`src/agent/page/`, `render_bot_view`,
+`live_log`) are the modules there are. The rest of the agent is as it was: a part of it becomes a module when something
+is gained by it.
 
 ## At a Glance
 
