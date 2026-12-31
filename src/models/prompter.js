@@ -16,6 +16,8 @@ import { responseFormatSchema } from './_response_format.js';
 import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
 import { callModel } from './model_call.js';
+import { INSTRUCTIONS, SITUATION } from './points.js';
+import { run } from '../agent/framework/index.js';
 import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_layout.js';
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
 import { isFailureReply } from './failure_replies.js';
@@ -28,8 +30,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Every native tool request gets the bot's stats and inventory in its fresh block, whatever its template
-// names, as it always has.
-const TOOL_STATE = ['$STATS', '$INVENTORY'];
+// names, and what the agent's modules say of how things stand: a profile with prompts of its own is told too.
+const TOOL_STATE = ['$STATS', '$INVENTORY', '$SITUATION'];
+
+// What a request says with no module adding to it: the system prompt as it is written, and nothing of how things stand.
+const asWritten = text => text;
+const nothingToTell = () => [];
 
 // Messages can carry plain text or structured content blocks. Only text is searched for a code task.
 function messageText(content) {
@@ -415,16 +421,21 @@ export class Prompter {
 
     // Lays out a request from a template (prompt_layout.js): the system prompt, filled in, and the parts it
     // sends in the fresh block after the conversation. `keep` leaves changing parts in the system prompt.
-    async layoutRequest(template, messages, examples = null, { keep = [] } = {}) {
+    // `role` is who asks, so that a module can add to one role's instructions and leave another's (INSTRUCTIONS).
+    async layoutRequest(template, messages, examples = null, { keep = [], role = 'conversation' } = {}) {
         const { system, fresh } = layoutPrompt(template, { keep });
-        return { system: await this.replaceStrings(system, messages, examples), fresh };
+        const filled = await this.replaceStrings(system, messages, examples);
+        return { system: run(this.agent, INSTRUCTIONS, asWritten, filled, role), fresh };
     }
 
     // The messages with the fresh block of `parts` after them, filled in now. The bot's state is read only once
-    // it is in the world.
-    withFresh(messages, parts, examples = null) {
+    // it is in the world. `role` is who asks, for what the modules tell each role of how things stand (SITUATION).
+    withFresh(messages, parts, examples = null, role = 'conversation') {
         const inWorld = Boolean(this.agent.bot?.entity?.position && this.agent.bot?.inventory);
-        return appendFresh(messages, parts, part => this.replaceStrings(part, messages, examples), { inWorld });
+        const fill = async part => part === '$SITUATION'
+            ? run(this.agent, SITUATION, nothingToTell, role).join('\n')
+            : await this.replaceStrings(part, messages, examples);
+        return appendFresh(messages, parts, fill, { inWorld });
     }
 
     async checkCooldown() {
@@ -444,7 +455,7 @@ export class Prompter {
         const examples = this.use_tools ? {createExampleMessage: () => Promise.resolve('Use the native function interface, not inline !commands.')} : this.convo_examples;
         const model = source === 'brain' ? this.brain_model : source === 'rp' ? this.rp_model : this.chat_model;
         // The tool path's examples line is the same every turn, so it stays in the system prompt.
-        const layout = await this.layoutRequest(this.profile[key], messages, examples, { keep: this.use_tools ? ['$EXAMPLES'] : [] });
+        const layout = await this.layoutRequest(this.profile[key], messages, examples, { keep: this.use_tools ? ['$EXAMPLES'] : [], role: source });
         let prompt = layout.system;
         if (source === 'brain') {
             const taskTools = getToolDefinitions(this.agent);
@@ -474,8 +485,8 @@ export class Prompter {
 
     // Answers the reply's text, its tool calls, and what the model thought first when its provider wants that back
     // with the turn (toolCallMessage).
-    // `fresh`: the parts of the prompt's template it sends in the fresh block (layoutRequest), with the stats and
-    // inventory; `examples` fills them in.
+    // `fresh`: the parts of the prompt's template it sends in the fresh block (layoutRequest), with those every tool
+    // request gets (TOOL_STATE); `examples` fills them in.
     // A model that was offered tools and gives a reply that can't be used is told so and asked again (bad_reply.js).
     async requestTools(messages, prompt, tools = [], response_format = null, model = this.chat_model, role = 'task',
         { fresh = [], examples = null } = {}) {
@@ -489,7 +500,7 @@ export class Prompter {
     // One native tool request, sent once.
     async sendToolRequest(messages, prompt, tools, response_format, model, role, { fresh, examples, cancelled }) {
         await this.checkCooldown();
-        const requestMessages = await this.withFresh(messages, freshParts(fresh, TOOL_STATE), examples);
+        const requestMessages = await this.withFresh(messages, freshParts(fresh, TOOL_STATE), examples, role);
         if (cancelled()) throw new Error('Request cancelled');
         const seconds = this.profile.request_timeout_seconds ?? settings.request_timeout_seconds ?? 120;
         if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('request_timeout_seconds must be positive');
@@ -640,9 +651,9 @@ export class Prompter {
         await this.checkCooldown();
         let system, request, resp;
         try {
-            const layout = await this.layoutRequest(this.profile.coding, messages, this.coding_examples);
+            const layout = await this.layoutRequest(this.profile.coding, messages, this.coding_examples, { role: 'coding' });
             system = layout.system;
-            request = await this.withFresh(messages, layout.fresh, this.coding_examples);
+            request = await this.withFresh(messages, layout.fresh, this.coding_examples, 'coding');
             resp = await this.usage.run('coding', () => this.code_model.sendRequest(request, system));
         }
         finally { this.awaiting_coding = false; }

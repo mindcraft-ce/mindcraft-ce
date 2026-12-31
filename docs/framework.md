@@ -202,6 +202,19 @@ runner, because an action's result is not always read: a mode's is thrown away, 
 lost with it. A result whose words code parses again is not run through it either (`inspectBuilding`'s grid,
 which is shortened in later requests): what the modules have to tell waits for the next result.
 
+**What a module tells the model with every request goes in one of two places,** both in `src/models/points.js`, by
+whether it changes. What reads the same each time goes in `INSTRUCTIONS`, at the end of the system prompt, which
+providers [reuse from their cache](prompt-caching.md). What changes from call to call goes in `SITUATION`, after the
+conversation. Both are handed the role that asks (`brain`, `task`, `conversation`, ...), so a module can leave out the
+ones it has nothing for:
+
+```js
+import { INSTRUCTIONS, SITUATION } from '../../models/points.js';
+
+ctx.intercept(INSTRUCTIONS, 'notes', (next, text, role) => next(`${text}\nThe red chest is mine.`, role));
+ctx.intercept(SITUATION, 'facts', (next, role) => [...next(role), 'It will be night in about 3 minutes.']);
+```
+
 **What the bot's body does is in `src/agent/body/points.js`:** today the opening of a block (`OPEN_BLOCK`), the
 item in the hand (`ACTIVATE_ITEM`, `DEACTIVATE_ITEM`, `CONSUME`) and the meals the auto-eat starts (`EAT`). A module
 that wants a say in another of the bot's methods adds a pipeline for it there, and no module replaces a method of
@@ -242,7 +255,9 @@ point.
 
 ```text
 THE TURN: a message comes in, and the model answers it
-  the model is asked           COMMANDS                        the commands it is told of, and may call
+  the model is asked
+    what it is told            INSTRUCTIONS, SITUATION         the prompter: standing, and for this request
+    what it may call           COMMANDS                        the commands it is told of
   it calls a command
     the bot's body moves       OPEN_BLOCK, ACTIVATE_ITEM, ...  mineflayer's own methods
     a stock skill asks         WORLD_QUERIES                   every block and entity search of world.js
@@ -275,7 +290,7 @@ THE LIFE: the bot's own moments
 | `src/agent/turn/points.js` | Pipelines `MESSAGE` (a message that came in, which a module may take), `TURN` (the agent answering one, or running a player's command), `REPLY` (words the bot says) and `RESULT` (the words of a result the model is about to read) |
 | `src/agent/commands/points.js` | The registry `COMMANDS`, and the pipeline `TOOL_CALL`: each call the model makes of a tool |
 | `src/agent/action/points.js` | The pipeline `ACTION`: every action the bot takes, a mode's included |
-| `src/models/points.js` | The pipeline `MODEL_CALL`: each request a model is sent |
+| `src/models/points.js` | What the agent asks of models, each a pipeline: `INSTRUCTIONS` (band `notes`), the standing instructions of a request, for each role; `SITUATION` (band `facts`), lines on how things stand, sent after the conversation for one request alone; `MODEL_CALL` (band `record`), each request a model is sent |
 | `src/agent/body/points.js` | Pipelines over the bot's own methods: `OPEN_BLOCK`; the item in the hand, `ACTIVATE_ITEM`, `DEACTIVATE_ITEM`, `CONSUME`; and `EAT`, a meal the auto-eat starts |
 | `src/agent/library/world_queries.js` | The slot `WORLD_QUERIES`: every block and entity search of `world.js` |
 | `src/agent/library/points.js` | The slot `SMELT_WAY`: another way to smelt, asked by the smelting skills |
@@ -404,7 +419,7 @@ there that you would run yourself.
 | `src/agent/body/points.js` | The pipelines over the bot's own methods, and what each band decides |
 | `src/agent/commands/points.js`, `src/agent/commands/tool_call.js` | The registry of the commands the model has, and the calls it makes of its tools, with `carryOut`, which runs their pipeline |
 | `src/agent/action/points.js` | The pipeline over the agent's action runner |
-| `src/models/points.js`, `src/models/model_call.js` | The requests a model is sent, and `callModel`, which runs their pipeline |
+| `src/models/points.js`, `src/models/model_call.js` | What a model is told and the requests it is sent; `callModel` runs `MODEL_CALL`, and the prompter (`src/models/prompter.js`) the other two |
 | `src/agent/turn/points.js`, `src/agent/turn/message.js`, `src/agent/turn/result.js` | A message, the turn at it, the reply and the result as the model reads it, and what runs their pipelines |
 | `src/agent/perception/points.js` | What the bot may know: the rules of sight in force, answered by fair play, and what it perceives, answered by world memory or by fair play |
 | `src/agent/memory/points.js` | World memory's handle, for the modules that ask what the bot remembers |

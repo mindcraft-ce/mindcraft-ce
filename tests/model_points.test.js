@@ -1,11 +1,12 @@
-// Each request a model is sent, as a point a module stands round (MODEL_CALL, src/models/points.js).
+// What the agent asks of models, at the points a module can stand at (src/models/points.js): each request a model is
+// sent (MODEL_CALL), and what a module adds to what it is told (INSTRUCTIONS, SITUATION).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Prompter } from '../src/models/prompter.js';
 import { UsageMeter } from '../src/models/usage.js';
 import { setSettings } from '../src/agent/settings.js';
-import { MODEL_CALL } from '../src/models/points.js';
+import { INSTRUCTIONS, MODEL_CALL, SITUATION } from '../src/models/points.js';
 import { attach } from './helpers/attach.js';
 
 // A model whose every answer is scripted, and that reports its token counts as a provider does.
@@ -68,4 +69,70 @@ test('a plain completion goes through MODEL_CALL under the role it runs in, once
     assert.equal(await model.sendRequest([], 'No role.'), 'A plain answer.');
     assert.deepEqual(seen, [['summary', 'text', 'Summarize.', 'A plain answer.'], ['vision', 'text', 'Describe.', 'A plain answer.'],
         ['text', 'text', 'No role.', 'A plain answer.']]);
+});
+
+// An agent whose prompter asks one scripted model, whoever asks. Every part of a template reads as its own name, so a
+// test sees what was filled in and what was not.
+function promptingAgent(profile = {}) {
+    setSettings({ base_profile: 'assistant', num_examples: 0, blocked_actions: [] });
+    const agent = Object.assign(agentWithBot(), { blocked_actions: [] });
+    const prompter = new Prompter(agent, { name: 'TestBot', model: 'ollama/test', cooldown: 0, conversing: 'Talk.', coding: 'Code.', brain_agent: 'Plan.',
+        rp_agent: 'Voice.', task_agent: 'Work.', ...profile });
+    prompter.replaceStrings = part => Promise.resolve(part.replace(/^\$(\w+)$/, '$1 read'));
+    const sent = [];
+    const model = {
+        model_name: 'scripted-1',
+        sendRequest: (turns, system) => { sent.push({ turns, system }); return Promise.resolve('ok'); },
+        sendToolRequest: (turns, system) => { sent.push({ turns, system }); return Promise.resolve(['ok', []]); },
+    };
+    for (const key of ['chat_model', 'code_model', 'brain_model', 'task_model', 'rp_model']) prompter[key] = model;
+    return { agent: Object.assign(agent, { prompter }), prompter, sent };
+}
+const TURNS = [{ role: 'user', content: 'Player: hi' }];
+
+test('what a module adds to the instructions is in the system prompt of every role, as it is written', async t => {
+    t.after(() => setSettings({}));
+    const { agent, prompter, sent } = promptingAgent();
+    attach(agent, ctx => ctx.intercept(INSTRUCTIONS, 'notes', (next, text, role) => next(`${text}\n[for ${role}: $STATS]`, role)));
+    for (const role of ['conversation', 'brain', 'rp']) await prompter.handleRequest(role, TURNS, []);
+    await prompter.promptConvo(TURNS);
+    await prompter.promptCoding(TURNS);
+    const roles = ['conversation', 'brain', 'rp', 'conversation', 'coding'];
+    assert.deepEqual(sent.map(({ system }) => system.match(/\[for .*\]/)?.[0]), roles.map(role => `[for ${role}: $STATS]`));
+    assert.match((await prompter.layoutRequest('Work.', [], null, { role: 'task' })).system, /^Work\.\n\[for task/);
+});
+
+test('how things stand goes out last with a native tool request, afresh each time, and is never kept', async t => {
+    t.after(() => setSettings({}));
+    const { agent, prompter, sent } = promptingAgent();
+    let minutes = 3;
+    attach(agent, ctx => ctx.intercept(SITUATION, 'facts', (next, role) => role === 'rp' ? next(role) : [...next(role), `Night in ${minutes--} minutes.`]));
+    const turns = [...TURNS];
+    await prompter.handleRequest('conversation', turns, []);
+    await prompter.requestTools(turns, 'Work.', [], null, prompter.task_model, 'task');
+    await prompter.handleRequest('rp', turns, []);
+    const [talk, work, voice] = sent.map(request => request.turns.at(-1).content);
+    assert.match(talk, /INVENTORY read\nNight in 3 minutes\.$/);
+    assert.match(work, /Night in 2 minutes\.$/);
+    assert.match(voice, /INVENTORY read$/, 'a role it has nothing for is told nothing');
+    assert.deepEqual(turns, TURNS);
+    assert.doesNotMatch(sent[0].system, /Night/);
+});
+
+test('a text request is told how things stand where its template says so', async t => {
+    t.after(() => setSettings({}));
+    const { agent, prompter, sent } = promptingAgent({ use_function_calling: false, conversing: 'Talk.', coding: 'Code.\n$SITUATION' });
+    attach(agent, ctx => ctx.intercept(SITUATION, 'facts', (next, role) => [...next(role), `Told to ${role}.`]));
+    await prompter.promptConvo(TURNS);
+    await prompter.promptCoding(TURNS);
+    assert.deepEqual(sent[0].turns, TURNS);
+    assert.match(sent[1].turns.at(-1).content, /Told to coding\.$/);
+});
+
+test('with no module at either point a request is as it was written', async t => {
+    t.after(() => setSettings({}));
+    const { prompter, sent } = promptingAgent();
+    await prompter.handleRequest('conversation', TURNS, []);
+    assert.equal(sent[0].system, 'Talk.');
+    assert.match(sent[0].turns.at(-1).content, /STATS read\nINVENTORY read$/);
 });

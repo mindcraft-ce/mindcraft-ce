@@ -1,5 +1,26 @@
-// What the agent asks of models, as a pipeline a module can stand in (docs/framework.md).
+// What the agent asks of models, as pipelines a module can stand in (docs/framework.md). Two add to what a model is
+// told: its standing instructions, and how things stand now. The third stands round a request once it is put together.
 import { definePipeline } from '../agent/framework/index.js';
+
+/**
+ * The standing instructions of a request: `(text, role)` answers the system prompt, with what a module adds to it.
+ * Run by the prompter (`layoutRequest`) once the template is filled in, so a `$WORD` in what a module adds is plain
+ * text. `role` is who asks: `brain`, `task`, `rp`, `conversation` or `coding`.
+ *
+ * Providers reuse the unchanged start of a request from one call to the next, and the system prompt is that start. So
+ * what is added here must read the same from one request to the next. What changes goes in `SITUATION`.
+ * - `notes`: what the bot's owner wants it to know.
+ */
+export const INSTRUCTIONS = definePipeline({ name: 'instructions', about: 'The standing instructions of a model\'s request', bands: ['notes'], sync: true });
+
+/**
+ * How things stand as a request goes out: `(role)` answers lines of text, which are sent after the conversation with
+ * the bot's stats and inventory. They are for this request alone and never kept, so they may change on every call. A
+ * module puts its lines after those of `next(role)`, and says nothing for a role that has no use for them. Run by the
+ * prompter for every native tool request, and for a text request whose template names `$SITUATION`.
+ * - `facts`: what the bot can tell of itself and its place in the world.
+ */
+export const SITUATION = definePipeline({ name: 'situation', about: 'How things stand, told with a model\'s request', bands: ['facts'], sync: true });
 
 /**
  * One request to a model, from the moment it is put together to its answer. Run by `callModel` (model_call.js) with
