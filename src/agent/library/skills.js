@@ -25,7 +25,9 @@ async function placeDelay() {
 // below this health, out of 20, the bot gets away from mobs instead of fighting them
 export const RETREAT_HEALTH = 8;
 
-export function log(bot, message) {
+// Generated code gives skills.log several values, as it does console.log.
+export function log(bot, ...values) {
+    const message = values.map(String).join(' ');
     if (actionContext(bot)?.signal.aborted) {
         console.debug('Cancelled action output:', message);
         return;

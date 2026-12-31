@@ -51,6 +51,11 @@ test('a sandbox setup that fails is reported as itself, and set up again on the 
     assert.match(summary, /second/);
 });
 
+test('console.log in the code tells the model every value it is given', async t => {
+    const { coder, history } = codingAgent(t, ['await null; console.log("logs left:", 3, { type: "oak" });']);
+    assert.match(await coder.generateCode(history), /logs left: 3 \{"type":"oak"\}/);
+});
+
 for (const [label, thrown, text] of [['null', 'null', /THREW ERROR: null/], ['undefined', 'undefined', /THREW ERROR: undefined/]]) {
     test(`code that throws ${label} gets another try`, async t => {
         const { coder, asked, history } = codingAgent(t, [
