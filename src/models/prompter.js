@@ -654,7 +654,9 @@ export class Prompter {
         await this.checkCooldown();
         let prompt = this.profile.saving_memory;
         prompt = await this.replaceStrings(prompt, null, null, to_summarize);
-        let resp = await this.usage.run('summary', () => this.chat_model.sendRequest([], prompt));
+        // The prompt holds the old memory and the turns. Some providers take no request without a message, so there is one.
+        const messages = [{role: 'user', content: 'Write the updated memory text.'}];
+        let resp = await this.usage.run('summary', () => this.chat_model.sendRequest(messages, prompt));
         await this._saveLog(prompt, to_summarize, resp, 'memSaving');
         // A provider answers a failed request with a failure reply, which is no summary: the caller keeps the
         // turns and tries again later.
