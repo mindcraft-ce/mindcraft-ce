@@ -7,14 +7,13 @@ import { pathfinder } from 'mineflayer-pathfinder';
 import { plugin as pvp } from 'mineflayer-pvp';
 import { plugin as collectblock } from 'mineflayer-collectblock';
 import { loader as autoEat } from 'mineflayer-auto-eat';
-import plugin from 'mineflayer-armor-manager';
+import { armorPlugin } from './armor_pickup.js';
 import { watchAggro, watchDeaths } from '../agent/library/mobs.js';
 import { startTickPhase } from './tick.js';
 // Which mobs are enemies depends on what they have done to the bot, which is kept in mobs.js. The names stay here
 // for the many callers of mc.isHostile.
 export { isHuntable, isHostile, isNeutral, isHarmless, isBabyPiglin, isLitCreeper, noteAggro, metadataField, hasDied } from '../agent/library/mobs.js';
 import { metadataField } from '../agent/library/mobs.js';
-const armorManager = plugin;
 let mc_version = settings.minecraft_version;
 let mcdata = null;
 let Item = null;
@@ -203,7 +202,7 @@ export function initBot(username) {
     bot.loadPlugin(pvp);
     bot.loadPlugin(collectblock);
     bot.loadPlugin(autoEat);
-    bot.loadPlugin(armorManager); // auto equip armor
+    bot.loadPlugin(armorPlugin); // auto equip armor
     // Plugins are injected on inject_allowed. The late phase must attach its physicsTick listener after
     // pathfinder and pvp have attached theirs, so it is started only once injection has happened. The
     // handler arrays exist already from the early phase, so late handlers registered before that are kept.
