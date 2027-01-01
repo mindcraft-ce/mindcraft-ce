@@ -3101,14 +3101,13 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         if (collector?.username !== player.username) return; // count only the resolved recipient
         const id = collected?.id;
         if (id == null) return;
-        let count = dropped.get(id);
-        if (count == null && pending.has(id)) {
-            count = dropCount(collected);
-            if (count > 0) pending.delete(id);
-        }
+        if (!dropped.has(id) && !pending.has(id)) return;
+        // As many as lie in the stack now: items thrown one by one run together into one on the ground.
+        const count = dropCount(collected) || dropped.get(id);
         if (!count) return;
+        pending.delete(id);
         dropped.delete(id);
-        received += count;
+        received = Math.min(requested, received + count);
     };
 
     bot.on('entitySpawn', trackDrop);

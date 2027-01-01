@@ -115,6 +115,20 @@ test('a partial pickup reports how many arrived and how many are still on the gr
     assert.match(bot.output, /SmokeTester received 2 of 3 dirt; 1 still on the ground near you\./);
 });
 
+test('items that ran together into one stack on the ground are all counted', async () => {
+    const { bot, player } = makeBot({ stacks: [{ name: 'dirt', count: 2 }, { name: 'dirt', count: 1 }] });
+    bot.onToss = (bot, entity) => {
+        if (bot.tossed.length === 1) return;
+        // The second one joins the first, and only that one is left to be picked up.
+        const [first] = bot.tossed;
+        first.entity.getDroppedItem().count += entity.getDroppedItem().count;
+        bot.emit('playerCollect', player, first.entity);
+    };
+    const given = await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 });
+    assert.equal(given, true, bot.output);
+    assert.match(bot.output, /SmokeTester received 3 dirt\./);
+});
+
 test('a timeout returns false and says the items are on the ground, never that they were never received', async () => {
     const { bot } = makeBot();
     const given = await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 });
