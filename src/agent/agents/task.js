@@ -28,6 +28,12 @@ const ANYWHERE=/^(?:stop|stfu|restart|clearChat|setMode|goal|endGoal|startConver
 // Whether a call is of use only where the walk before it was to end. One with coordinates goes to a place of its own.
 const forThatPlace=call=>!ANYWHERE.test(call.name)&&(call.arguments?.x??call.arguments?.x1)===undefined;
 
+// A job that may look for a mob may hit it too: whoever lists the tools for a hunt often leaves that one out.
+const granted=tools=>new Set(tools.includes('searchForEntity')?[...tools,'attack']:tools);
+// The tools whose skill (library/skills.js) has another name, which is the one the skills' docs speak of.
+const TOOL_OF_SKILL={attackNearest:'attack',attackEntity:'attack',collectBlock:'collectBlocks',goToPosition:'goToCoordinates',placeBlock:'placeBlockAt'};
+const toolNamed=name=>{const bare=name.replace(/^(skills\.|!)/,'');return Object.hasOwn(TOOL_OF_SKILL,bare)?TOOL_OF_SKILL[bare]:bare;};
+
 export class TaskAgent {
     // events: where the Task tells of each tool's result as the model gets it (`tool_end`), the agent system's (system.js)
     constructor(agent, messageQueue, {events=null}={}) {
@@ -38,7 +44,7 @@ export class TaskAgent {
     async performTask(description, systemPrompt='', directive={}) {
         if(this.is_running) throw new Error('A task is already running');
         this.is_running=true;this.cancelJob=false;this.currentTaskDescription=description;this.currentStep=0;
-        this.allowedTools=Array.isArray(directive.tools)?new Set(directive.tools):null;
+        this.allowedTools=Array.isArray(directive.tools)?granted(directive.tools):null;
         this.directive=directive;
         try {
             this.model=this.agent.prompter.selectTaskModel?.(directive.model||this.agent.prompter.model_selection?.default_task_model)
@@ -121,9 +127,9 @@ export class TaskAgent {
                         } else if(!conversation&&call.name==='requestTools') {
                             if(!Array.isArray(call.arguments.names)||call.arguments.names.some(n=>typeof n!=='string')) throw new Error('requestTools needs a string array');
                             const allowed=new Set(available.map(t=>t.function.name));
-                            const requested=call.arguments.names.filter(n=>allowed.has(n));
+                            const names=call.arguments.names,requested=new Set(names.map(toolNamed).filter(n=>allowed.has(n)));
                             for(const name of requested) this.allowedTools?.add(name);
-                            result=toolResult('ok',`Available: ${requested.join(', ')}. Unavailable: ${call.arguments.names.filter(n=>!allowed.has(n)).join(', ')||'none'}.`);
+                            result=toolResult('ok',`Available: ${[...requested].join(', ')||'none'}. Unavailable: ${names.filter(n=>!allowed.has(toolNamed(n))).join(', ')||'none'}.`);
                         } else {
                             if(!definitions.some(t=>t.function.name===call.name)) throw new Error(`Tool ${call.name} is not granted; use requestTools`);
                             const stopped=()=>Boolean(this.cancelJob||shouldInterrupt());
