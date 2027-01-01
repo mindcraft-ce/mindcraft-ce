@@ -1705,9 +1705,12 @@ function shieldInOffhand(bot) {
  */
 const BAD_FOOD = ['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chicken'];
 
+/** What can be eaten, by name: the game's foods, without the buckets with a fish in them. */
+const foodsOf = bot => Object.fromEntries(Object.entries(bot.registry?.foodsByName ?? {}).filter(([name]) => !mc.FISH_BUCKETS.includes(name)));
+
 /** Something in the inventory that is good to eat, or null. */
 function foodItem(bot) {
-    const foods = bot.registry?.foodsByName ?? {};
+    const foods = foodsOf(bot);
     return (bot.inventory?.items?.() ?? []).find(i => foods[i.name] && !BAD_FOOD.includes(i.name)) ?? null;
 }
 
@@ -2926,6 +2929,30 @@ export async function viewChest(bot) {
     return true;
 }
 
+// What is drunk and fills nobody.
+const DRINKS = ['potion', 'milk_bucket', 'ominous_bottle'];
+// What mineflayer lets a bot with a full stomach have all the same.
+const HAD_WHEN_FULL = ['potion', 'milk_bucket', 'golden_apple', 'enchanted_golden_apple'];
+
+/** Why the bot can't eat or drink this now, or null. What isn't food would be used some other way: an egg is thrown. */
+function whyNotConsumed(bot, name) {
+    const foods = foodsOf(bot);
+    if (Object.keys(foods).length && !foods[name] && !DRINKS.includes(name)) return `${name} can't be eaten or drunk from your hand.`;
+    if (bot.food >= 20 && !HAD_WHEN_FULL.includes(name) && bot.game?.gameMode !== 'creative')
+        return `You are full: your hunger is at 20 of 20, so you can't have ${name} now.`;
+    return null;
+}
+
+/** What a meal did for the bot's hunger, which the server may tell a moment after the meal, and what it gives cooked. */
+async function mealInWords(bot, name, before) {
+    const foods = foodsOf(bot);
+    if (!foods[name]) return '';
+    for (let waited = 0; waited < 500 && bot.food === before && !bot.interrupt_code; waited += 50) await new Promise(resolve => setTimeout(resolve, 50));
+    const cooked = foods[`cooked_${name}`] ?? foods[`baked_${name}`];
+    return ` Your hunger is at ${bot.food} of 20${bot.food === before ? '' : `, up from ${before}`}.`
+        + (cooked ? ` Cooked it gives ${cooked.foodPoints}, raw ${foods[name].foodPoints}.` : '');
+}
+
 export async function consume(bot, itemName="") {
     assertActionOwner(bot);
     /**
@@ -2945,9 +2972,23 @@ export async function consume(bot, itemName="") {
         log(bot, `You do not have any ${name} to eat.`);
         return false;
     }
+    const why = whyNotConsumed(bot, item.name);
+    if (why) {
+        log(bot, why);
+        return false;
+    }
+    const before = inventoryCount(bot, item.name), hunger = bot.food;
     await bot.equip(item, 'hand');
     await bot.consume();
-    log(bot, `Consumed ${item.name}.`);
+    // A meal that is put down half eaten ends like any other, so the bag says whether it was eaten, or the hunger where
+    // more of the same was picked up meanwhile. In creative nothing is used up.
+    const eaten = () => inventoryCount(bot, item.name) < before || bot.food > hunger || bot.game?.gameMode === 'creative';
+    for (let waited = 0; waited < 1000 && !eaten() && !bot.interrupt_code; waited += 100) await new Promise(resolve => setTimeout(resolve, 100));
+    if (!eaten()) {
+        log(bot, `You put the ${item.name} down before it was eaten.`);
+        return false;
+    }
+    log(bot, `Consumed ${item.name}.${await mealInWords(bot, item.name, hunger)}`);
     return true;
 }
 
