@@ -258,7 +258,7 @@ export function getNearestBlocks(bot, block_types=null, distance=8, count=10000)
 // Bound a block search so a caller cannot ask for an unbounded scan that stalls the
 // bot: at most 128 blocks out and 4000 results, and non-numeric arguments fall back
 // to the defaults rather than reaching findBlocks as NaN.
-const MAX_BLOCK_SEARCH_DISTANCE = 128;
+export const MAX_BLOCK_SEARCH_DISTANCE = 128;
 const MAX_BLOCK_SEARCH_COUNT = 4000;
 
 export function getNearestBlocksWhere(bot, predicate, distance=8, count=10000) {

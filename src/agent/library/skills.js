@@ -4574,10 +4574,9 @@ export async function goToNearestBlock(bot, blockType,  min_distance=2, range=64
      * @example
      * await skills.goToNearestBlock(bot, "oak_log", 64, 2);
      * **/
-    const MAX_RANGE = 512;
-    if (range > MAX_RANGE) {
-        log(bot, `Maximum search range capped at ${MAX_RANGE}. `);
-        range = MAX_RANGE;
+    if (range > world.MAX_BLOCK_SEARCH_DISTANCE) {
+        log(bot, `Maximum search range capped at ${world.MAX_BLOCK_SEARCH_DISTANCE}. `);
+        range = world.MAX_BLOCK_SEARCH_DISTANCE;
     }
     let block;
     if (blockType === 'water' || blockType === 'lava') {
