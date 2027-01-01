@@ -104,7 +104,12 @@ grants and model IDs. `requestTools` only expands grants within normal permissio
 A note (`injectNote`) is for the task it was sent to: when that ends before reading
 it, the Brain gets the note back with the result, and the next task never sees it.
 
-Similar corrections become context for healthy work. Explicit replacement
+A job given while another is under way is taken for what it looks like. The same
+one in other words, or with more to it (half its words or more are the same),
+goes to the work under way as context, whole: objective, briefing and
+constraints. A different one takes its place, and the Brain is told which job it
+replaced. The Brain can say which it means: `replace: true` always starts anew,
+`replace: false` never does. Replacement
 cancels the old action/request before starting another. Plain `stop` (optionally
 addressed to the bot by name) cancels without inference. Stale model replies and
 cancelled action continuations cannot start work. Repeated unchanged tasks are

@@ -13,11 +13,15 @@ import { Facts } from '../../utils/facts.js';
 import { responseProblem } from '../user_messages.js';
 import { selfPrompterOf } from '../self_prompting/points.js';
 
-const near = (a,b) => {
-    const tokens=s=>new Set(String(s).toLowerCase().split(/\W+/).filter(w=>w.length>2));
+/** How much two texts have the same words, from 0 to 1, in any language that writes spaces between them. */
+const likeness = (a,b) => {
+    const tokens=s=>new Set(String(s).toLowerCase().split(/[^\p{L}\p{M}\p{N}_]+/u).filter(w=>w.length>2));
     const x=tokens(a),y=tokens(b);
-    return x.size&&y.size?[...x].filter(w=>y.has(w)).length/Math.max(x.size,y.size)>=0.8:a===b;
+    return x.size&&y.size?[...x].filter(w=>y.has(w)).length/Math.max(x.size,y.size):Number(a===b);
 };
+const near = (a,b) => likeness(a,b)>=0.8;
+/** From here on, a job given while another is under way is that one, told again or with more to it. */
+const SAME_JOB=0.5;
 /** How what the Brain is told unasked begins. */
 const SUPERVISION='[Supervision event]';
 // How long after a failed request the Brain is told again what it could not be told, doubled each time, and how often.
@@ -204,7 +208,7 @@ export class AgentSystem {
         if(decision.route==='task') {
             await this.reply(source,message,decision,interrupted);
             return await this.startDirective({objective:decision.task_description,briefing:decision.task_system_prompt,
-                replace:decision.task_action==='cancel_and_start'},source,interrupted);
+                replace:{cancel_and_start:true,inject:false}[decision.task_action]},source,interrupted);
         }
         throw new Error(`Unknown Brain route: ${decision.route}`);
     }
@@ -246,19 +250,14 @@ export class AgentSystem {
             if(!Array.isArray(args.tools)||args.tools.some(name=>typeof name!=='string'||!available.has(name)))
                 throw new Error(`Tool grants require exact available names. Available: ${[...available].join(', ')}`);
         }
-        // A correction while the same action runs is context, not a fresh task.
-        if(this.activeTask&&!this.task.cancelJob&&!args.replace&&this.currentDirective&&near(this.currentDirective.objective,args.objective)) {
+        const under=this.activeTask&&!this.task.cancelJob?this.currentDirective:null;
+        // More about the job under way is context, not a fresh task. A different one is meant to be done, unless it says otherwise.
+        if(under&&!args.replace&&(args.replace===false||likeness(under.objective,args.objective)>=SAME_JOB)) {
             this.queue.enqueue({source,message:[args.objective,args.briefing,args.constraints].filter(Boolean).join('\n'),type:'context'});
-            return 'Updated the active task without restarting it.';
+            return 'Updated the active task without restarting it. With replace=true this is a new task in its place.';
         }
         if(this.activeTask&&!this.currentDirective) await this.activeTask;
-        if(this.activeTask) {
-            if(!args.replace&&!this.task.cancelJob) {
-                this.queue.enqueue({source,message:args.briefing||args.objective,type:'context'});
-                return 'Task is running; context queued. Set replace=true to change objectives.';
-            }
-            this.task.cancelTask();await this.halt();await this.activeTask;this.queue.clear();
-        }
+        if(this.activeTask) {this.task.cancelTask();await this.halt();await this.activeTask;this.queue.clear();}
         if(interrupted()) return false;
         const fingerprint=this.fingerprint();
         if(this.lastDirective&&near(this.lastDirective.objective,args.objective)&&fingerprint===this.lastFingerprint) this.retasks++;
@@ -303,7 +302,7 @@ export class AgentSystem {
             // Only a task that replaces this one waits for its end, so what fails there (the save, the reply) is logged.
             .catch(error=>console.error('Failed to finish up after the task:',error?.message??error));
         this.activeTask=active;
-        return 'Task assigned.';
+        return under&&args.replace===undefined?`Task assigned. It replaces the one that was under way: ${under.objective}`:'Task assigned.';
     }
     /** What the Brain sent to a job and the job had not read when it ended, in words for the Brain. The next job doesn't get it. */
     takeUnread() {
