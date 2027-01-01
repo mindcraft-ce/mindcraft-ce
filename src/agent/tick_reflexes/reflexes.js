@@ -259,7 +259,7 @@ function watchSwoopers(ctx, bot) {
 //   - an item put to use is noted, and one used in the main hand while the shield is up lowers the shield first
 //   - an item let go of is noted
 //   - mineflayer's consume starts the meal itself, not through bot.activateItem: it lowers the shield, and holds
-//     the hand to the end of the meal
+//     the hand to the end of the meal, which is over sooner when the food is let go of
 //   - the auto-eat presses the button itself and waits for the server to say the meal is eaten, which can be later
 //     than a press is taken to last: the whole meal holds the hand, and when it is over so is the press
 // `hand` is the innermost band of each, so what another module refused or stopped never gets here: the hand and the
@@ -284,16 +284,22 @@ function keepHand(ctx, bot, shield) {
         if (offHand && shield.raising) shield.mine = true;
         return result;
     });
+    const meals = []; // what frees the hand of each meal begun through consume, the first begun first
     ctx.intercept(DEACTIVATE_ITEM, 'hand', next => {
         shield.mine = false;
         shield.offHand = false;
         noteItemRelease(bot);
+        meals.shift()?.();
         return next();
     });
     ctx.intercept(CONSUME, 'hand', async (next, ...args) => {
         lowerShield();
         const release = holdHand(bot, 'eat');
-        try { return await next(...args); } finally { release(); }
+        meals.push(release);
+        try { return await next(...args); } finally {
+            release();
+            if (meals.includes(release)) meals.splice(meals.indexOf(release), 1);
+        }
     });
     ctx.intercept(EAT, 'hand', async (next, ...args) => {
         const release = holdHand(bot, 'eat');

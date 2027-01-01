@@ -64,6 +64,21 @@ export function say(agent, message) {
     agent.openChat(message);
 }
 
+const VERY_LOW_HEALTH = 6;
+const attacking = agent => agent.actions.currentActionLabel === 'action:attack';
+
+/**
+ * Whether nothing about keeps the bot from a meal, which is 1.6 s standing still with no weapon in hand.
+ * @param {object} bot
+ * @param {boolean} in_attack - whether the meal is taken out of an attack
+ */
+function safeToEat(bot, in_attack) {
+    if (world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 3.5)) return false;
+    // nor in an archer's sight, as an arrow costs more than a meal gives. but in an attack at very low health it eats all
+    // the same: fighting on would be the end of it
+    return !skills.archerInSight(bot, 24) || (in_attack && bot.health < VERY_LOW_HEALTH);
+}
+
 // a mode is a function that is called every tick to respond immediately to the world
 // it has the following fields:
 // on: whether 'update' is called every tick
@@ -197,14 +212,14 @@ const modes_list = [
                     await skills.moveAway(bot, 20, true);
                 });
             }
-            else if (skills.shouldEatToHeal(bot) && Date.now() - (this.ate_at ?? 0) > 6000 && !world.getNearestEntityWhere(bot, entity => mc.isHostile(entity), 3.5)
-                && !(skills.archerInSight(bot, 24) && !(agent.actions.currentActionLabel === 'action:attack' && bot.health < 6))) { // (y1a) not in an archer's sight: a meal is 1.6 s standing still, and bots died at it three blocks from where they were going. (y2a) but in an attack under 6 health it eats all the same: a bot fought on at 2 health for ten seconds and died with bread in its pack
+            else if (skills.shouldEatToHeal(bot) && Date.now() - (this.ate_at ?? 0) > 6000 && safeToEat(bot, attacking(agent))) {
                 // hurt, and not full enough for health to come back: eat at once, whatever is wasted. The
                 // auto-eat waits for hunger to fall to where no food is lost, which is too late in a fight
                 this.ate_at = Date.now();
+                const in_attack = attacking(agent);
                 say(agent, 'Hurt. Eating to heal.');
                 void execute(this, agent, async () => {
-                    await skills.eatToHeal(bot);
+                    await skills.eatToHeal(bot, () => safeToEat(bot, in_attack));
                 });
             }
             else if (await actOnCombat(this, agent)) {

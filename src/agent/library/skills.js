@@ -1169,10 +1169,16 @@ export function shouldEatToHeal(bot) {
     return bot.health <= 12 && bot.food < 18 && !!foodItem(bot);
 }
 
-/** Eats until the stomach is full enough for health to come back, or the food is gone. Whatever is wasted. */
-export async function eatToHeal(bot) {
+/**
+ * Eats until the stomach is full enough for health to come back, or the food is gone. Whatever is wasted.
+ * @param {object} bot
+ * @param {() => boolean} [stillTime] - whether it is still time to eat: asked before each meal, and all through it. Once it
+ *     isn't, the food is put down.
+ * @returns {Promise<boolean>} false when it stopped short of that
+ */
+export async function eatToHeal(bot, stillTime = () => true) {
     for (let i = 0; i < 4 && bot.food < 18 && !bot.interrupt_code; i++)
-        if (!await eatNow(bot)) return false;
+        if (!stillTime() || !await eatNow(bot, stillTime)) return false;
     return true;
 }
 
@@ -1711,16 +1717,27 @@ function foodItem(bot) {
     return (bot.inventory?.items?.() ?? []).find(i => foods[i.name] && !BAD_FOOD.includes(i.name)) ?? null;
 }
 
-/** Eats once, then takes the weapon in hand again. Health only comes back with a nearly full stomach. */
-async function eatNow(bot) {
+/**
+ * Eats once, then takes the weapon in hand again. Health only comes back with a nearly full stomach. Stopped, or no longer
+ * time to eat (see eatToHeal), it puts the food down half eaten. Returns false for that, and with nothing to eat.
+ */
+async function eatNow(bot, stillTime = () => true) {
     const food = foodItem(bot);
     if (!food) return false;
+    let watch = null, put_down = false;
     try {
         await bot.equip(food, 'hand');
-        await bot.consume();
-    } catch (err) {/* hit while eating, or the item is gone */}
+        const meal = bot.consume();
+        const enough = new Promise(resolve => {
+            watch = setInterval(() => { if (bot.interrupt_code || !stillTime()) resolve(true); }, 100);
+        });
+        put_down = await Promise.race([meal.then(() => false), enough]);
+        if (put_down) bot.deactivateItem();
+    } catch (err) {
+        // hit while eating, or the item is gone
+    } finally { clearInterval(watch); }
     await equipHighestAttack(bot);
-    return true;
+    return !put_down;
 }
 
 /**
