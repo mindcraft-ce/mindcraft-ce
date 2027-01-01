@@ -166,7 +166,7 @@ const settings = {
     "owner_notes": true,
     // How things stand: with each request on native tools the model is told what is worth acting on, in a line each: a
     // bag nearly full, little food, night about to fall, tools about to break, how far home is. Nothing when nothing
-    // is. See docs/agent-system.md.
+    // is. With text commands, only where the profile's prompt has $SITUATION in it. See docs/agent-system.md.
     "situation": false,
 
     // Modules of your own, by name, set up after the built-in ones in the order listed. Each name is looked for

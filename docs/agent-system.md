@@ -64,11 +64,12 @@ It will be night in about 2 minutes.
 Your home is 140 blocks west.
 ```
 
-When none of it is so, nothing is said. Night and home are told of in the Overworld only, and
-in creative mode the bag, food and tools are left out. The lines are for that request
-alone and are never kept in the conversation. The Brain, the Task and a single agent get
-them; the RP agent does not. A text-command profile gets them where its prompt has
-`$SITUATION`.
+When none of it is so, nothing is said. Night and home are told of in the Overworld only. On a
+server that keeps its clock stopped, the bot is told that it is night and not for how long. In
+creative mode the bag, food and tools are left out. The lines are for that request alone and
+are never kept in the conversation. The Brain, the Task, a single agent and the models that
+write code get them; the RP agent does not. A text-command profile gets them where its prompt
+has `$SITUATION`.
 
 ## Narration
 

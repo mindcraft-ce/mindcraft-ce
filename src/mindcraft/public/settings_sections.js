@@ -43,7 +43,7 @@ const SETTING_SECTIONS = [
 const SETTING_NEEDS = {
     use_brain_agent: [{ key: 'use_function_calling', is: true, why: 'The bot can\'t start with use_brain_agent on while use_function_calling is off' }],
     fair_play_custom: [{ key: 'fair_play', is: 'custom' }],
-    situation: [{ key: 'use_function_calling', is: true }],
+    situation: [{ key: 'use_function_calling', is: true, why: 'With text commands, works only where the profile\'s prompt has $SITUATION in it' }],
     native_vision: [{ key: 'allow_vision', is: true }, { key: 'fair_play', not: 'strict' },
         // the camera's rule (src/agent/fairplay/vision_rule.js)
         { key: 'fair_play_custom', met: valueOf => valueOf('fair_play') !== 'custom' || valueOf('fair_play_custom')?.sight === 'all',

@@ -33,6 +33,11 @@ test('night is told before it falls and while it lasts, in minutes, and only whe
     assert.deepEqual(lines({ timeOfDay: undefined }), []);
 });
 
+test('where the clock is stopped no minutes are counted', () => {
+    assert.deepEqual(lines({ timeOfDay: 12000, timeStandsStill: true }), []);
+    assert.deepEqual(lines({ timeOfDay: 14000, timeStandsStill: true }), ['It is night.']);
+});
+
 test('tools about to break are named', () => {
     assert.match(lines({ worn: [{ name: 'iron_pickaxe', left: 6 }] })[0], /iron_pickaxe \(6 uses left\)/);
     assert.match(lines({ worn: [{ name: 'shears', left: 1 }] })[0], /shears \(1 use left\)/);
@@ -45,13 +50,15 @@ test('home is told when it is a walk away', () => {
 
 test('it is read off the bot, for whoever decides or acts, and never stops a request', () => {
     const items = [{ name: 'bread', count: 2 }, { name: 'stone_pickaxe', count: 1, maxDurability: 131, durabilityUsed: 128 }];
-    const bot = { inventory: { items: () => items, emptySlotCount: () => 1 }, time: { timeOfDay: 13500 }, game: { dimension: 'overworld' },
+    const bot = { inventory: { items: () => items, emptySlotCount: () => 1 }, time: { timeOfDay: 13500, doDaylightCycle: true }, game: { dimension: 'overworld' },
         entity: { position: { x: 0, y: 64, z: 0 } } };
-    const agent = { name: 'Andy', bot, memory_bank: { recallPlace: name => name === 'home' ? [200, 64, 0] : undefined } };
+    const agent = { name: 'Andy', bot, memory_bank: { getJson: () => ({ mine: [5, 12, 5], Home: [200, 64, 0] }) } };
     installSituation(agent, { config: { situation: true }, foods: () => ({ bread: 5 }) });
     const told = role => run(agent, SITUATION, () => [], role).join('\n');
-    for (const part of [/1 slot\b/, /2 pieces/, /night/i, /stone_pickaxe \(3 uses/, /200 blocks east/]) assert.match(told('brain'), part);
-    assert.match(told('task'), /2 pieces/);
+    for (const part of [/1 slot\b/, /2 pieces/, /night/i, /stone_pickaxe \(3 uses/, /Your Home is 200 blocks east/]) assert.match(told('brain'), part);
+    for (const role of ['task', 'conversation', 'coding']) assert.match(told(role), /2 pieces/, role);
+    bot.time.doDaylightCycle = false;
+    assert.match(told('brain'), /It is night\.$/m);
     assert.equal(told('rp'), '');
     bot.inventory = null;
     assert.doesNotThrow(() => told('brain'));

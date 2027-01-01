@@ -24,13 +24,14 @@ const minutesIn = ticks => Math.max(1, Math.round(ticks / TICKS_A_MINUTE));
  * @param {number|null} now.freeSlots - empty slots in the bag, or null when that is not known or doesn't matter
  * @param {number|null} now.food - pieces of food carried, or null when it doesn't matter
  * @param {number|null} [now.timeOfDay] - in ticks
+ * @param {boolean} [now.timeStandsStill] - whether the server keeps its clock stopped, so night neither comes nor goes
  * @param {string} now.dimension
  * @param {{name: string, left: number}[]} now.worn - tools on their last uses
  * @param {{x: number, y: number, z: number}} now.here
  * @param {{name: string, x: number, y: number, z: number}|null} now.home
  * @returns {string[]}
  */
-export function situationLines({ freeSlots, food, timeOfDay, dimension, worn, here, home }) {
+export function situationLines({ freeSlots, food, timeOfDay, timeStandsStill = false, dimension, worn, here, home }) {
     const lines = [];
     if (freeSlots === 0) lines.push('Your bag is full.');
     else if (freeSlots !== null && freeSlots <= FEW_SLOTS) lines.push(`Your bag is nearly full: ${amount(freeSlots, 'slot')} left.`);
@@ -40,8 +41,8 @@ export function situationLines({ freeSlots, food, timeOfDay, dimension, worn, he
     if (dimension === 'overworld' && Number.isFinite(timeOfDay)) {
         if (timeOfDay >= NIGHT_FALLS && timeOfDay < NIGHT_ENDS) {
             const left = minutesIn(NIGHT_ENDS - timeOfDay);
-            lines.push(`It is night, for about ${left} more ${left === 1 ? 'minute' : 'minutes'}.`);
-        } else if (timeOfDay < NIGHT_FALLS && NIGHT_FALLS - timeOfDay <= SOON) {
+            lines.push(timeStandsStill ? 'It is night.' : `It is night, for about ${left} more ${left === 1 ? 'minute' : 'minutes'}.`);
+        } else if (!timeStandsStill && timeOfDay < NIGHT_FALLS && NIGHT_FALLS - timeOfDay <= SOON) {
             lines.push(`It will be night in about ${amount(minutesIn(NIGHT_FALLS - timeOfDay), 'minute')}.`);
         }
     }

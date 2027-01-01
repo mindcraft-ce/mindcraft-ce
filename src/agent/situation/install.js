@@ -8,7 +8,7 @@ import { isWorn, usesLeft } from '../library/tool_wear.js';
 import { situationLines } from './lines.js';
 
 // Whoever decides or acts. The RP role only puts a message that is already written in the bot's voice.
-const ROLES = new Set(['brain', 'task', 'conversation']);
+const ROLES = new Set(['brain', 'task', 'conversation', 'coding']);
 // The names people give the place they live at, in the order they are looked for.
 const HOMES = ['home', 'base'];
 
@@ -46,6 +46,7 @@ function lookAt({ agent, bot }, foods) {
         freeSlots: creative ? null : bot.inventory.emptySlotCount?.() ?? null,
         food: creative ? null : foodCarried(bot, foods),
         timeOfDay: timeOfDay(bot),
+        timeStandsStill: bot.time?.doDaylightCycle === false,
         dimension,
         worn: creative ? [] : items.filter(isWorn).map(item => ({ name: item.name, left: usesLeft(item) })),
         here: bot.entity.position,
@@ -55,10 +56,13 @@ function lookAt({ agent, bot }, foods) {
     };
 }
 
+// A place is saved as the model or a player wrote it, often with a capital. It is told of in that spelling, which is the
+// one the bot can be sent to.
 function homeOf(agent) {
-    for (const name of HOMES) {
-        const place = agent.memory_bank?.recallPlace(name);
-        if (place) return { name, x: place[0], y: place[1], z: place[2] };
+    const places = Object.entries(agent.memory_bank?.getJson() ?? {});
+    for (const home of HOMES) {
+        const found = places.find(([name]) => name.toLowerCase() === home);
+        if (found) { const [name, [x, y, z]] = found; return { name, x, y, z }; }
     }
     return null;
 }
