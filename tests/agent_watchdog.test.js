@@ -180,7 +180,11 @@ async function startHungAgent(t, name, nodeOptions, env = {}) {
     }
     const agentProcess = mindcraft.getAgentProcess(name);
     const child = agentProcess.process;
-    t.after(() => { if (!hasExited(child)) child.kill('SIGKILL'); });
+    t.after(() => {
+        // Stopped for good. Started again after its kill, it would take the environment the next test sets for its own agent.
+        agentProcess.stop();
+        if (!hasExited(child)) child.kill('SIGKILL');
+    });
     return { agentProcess, child };
 }
 
