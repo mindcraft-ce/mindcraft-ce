@@ -64,6 +64,8 @@ export function say(agent, message) {
     agent.openChat(message);
 }
 
+// An attack that has just won is left this long to end and pick up what was dropped, before a meal takes its place.
+const FINISH_ATTACK_MS = 3000;
 const VERY_LOW_HEALTH = 6;
 const attacking = agent => agent.actions.currentActionLabel === 'action:attack';
 
@@ -77,6 +79,21 @@ function safeToEat(bot, in_attack) {
     // nor in an archer's sight, as an arrow costs more than a meal gives. but in an attack at very low health it eats all
     // the same: fighting on would be the end of it
     return !skills.archerInSight(bot, 24) || (in_attack && bot.health < VERY_LOW_HEALTH);
+}
+
+/**
+ * Whether to eat to heal now. In an attack the meal comes due the moment the enemy falls, or with the meat of the animal the
+ * bot was after, and stopping the attack there leaves the rest lying and the kill untold. So it waits a little, unless
+ * health is very low.
+ */
+function timeToEat(mode, agent) {
+    const bot = agent.bot;
+    if (!skills.shouldEatToHeal(bot) || Date.now() - (mode.ate_at ?? 0) <= 6000 || !safeToEat(bot, attacking(agent))) {
+        mode.meal_due_at = null;
+        return false;
+    }
+    mode.meal_due_at ??= Date.now();
+    return !attacking(agent) || bot.health < VERY_LOW_HEALTH || Date.now() - mode.meal_due_at >= FINISH_ATTACK_MS;
 }
 
 // a mode is a function that is called every tick to respond immediately to the world
@@ -212,7 +229,7 @@ const modes_list = [
                     await skills.moveAway(bot, 20, true);
                 });
             }
-            else if (skills.shouldEatToHeal(bot) && Date.now() - (this.ate_at ?? 0) > 6000 && safeToEat(bot, attacking(agent))) {
+            else if (timeToEat(this, agent)) {
                 // hurt, and not full enough for health to come back: eat at once, whatever is wasted. The
                 // auto-eat waits for hunger to fall to where no food is lost, which is too late in a fight
                 this.ate_at = Date.now();

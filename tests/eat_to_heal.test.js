@@ -99,6 +99,41 @@ test('the bot stops eating when a mob comes up to it', async t => {
     assert.equal(bot.letGo, 1);
 });
 
+test('an attack that has just won is left to pick up what was dropped before a meal takes its place', async t => {
+    ownMinute(t);
+    const bot = hurtBot();
+    const { agent, started } = agentOf(bot, 'action:attack');
+    zombieAt(bot, 2);
+    await bot.modes.update();
+    assert.deepEqual(started, [], 'not with the zombie in reach');
+    bot.entities = {};
+    await bot.modes.update();
+    t.mock.timers.tick(1000);
+    await bot.modes.update();
+    assert.deepEqual(started, [], 'its loot first');
+    agent.actions.currentActionLabel = '';
+    await bot.modes.update();
+    assert.deepEqual(started, ['mode:self_preservation'], 'and then the meal');
+});
+
+test('an attack that goes on is stopped for the meal after a few seconds, and at once when health is very low', async t => {
+    ownMinute(t);
+    const slow = hurtBot(), { started } = agentOf(slow, 'action:attack');
+    zombieAt(slow, 2);
+    await slow.modes.update();
+    slow.entities = {};
+    await slow.modes.update();
+    assert.deepEqual(started, []);
+    t.mock.timers.tick(3500);
+    await slow.modes.update();
+    assert.deepEqual(started, ['mode:self_preservation']);
+
+    t.mock.timers.tick(10_000);
+    const dying = hurtBot({ health: 4 }), low = agentOf(dying, 'action:attack');
+    await dying.modes.update();
+    assert.deepEqual(low.started, ['mode:self_preservation']);
+});
+
 test('a meal taken out of an attack at very low health is eaten, an archer in sight or not', async t => {
     t.mock.method(console, 'log', () => {});
     ownMinute(t);
@@ -111,4 +146,11 @@ test('a meal taken out of an attack at very low health is eaten, an archer in si
     await meal;
     assert.equal(bot.food, 18);
     assert.equal(bot.letGo, undefined, 'never put down');
+});
+
+test('no other action is waited for', async t => {
+    ownMinute(t);
+    const bot = hurtBot(), { started } = agentOf(bot, 'action:collectBlocks');
+    await bot.modes.update();
+    assert.deepEqual(started, ['mode:self_preservation']);
 });
