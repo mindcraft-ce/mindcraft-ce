@@ -2,12 +2,17 @@ import { writeFileSync, readFileSync, mkdirSync, existsSync, renameSync } from '
 import settings from './settings.js';
 import { selfPrompterOf } from './self_prompting/points.js';
 
+// A memory this long, in characters, is not expected to shrink to less than a third from one summary to the next.
+const LONG_MEMORY = 1500;
+const SHORT_SUMMARIES_REFUSED = 2; // in a row
+const EARLIER_MEMORIES_KEPT = 10;
 
 export class History {
     constructor(agent) {
         this.agent = agent;
         this.name = agent.name;
         this.memory_fp = `./bots/${this.name}/memory.json`;
+        this.earlier_memories_fp = `./bots/${this.name}/earlier_memories.json`;
         this.full_history_fp = undefined;
 
         mkdirSync(`./bots/${this.name}/histories`, { recursive: true });
@@ -21,6 +26,7 @@ export class History {
 
         // Natural language memory as a summary of recent messages + previous memory
         this.memory = '';
+        this.short_summaries = 0; // refused in a row, for having lost most of the memory
 
         this.takeSettings();
     }
@@ -51,6 +57,11 @@ export class History {
         // An empty summary is a failed one: the turns it was for must stay until a real summary takes them.
         if (typeof new_memory !== 'string' || new_memory.trim().length === 0)
             throw new Error('Memory summary came back empty');
+        if (this.losesMemory(new_memory)) {
+            this.short_summaries++;
+            throw new Error(`Memory summary came back with ${new_memory.length} characters for a memory of ${this.memory.length}, so most of it would be lost`);
+        }
+        this.short_summaries = 0;
 
         let memory = new_memory;
         // the model is asked for max_memory_chars. models tend to overshoot a little, and cutting right at the
@@ -62,6 +73,27 @@ export class History {
         }
 
         return memory;
+    }
+
+    // Whether a summary is far shorter than the long memory it would replace: the model wrote something else than that memory
+    // and the news. One that comes back short again and again is taken: a memory may be meant to shrink, and the turns can't
+    // wait forever.
+    losesMemory(summary) {
+        const expected = Math.min(this.memory.length, this.max_memory_chars);
+        return expected > LONG_MEMORY && summary.length < expected / 3 && this.short_summaries < SHORT_SUMMARIES_REFUSED;
+    }
+
+    // Keeps a memory that is being replaced among the last few on disk, where a person can read it or take it back from.
+    keepEarlierMemory(memory) {
+        try {
+            const earlier = existsSync(this.earlier_memories_fp) ? JSON.parse(readFileSync(this.earlier_memories_fp, 'utf8')) : [];
+            const kept = [...(Array.isArray(earlier) ? earlier : []), { replaced_at: Date.now(), memory }].slice(-EARLIER_MEMORIES_KEPT);
+            const temporary = `${this.earlier_memories_fp}.${process.pid}.tmp`;
+            writeFileSync(temporary, JSON.stringify(kept, null, 2), 'utf8');
+            renameSync(temporary, this.earlier_memories_fp);
+        } catch (error) {
+            console.warn(`The earlier memory of ${this.name} could not be kept:`, error.message);
+        }
     }
 
     appendFullHistory(to_store) {
@@ -96,6 +128,7 @@ export class History {
         // clear() or load() may have replaced the turns while the summary was being written.
         if (!chunk.every((turn, i) => this.turns[i] === turn)) return false;
         this.turns.splice(0, size);
+        if (this.memory) this.keepEarlierMemory(this.memory);
         this.memory = memory;
         console.log("Memory updated to: ", this.memory);
         this.appendFullHistory(chunk);

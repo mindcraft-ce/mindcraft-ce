@@ -156,6 +156,11 @@ server/world/dimension scope. Restored objectives are reassessed against fresh
 state. Set `world_id` when a server hides its seed or you need explicit world
 identity. Generated augment registrations remain session-local.
 
+The bot's memory, a summary of what left its conversation, is in the same file. A new summary far shorter than the
+long memory it would replace has lost most of it, so it is not used, and the model is asked again with the next
+message. The last ten memories that were replaced are in `bots/<name>/earlier_memories.json`, the newest last. To give
+a bot one of them back, stop it and put the text in `memory.json` as `memory`.
+
 ## Bots talking to each other
 
 Bots of one MindServer talk in conversations of two. `startConversation` opens one, what each says is then sent to
