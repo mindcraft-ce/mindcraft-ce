@@ -13,6 +13,7 @@ import { parseBuildingSnapshot, buildingSnapshotSummary } from '../building_insp
 import { visionSettings } from '../vision/vision_settings.js';
 import { ToolStallGuard } from './tool_stall_guard.js';
 import { selfPrompterOf } from '../self_prompting/points.js';
+import { instructionsFor } from '../../models/points.js';
 
 const controls = [
     functionTool('taskDone','Declare the assigned objective complete, with factual evidence.',{summary:{type:'string'}},[]),
@@ -44,7 +45,8 @@ export class TaskAgent {
             this.model=this.agent.prompter.selectTaskModel?.(directive.model||this.agent.prompter.model_selection?.default_task_model)
                 ||this.agent.prompter.task_model||this.agent.prompter.chat_model;
             const template=this.agent.prompter.profile.task_agent||'';
-            const {system:header,fresh}=template?await this.agent.prompter.layoutRequest(template,[]):{system:'',fresh:[]};
+            const {system:header,fresh}=template?await this.agent.prompter.layoutRequest(template,[],null,{role:'task'})
+                :{system:instructionsFor(this.agent,'','task'),fresh:[]};
             this.fresh=fresh;
             const prompt=`${header}\n${systemPrompt}\nUse native tools. Call taskDone when the assigned objective is verified complete, or taskBlocked with a specific blocker.\nObjective: ${description}`;
             return await this.runLoop([{role:'user',content:description}],prompt,false);

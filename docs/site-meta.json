@@ -44,6 +44,13 @@
       "order": 40
     },
     {
+      "source": "owner-notes.md",
+      "target": "owner-notes.md",
+      "title": "Notes for your bots",
+      "description": "Write down what your bots should always know, for every server or for one.",
+      "order": 45
+    },
+    {
       "source": "running.md",
       "target": "running.md",
       "title": "Online servers, MindServer and Docker",

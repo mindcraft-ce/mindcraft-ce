@@ -42,6 +42,8 @@ const CHANGING = [
     { placeholder: '$TOPOGRAPHY', section: 'state', world: true },
     { placeholder: '$INVENTORY', section: 'state', world: true },
     { placeholder: '$ACTION', section: 'state' },
+    // What the agent's modules say of how things stand (SITUATION, points.js).
+    { placeholder: '$SITUATION', section: 'state', world: true },
 ];
 const PARTS = CHANGING.map(part => part.placeholder);
 

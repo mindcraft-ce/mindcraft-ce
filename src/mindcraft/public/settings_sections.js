@@ -10,6 +10,8 @@
 const SETTING_SECTIONS = [
     { id: 'rules', title: 'Rules and memory', about: 'What it may know and do, and what it remembers of the world',
         keys: ['fair_play', 'fair_play_custom', 'world_memory', 'smelting', 'blocked_actions', 'restrict_to_inventory'] },
+    { id: 'told', title: 'What the model is told', about: 'What is added to the words its models read',
+        keys: ['owner_notes', 'situation'] },
     { id: 'brain', title: 'Brain', about: 'Planning and goals over the model that does the work', parent: 'use_brain_agent', value: true,
         keys: ['use_rp_agent', 'brain_model', 'task_model', 'brain_check_in_seconds'] },
     { id: 'map', title: 'Map service', about: 'Cartography, a map program beside the bot', parent: 'cartography_enabled', value: true,
@@ -41,6 +43,7 @@ const SETTING_SECTIONS = [
 const SETTING_NEEDS = {
     use_brain_agent: [{ key: 'use_function_calling', is: true, why: 'The bot can\'t start with use_brain_agent on while use_function_calling is off' }],
     fair_play_custom: [{ key: 'fair_play', is: 'custom' }],
+    situation: [{ key: 'use_function_calling', is: true, why: 'With text commands, works only where the profile\'s prompt has $SITUATION in it' }],
     native_vision: [{ key: 'allow_vision', is: true }, { key: 'fair_play', not: 'strict' },
         // the camera's rule (src/agent/fairplay/vision_rule.js)
         { key: 'fair_play_custom', met: valueOf => valueOf('fair_play') !== 'custom' || valueOf('fair_play_custom')?.sight === 'all',

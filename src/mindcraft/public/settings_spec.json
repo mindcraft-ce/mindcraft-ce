@@ -179,6 +179,18 @@
         "default": false,
         "description": "Smelting: !smeltItem finds a furnace that isn't in use (or places the bot's own), loads it with the fuel it needs, shuts it and comes back for what is done. Adds !loadFurnace, !collectFurnace and !furnaces. Works with fair play on or off. See docs/smelting.md."
     },
+    "owner_notes": {
+        "type": "boolean",
+        "applies": "live",
+        "default": true,
+        "description": "Owner's notes: .md files under bots/notes/ are part of what the bot goes by, such as a server's rules and commands, or what belongs to whom. bots/notes/<server>/ is for one server alone, bots/<name>/notes/ for one bot. See docs/owner-notes.md."
+    },
+    "situation": {
+        "type": "boolean",
+        "applies": "live",
+        "default": false,
+        "description": "How things stand: with each request on native tools the model is told what is worth acting on, in a line each: a bag nearly full, little food, night about to fall, tools about to break, how far home is. With text commands, only where the profile's prompt has $SITUATION in it. See docs/agent-system.md."
+    },
     "extra_modules": {
         "type": "array",
         "applies": "restart",

@@ -12,8 +12,10 @@ import { localImportsOf } from '../helpers/local_imports.js';
 
 const DIR = 'src/agent/memory/';
 
-// What memory is built on, by folder: its own files, the kernel it attaches through, and the three under it.
-const BUILT_ON = ['src/agent/memory/', 'src/agent/framework/', 'src/agent/perception/', 'src/agent/edition/', 'src/agent/scope/'];
+// What memory is built on, by folder: its own files, the kernel it attaches through, and the three under it. And one
+// helper it shares with other modules, which imports nothing itself: where a place is from another, in words.
+const BUILT_ON = ['src/agent/memory/', 'src/agent/framework/', 'src/agent/perception/', 'src/agent/edition/', 'src/agent/scope/',
+    'src/agent/library/where.js'];
 // The files it plugs into: the settings, the bot's openBlock (a pipeline it observes), the result the model reads
 // (a pipeline it adds its notes in), the commands and what the MindServer page can ask (registries it adds its own
 // to), and Cartography's commands and its overworld check (a spot asked of !recall goes on to !mapRecall). Nothing of fair play: the rules of sight in force are asked for at a slot.

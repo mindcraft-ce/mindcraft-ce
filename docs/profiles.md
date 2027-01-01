@@ -16,6 +16,8 @@ A profile is a JSON file, such as `andy.json`, that defines one bot:
 
 Anything not set in a profile comes from `profiles/defaults/_default.json`. XML prompt templates are under `profiles/defaults/commands/` and `profiles/defaults/tools/`.
 
+To tell a bot about a server or about your base, there is no need to change its prompts: write it down in [notes for your bots](owner-notes.md).
+
 > [!IMPORTANT]
 > On online servers, the profile's `name` must exactly match the bot's Minecraft account name, or it will talk to itself.
 

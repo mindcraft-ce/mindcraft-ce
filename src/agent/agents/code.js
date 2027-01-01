@@ -6,6 +6,7 @@ import { guardLoops } from '../loop_guard.js';
 import { codeRunnerFor, hostError } from '../coder.js';
 import BaseTool from '../commands/base_tool.js';
 import CommandProperty from '../commands/property.js';
+import { instructionsFor } from '../../models/points.js';
 
 const log = createLogger('CodeAgent');
 
@@ -120,7 +121,7 @@ export class CodeAgent {
                 const messages = await this._buildMessages(spec, this.lastError);
                 const model = this.agent.prompter.code_model || this.agent.prompter.chat_model;
                 const [generation] = await this.agent.prompter.requestTools(
-                    messages.slice(1), messages[0].content, [], codeAgentResponseFormat, model
+                    messages.slice(1), messages[0].content, [], codeAgentResponseFormat, model, 'coding'
                 );
                 response = this._parseResponse(generation);
             } catch (error) {
@@ -179,7 +180,7 @@ export class CodeAgent {
             `Parameters:\n${paramDescriptions}\n\nTask context: ${task_context}`;
 
         return [
-            { role: 'system', content: systemPrompt },
+            { role: 'system', content: instructionsFor(this.agent, systemPrompt, 'coding') },
             { role: 'user', content: withLastError(userContent, lastError) }
         ];
     }

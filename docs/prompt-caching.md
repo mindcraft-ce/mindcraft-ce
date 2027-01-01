@@ -14,13 +14,13 @@ least to what changes most:
 | Part | Changes when |
 |---|---|
 | The tools (native tool requests only) | The tool set changes (a blocked action, a new augment), or another role asks (the Brain's tools differ from the Task's) |
-| The system prompt: the profile's instructions, the command docs, the current goal | A goal is set or dropped |
+| The system prompt: the profile's instructions, the command docs, the current goal, [the owner's notes](owner-notes.md) | A goal is set or dropped, or a note is changed |
 | The conversation so far: player messages, the bot's replies and tool calls, tool results, and system notes (deaths, mode changes) where they happened | It only grows during a task; summarizing cuts its start |
-| The fresh block: the examples, the code docs, the memory summary, and last the live state (the stats, nearby entities and blocks, the map's terrain block, the inventory), as far as the template names them | Every call. It is sent once and never kept |
+| The fresh block: the examples, the code docs, the memory summary, and last the live state (the stats, nearby entities and blocks, the map's terrain block, the inventory, and what [the agent's modules](framework.md) say of how things stand), as far as the template names them | Every call. It is sent once and never kept |
 
 The template decides what is in the fresh block: a part it doesn't name is not sent (except on the native tool
-path, which always gets the stats and the inventory). Its changing parts (`$STATS`,
-`$TOPOGRAPHY`, `$INVENTORY`, `$MEMORY`, `$EXAMPLES`, `$CODE_DOCS`, `$ACTION`) are taken out of the system
+path, which always gets the stats, the inventory and what the modules say). Its changing parts (`$STATS`,
+`$TOPOGRAPHY`, `$INVENTORY`, `$SITUATION`, `$MEMORY`, `$EXAMPLES`, `$CODE_DOCS`, `$ACTION`) are taken out of the system
 prompt: a line that held only those (or an element they filled, such as `<stats>$STATS</stats>`) goes, and one
 note takes the first one's place, saying that what changes, when there is any, comes after the conversation.
 This works for any template, a profile's own included; nothing has to be marked in it. Before the bot is in

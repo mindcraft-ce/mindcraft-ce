@@ -43,6 +43,34 @@ retains JSON prompts. The old `use_xml_prompts` flag still works. Explicit
 profile prompts win over templates. Fresh world state ends each native request
 rather than being baked into static rules.
 
+[Notes for your bots](owner-notes.md) are part of the instructions in every mode.
+
+### How things stand
+
+The stats and the inventory go with every native request as raw numbers, and what they
+mean is left to the model. With `situation` on (it is off by default), a request ends with
+what is worth acting on, in a line each:
+
+- the bag is full, or has four slots or fewer left;
+- there is no food left, or four pieces or fewer that the bot eats by itself;
+- night falls within three minutes, or how long it still lasts;
+- tools that are about to break;
+- how far home is and which way, when it is more than 32 blocks off and a place named
+  `home` or `base` is saved (`!rememberHere`).
+
+```text
+Your bag is nearly full: 3 slots left.
+It will be night in about 2 minutes.
+Your home is 140 blocks west.
+```
+
+When none of it is so, nothing is said. Night and home are told of in the Overworld only. On a
+server that keeps its clock stopped, the bot is told that it is night and not for how long. In
+creative mode the bag, food and tools are left out. The lines are for that request alone and
+are never kept in the conversation. The Brain, the Task, a single agent and the models that
+write code get them; the RP agent does not. A text-command profile gets them where its prompt
+has `$SITUATION`.
+
 ## Narration
 
 ```json
