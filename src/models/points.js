@@ -1,17 +1,22 @@
 // What the agent asks of models, as pipelines a module can stand in (docs/framework.md). Two add to what a model is
 // told: its standing instructions, and how things stand now. The third stands round a request once it is put together.
-import { definePipeline } from '../agent/framework/index.js';
+import { definePipeline, run } from '../agent/framework/index.js';
 
 /**
  * The standing instructions of a request: `(text, role)` answers the system prompt, with what a module adds to it.
- * Run by the prompter (`layoutRequest`) once the template is filled in, so a `$WORD` in what a module adds is plain
- * text. `role` is who asks: `brain`, `task`, `rp`, `conversation` or `coding`.
+ * Run once the template is filled in, so a `$WORD` in what a module adds is plain text: by the prompter
+ * (`layoutRequest`), and by the agents that put a system prompt together themselves (`instructionsFor`). `role` is who
+ * asks: `brain`, `task`, `rp`, `conversation` or `coding`.
  *
  * Providers reuse the unchanged start of a request from one call to the next, and the system prompt is that start. So
  * what is added here must read the same from one request to the next. What changes goes in `SITUATION`.
  * - `notes`: what the bot's owner wants it to know.
  */
 export const INSTRUCTIONS = definePipeline({ name: 'instructions', about: 'The standing instructions of a model\'s request', bands: ['notes'], sync: true });
+
+/** A system prompt whose template is filled in, with what the agent's modules add to it for `role`. */
+export const instructionsFor = (agent, text, role) => run(agent, INSTRUCTIONS, asWritten, text, role);
+const asWritten = text => text;
 
 /**
  * How things stand as a request goes out: `(role)` answers lines of text, which are sent after the conversation with

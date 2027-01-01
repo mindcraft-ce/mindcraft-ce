@@ -291,7 +291,7 @@ THE LIFE: the bot's own moments
 | `src/agent/turn/points.js` | Pipelines `MESSAGE` (a message that came in, which a module may take), `TURN` (the agent answering one, or running a player's command), `REPLY` (words the bot says) and `RESULT` (the words of a result the model is about to read) |
 | `src/agent/commands/points.js` | The registry `COMMANDS`, and the pipeline `TOOL_CALL`: each call the model makes of a tool |
 | `src/agent/action/points.js` | The pipeline `ACTION`: every action the bot takes, a mode's included |
-| `src/models/points.js` | What the agent asks of models, each a pipeline: `INSTRUCTIONS` (band `notes`), the standing instructions of a request, for each role; `SITUATION` (band `facts`), lines on how things stand, sent after the conversation for one request alone; `MODEL_CALL` (band `record`), each request a model is sent |
+| `src/models/points.js` | What the agent asks of models, each a pipeline: `INSTRUCTIONS` (band `notes`), the standing instructions of a request, for each role, which `instructionsFor` runs for a request put together outside the prompter; `SITUATION` (band `facts`), lines on how things stand, sent after the conversation for one request alone; `MODEL_CALL` (band `record`), each request a model is sent |
 | `src/agent/body/points.js` | Pipelines over the bot's own methods: `OPEN_BLOCK`; the item in the hand, `ACTIVATE_ITEM`, `DEACTIVATE_ITEM`, `CONSUME`; and `EAT`, a meal the auto-eat starts |
 | `src/agent/library/world_queries.js` | The slot `WORLD_QUERIES`: every block and entity search of `world.js` |
 | `src/agent/library/points.js` | The slot `SMELT_WAY`: another way to smelt, asked by the smelting skills |

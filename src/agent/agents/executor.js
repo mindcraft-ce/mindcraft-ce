@@ -5,6 +5,7 @@ import settings from '../settings.js';
 import { visionSettings } from '../vision/vision_settings.js';
 import { guardLoops } from '../loop_guard.js';
 import { codeRunnerFor, hostError } from '../coder.js';
+import { instructionsFor } from '../../models/points.js';
 
 const log = createLogger('ExecutorAgent');
 
@@ -33,7 +34,7 @@ export class ExecutorCodeAgent {
                 const messages = await this._buildMessages(task, context, lastError);
                 const model = this.agent.prompter.code_model || this.agent.prompter.chat_model;
                 const [generation] = await this.agent.prompter.requestTools(
-                    messages.slice(1), messages[0].content, [], executorCodeAgentResponseFormat, model
+                    messages.slice(1), messages[0].content, [], executorCodeAgentResponseFormat, model, 'coding'
                 );
                 response = this._parseResponse(generation);
             } catch (error) {
@@ -94,7 +95,7 @@ export class ExecutorCodeAgent {
             userContent += `\n\nContext: ${context}`;
 
         return [
-            { role: 'system', content: systemPrompt },
+            { role: 'system', content: instructionsFor(this.agent, systemPrompt, 'coding') },
             { role: 'user', content: withLastError(userContent, lastError) }
         ];
     }

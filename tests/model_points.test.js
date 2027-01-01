@@ -7,6 +7,9 @@ import { Prompter } from '../src/models/prompter.js';
 import { UsageMeter } from '../src/models/usage.js';
 import { setSettings } from '../src/agent/settings.js';
 import { INSTRUCTIONS, MODEL_CALL, SITUATION } from '../src/models/points.js';
+import { CodeAgent } from '../src/agent/agents/code.js';
+import { ExecutorCodeAgent } from '../src/agent/agents/executor.js';
+import { TaskAgent } from '../src/agent/agents/task.js';
 import { attach } from './helpers/attach.js';
 
 // A model whose every answer is scripted, and that reports its token counts as a provider does.
@@ -100,6 +103,32 @@ test('what a module adds to the instructions is in the system prompt of every ro
     const roles = ['conversation', 'brain', 'rp', 'conversation', 'coding'];
     assert.deepEqual(sent.map(({ system }) => system.match(/\[for .*\]/)?.[0]), roles.map(role => `[for ${role}: $STATS]`));
     assert.match((await prompter.layoutRequest('Work.', [], null, { role: 'task' })).system, /^Work\.\n\[for task/);
+});
+
+test('the agents that write code are told what a module adds too, as coding', async t => {
+    t.after(() => setSettings({}));
+    const { agent, prompter, sent } = promptingAgent({ executor_agent: 'Run.', code_agent: 'Make a tool.' });
+    setSettings({ base_profile: 'assistant', num_examples: 0, blocked_actions: [], allow_insecure_coding: true });
+    // An answer that says it is not finished, so nothing is run.
+    const unfinished = JSON.stringify({ is_complete: false, function_body: '' });
+    prompter.code_model.sendToolRequest = (turns, system) => { sent.push({ turns, system }); return Promise.resolve([unfinished, []]); };
+    attach(agent, ctx => {
+        ctx.intercept(INSTRUCTIONS, 'notes', (next, text, role) => next(`${text}\n[for ${role}]`, role));
+        ctx.intercept(SITUATION, 'facts', (next, role) => [...next(role), `Told to ${role}.`]);
+    });
+    await new ExecutorCodeAgent(agent).executeTask('Look around', '');
+    await new CodeAgent(agent).generateAugment({ augment_name: 'probe', description: 'A probe.', parameters: [], task_context: 'test' });
+    assert.deepEqual([...new Set(sent.map(({ system }) => system))], ['Run.\n[for coding]', 'Make a tool.\n[for coding]']);
+    for (const { turns } of sent) assert.match(turns.at(-1).content, /Told to coding\.$/);
+});
+
+test('a Task whose profile has no template of its own is told what a module adds', async t => {
+    t.after(() => setSettings({}));
+    const { agent, prompter, sent } = promptingAgent({ task_agent: '' });
+    prompter.task_model.sendToolRequest = (turns, system) => { sent.push({ turns, system }); return Promise.reject(new Error('enough')); };
+    attach(agent, ctx => ctx.intercept(INSTRUCTIONS, 'notes', (next, text, role) => next(`${text}\n[for ${role}]`, role)));
+    await assert.rejects(new TaskAgent(agent).performTask('Dig a hole'), /enough/);
+    assert.match(sent[0].system, /\[for task\][^]*Objective: Dig a hole/);
 });
 
 test('how things stand goes out last with a native tool request, afresh each time, and is never kept', async t => {

@@ -16,7 +16,7 @@ import { responseFormatSchema } from './_response_format.js';
 import { narrationInstructions, narrationConfig } from '../agent/narration.js';
 import { UsageMeter } from './usage.js';
 import { callModel } from './model_call.js';
-import { INSTRUCTIONS, SITUATION } from './points.js';
+import { SITUATION, instructionsFor } from './points.js';
 import { run } from '../agent/framework/index.js';
 import { layoutPrompt, freshParts, withFresh as appendFresh } from './prompt_layout.js';
 import { fetchPerception, pushPosition, isOverworld } from '../agent/topography/service.js';
@@ -33,8 +33,7 @@ const __dirname = path.dirname(__filename);
 // names, and what the agent's modules say of how things stand: a profile with prompts of its own is told too.
 const TOOL_STATE = ['$STATS', '$INVENTORY', '$SITUATION'];
 
-// What a request says with no module adding to it: the system prompt as it is written, and nothing of how things stand.
-const asWritten = text => text;
+// What a request says of how things stand with no module adding to it.
 const nothingToTell = () => [];
 
 // Messages can carry plain text or structured content blocks. Only text is searched for a code task.
@@ -425,7 +424,7 @@ export class Prompter {
     async layoutRequest(template, messages, examples = null, { keep = [], role = 'conversation' } = {}) {
         const { system, fresh } = layoutPrompt(template, { keep });
         const filled = await this.replaceStrings(system, messages, examples);
-        return { system: run(this.agent, INSTRUCTIONS, asWritten, filled, role), fresh };
+        return { system: instructionsFor(this.agent, filled, role), fresh };
     }
 
     // The messages with the fresh block of `parts` after them, filled in now. The bot's state is read only once
