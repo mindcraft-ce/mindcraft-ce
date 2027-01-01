@@ -93,7 +93,7 @@ test('the bot picking its own stack back up is not counted as a gift', async () 
     bot.onToss = (bot, entity) => bot.emit('playerCollect', bot.entity, entity);
     const given = await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 });
     assert.equal(given, false);
-    assert.match(bot.output, /SmokeTester received 0 of 3 dirt; 3 still on the ground near you\./);
+    assert.match(bot.output, /SmokeTester received 0 of 3 dirt; you picked 3 up again\./);
     assert.doesNotMatch(bot.output, /received 3 dirt/);
 });
 

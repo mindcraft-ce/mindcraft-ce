@@ -3096,9 +3096,10 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
             pending.add(entity.id);
         }
     };
-    let received = 0;
+    let received = 0, back = 0; // back: what the bot picked up again itself
     const onCollect = (collector, collected) => {
-        if (collector?.username !== player.username) return; // count only the resolved recipient
+        const isBack = collector?.username === bot.username;
+        if (!isBack && collector?.username !== player.username) return; // count only the resolved recipient
         const id = collected?.id;
         if (id == null) return;
         if (!dropped.has(id) && !pending.has(id)) return;
@@ -3107,7 +3108,8 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         if (!count) return;
         pending.delete(id);
         dropped.delete(id);
-        received = Math.min(requested, received + count);
+        if (isBack) back = Math.min(requested - received, back + count);
+        else received = Math.min(requested - back, received + count);
     };
 
     bot.on('entitySpawn', trackDrop);
@@ -3121,7 +3123,7 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         // Stay put while the player collects: walking over our own stack would pick it back up.
         bot.pathfinder?.setGoal?.(null);
         const start = Date.now();
-        while (received < requested && !bot.interrupt_code) {
+        while (received + back < requested && !bot.interrupt_code) {
             const remaining = timeoutMs - (Date.now() - start);
             if (remaining <= 0) break;
             await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, remaining)));
@@ -3137,7 +3139,8 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         log(bot, `${username} received ${received} ${itemType}.`);
         return true;
     }
-    log(bot, `${username} received ${received} of ${requested} ${itemType}; ${requested - received} still on the ground near you.`);
+    const left = requested - received - back;
+    log(bot, `${username} received ${received} of ${requested} ${itemType}${back ? `; you picked ${back} up again` : ''}${left ? `; ${left} still on the ground near you` : ''}.`);
     return false;
 }
 
