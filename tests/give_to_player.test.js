@@ -168,8 +168,12 @@ test('the bot tosses only from where every level toss lands within reach of a pl
     assert.deepEqual(giveStandingPlan(1.65), { action: 'backoff', distance: 2.9 });
 });
 
-test('a successful floored goal outside the actual toss window leaves inventory untouched', async () => {
-    const { bot } = makeBot({ playerPos: new Vec3(3.7, 64, 0) });
+/**
+ * A player 3.7 blocks off, and a pathfinder that is at its goal without a step: it counts in whole blocks.
+ * `walks`: how far a pressed key takes the bot each time.
+ */
+async function aStepShort({ walks }) {
+    const { bot, player } = makeBot({ playerPos: new Vec3(3.7, 64, 0) });
     const registryFactory = (await import('prismarine-registry')).default;
     const { setSettings } = await import('../src/agent/settings.js');
     const { initBot } = await import('../src/utils/mcdata.js');
@@ -182,10 +186,42 @@ test('a successful floored goal outside the actual toss window leaves inventory 
     bot.pathfinder = {
         getPathFromTo: function* () { yield { result: { status: 'success', path: [] } }; },
         setMovements() {},
+        setGoal() {},
         goto: async goal => assert.equal(goal.isEnd(bot.entity.position.floored()), true),
     };
+    const held = new Set();
+    bot.setControlState = (key, on) => {
+        if (on) held.add(key); else held.delete(key);
+        if (key === 'forward' && on) bot.entity.position.x += walks;
+    };
+    bot.onToss = (bot, entity) => bot.emit('playerCollect', player, entity);
+    return { bot, held };
+}
+
+test('the walk ends a step out of range, and the bot takes that step before it throws', async () => {
+    const { bot, held } = await aStepShort({ walks: 0.4 });
+    assert.equal(await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 }), true, bot.output);
+    assert.equal(held.size, 0, 'no key is left pressed');
+});
+
+test('after that step it aims once it stands up again', async () => {
+    const { bot } = await aStepShort({ walks: 0.4 }), press = bot.setControlState, eyes = [];
+    // It sneaks on that step, and the server tells it a moment after it stopped that its eyes are up again.
+    bot.setControlState = (key, on) => {
+        press(key, on);
+        if (key !== 'sneak') return;
+        if (on) bot.entity.eyeHeight = 1.27; else setTimeout(() => { bot.entity.eyeHeight = 1.62; }, 120);
+    };
+    bot.lookAt = () => { eyes.push(bot.entity.eyeHeight); return Promise.resolve(); };
+    assert.equal(await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 }), true, bot.output);
+    assert.equal(eyes.at(-1), 1.62);
+});
+
+test('where it can\'t get into range its inventory is left untouched', async () => {
+    const { bot, held } = await aStepShort({ walks: 0 });
     assert.equal(await giveToPlayer(bot, 'dirt', 'SmokeTester', 3), false);
     assert.equal(bot.tossed.length, 0);
+    assert.equal(held.size, 0);
 });
 
 test('a recipient who leaves while the bot aims gets no discarded stack', async () => {
