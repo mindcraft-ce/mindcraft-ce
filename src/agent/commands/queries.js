@@ -53,11 +53,13 @@ export const queryList = [
 
 
             let players = world.getNearbyPlayerNames(bot);
-            let bots = convoManager.getInGameAgents().filter(b => b !== agent.name);
-            players = players.filter(p => !bots.includes(p));
+            const others = convoManager.getInGameAgents().filter(b => b !== agent.name);
+            const bots = players.filter(p => others.includes(p)), away = others.filter(b => !bots.includes(b));
+            players = players.filter(p => !others.includes(p));
 
             res += '\n- Nearby Human Players: ' + (players.length > 0 ? players.join(', ') : 'None.');
             res += '\n- Nearby Bot Players: ' + (bots.length > 0 ? bots.join(', ') : 'None.');
+            if (away.length > 0) res += '\n- Other Bots in the Game, Not Nearby: ' + away.join(', ');
 
             res += '\n' + agent.bot.modes.getMiniDocs() + '\n';
             return pad(res);
