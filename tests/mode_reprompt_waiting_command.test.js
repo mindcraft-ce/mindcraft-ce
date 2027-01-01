@@ -10,6 +10,8 @@ import { execute } from '../src/agent/modes.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** Waits until something is so, or gives up after a second, for the check that follows to say what is wrong. */
+const until = async done => { for (const end = Date.now() + 1000; !done() && Date.now() < end;) await wait(2); };
 
 function setup(t) {
     t.mock.method(console, 'log', () => {});
@@ -36,13 +38,13 @@ test('a mode that ends while a command waits to start does not re-prompt the mod
     await tick();
     let surface;
     const mode = execute({ name: 'self_preservation' }, agent, () => new Promise(resolve => { surface = resolve; }));
-    await wait(10);
+    await until(() => surface);
     assert.equal(agent.actions.currentActionLabel, 'mode:self_preservation');
 
     const ran = [];
     const command = agent.actions.runAction('action:goToPlayer', () => { ran.push('goToPlayer'); return true; }, { timeout: 0 });
-    await wait(30);
-    assert.equal(agent.actions.waitingToStart, true, 'the command waits for the mode');
+    await until(() => agent.actions.waitingOn);
+    assert.equal(agent.actions.waitingOn, 'self_preservation', 'the command waits for the mode');
     surface();
     await Promise.all([mode, command]);
     assert.deepEqual(ran, ['goToPlayer']);
