@@ -1,6 +1,7 @@
 import { Goals, checklistItem } from '../goals/goals.js';
 import { toolCallMessage } from '../../models/_tool_request.js';
 import { parseObject, functionTool } from './structured.js';
+import { getToolDefinitions } from '../commands/tool_registry.js';
 
 export const brainTools=[
     functionTool('directTask','Assign the Task one concrete objective, briefing and constraints. Do not replace healthy work just to repeat it.',{
@@ -16,6 +17,12 @@ export const brainTools=[
     functionTool('completeGoal','Mark a goal complete after verifying evidence; inventory targets are checked in code.',{name:{type:'string'}}),
     functionTool('removeGoal','Remove a goal no longer wanted.',{name:{type:'string'}}),
 ];
+
+/** What to tell a Brain that calls a tool it has not got: how to have it done instead, or which tools it has. */
+export function notABrainTool(agent,name) {
+    if(getToolDefinitions(agent).some(tool=>tool.function.name===name)) return `Unknown Brain tool '${name}'. It is for a job: give one with directTask.`;
+    return `Unknown Brain tool '${name}'. You have: ${brainTools.map(tool=>tool.function.name).join(', ')}.`;
+}
 
 export class BrainAgent {
     // events: where the goals tell of their changes (the agent system's, system.js).
