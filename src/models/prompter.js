@@ -670,7 +670,8 @@ export class Prompter {
         let messages = this.agent.history.getHistory();
         messages.push({role: 'user', content: new_message});
         prompt = await this.replaceStrings(prompt, null, null, messages);
-        let res = await this.usage.run('classifier', () => this.chat_model.sendRequest([], prompt));
+        const ask = [{role: 'user', content: 'Your decision:'}]; // the conversation is in the prompt
+        let res = await this.usage.run('classifier', () => this.chat_model.sendRequest(ask, prompt));
         return withoutThinking(res).trim().toLowerCase() === 'respond';
     }
 
