@@ -7,6 +7,7 @@ import {
     getBlockAtPosition,
     getFirstBlockAboveHead
 } from "./world.js";
+import { shownHealth } from './health.js';
 import convoManager from '../conversation.js';
 import { narrationConfig } from '../narration.js';
 import { selfPrompterOf } from '../self_prompting/points.js';
@@ -102,7 +103,7 @@ export function getFullState(agent) {
             position,
             dimension: bot.game.dimension,
             gamemode: bot.game.gameMode,
-            health: Math.round(bot.health),
+            health: shownHealth(bot.health),
             hunger: Math.round(bot.food),
             biome: getBiomeName(bot),
             weather,
