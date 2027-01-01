@@ -56,6 +56,12 @@ export function guardBotActions(bot) {
         },
         set(value) { if (!actionContext(bot)?.signal.aborted) interrupt = Boolean(value); },
     });
+    // What the action says is the bot's output. What a stopped one says late, or puts back, is no part of it.
+    let output = bot.output;
+    Object.defineProperty(bot, 'output', {configurable:true, enumerable:true,
+        get: () => output,
+        set(value) { if (!actionContext(bot)?.signal.aborted) output = value; },
+    });
     for (const name of ['dig', 'equip', 'placeBlock', '_placeBlockWithOptions', 'activateBlock', 'look', 'lookAt', 'toss', 'tossStack',
         'craft','openFurnace','openChest','openContainer','clickWindow','closeWindow','transfer','consume','fish','sleep']) {
         const original = bot[name];

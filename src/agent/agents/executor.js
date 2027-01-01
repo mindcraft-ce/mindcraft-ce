@@ -140,7 +140,7 @@ ${functionBody}
         if (visionSettings(this.agent.prompter.profile, settings).buildingTools && code_return.status && !['ok', 'partial'].includes(code_return.status))
             return code_return;
         if (code_return.interrupted && !code_return.timedout)
-            return 'Code execution was interrupted.';
+            return `Code execution was interrupted. ${code_return.message}`;
 
         return result || code_return.message || 'Code executed.';
     }

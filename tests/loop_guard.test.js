@@ -148,7 +148,7 @@ test('executeCode: a waiting loop stops when the action is stopped, not only whe
         const stopped = bot.turns;
         await pause(100);
         done({ answer, going: stopped > 0, after: bot.turns - stopped });`);
-    assert.equal(result.answer, 'Code execution was interrupted.');
+    assert.equal(result.answer, 'Code execution was interrupted. Action cancelled');
     assert.equal(result.going, true);
     assert.equal(result.after, 0, 'the loop went no further after the stop');
 });

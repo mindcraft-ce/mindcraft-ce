@@ -64,7 +64,7 @@ export const actionsList = [
         perform: async function (agent) {
             // Chat still waiting to be answered is left alone: a model that stops the bot has not read it yet. For a
             // player's own stop, runUserCommand has dropped it already.
-            await agent.actions.stop();
+            await agent.actions.stop('Stopped: a stop was asked for.');
             agent.clearBotLogs();
             agent.actions.cancelResume();
             agent.bot.emit('idle');

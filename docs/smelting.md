@@ -66,7 +66,7 @@ It stops when:
 | Its bag is full | Leaves what there is no room for in the furnace, never on the ground, and remembers it |
 | Some of the output went another way (a hopper, another player) | Says how many were gone before it took them |
 | The furnace doesn't take the item | Takes its fuel back out and says so |
-| It was interrupted (`!stop`, a reflex, a new task) | Leaves the furnace working, window shut, and remembers what of its own is in it. A stopped action's result is only "Action cancelled", so nothing more is said; the next `!smeltItem` of that item goes on with it |
+| It was interrupted (`!stop`, a reflex, a new task) | Leaves the furnace working, window shut, and remembers what of its own is in it. A stopped action's result says what stopped it and what was told until then, and no more; the next `!smeltItem` of that item goes on with it |
 | The furnace never opened (4 s), or is gone | Says so; no window is left open. One it placed for the smelt is picked back up, or it says where it left it |
 
 `!clearFurnace` empties the nearest furnace the bot knows of within 32 blocks: input, fuel, then output.

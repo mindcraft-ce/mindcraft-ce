@@ -37,13 +37,13 @@ export function modeSayingsOf(modes) {
 // The turn a mode is having: its `update`, and the action that starts in it, to its end.
 const turns = new AsyncLocalStorage();
 /** Runs `fn` as a turn of a mode's. */
-export const inTurnOf = (mode, fn) => turns.run({ mode, spoke: false }, fn);
-/** The mode's turn that the code running now is part of, as `{ mode, spoke }` (whether it said something in it), or null. */
+export const inTurnOf = (mode, fn) => turns.run({ mode, said: '' }, fn);
+/** The mode's turn that the code running now is part of, as `{ mode, said }` (the last line it said in it, if any), or null. */
 export const turnOfMode = () => turns.getStore() ?? null;
 
 export function say(agent, message) {
     const turn = turnOfMode();
-    if (turn) turn.spoke = true;
+    if (turn) turn.said = message;
     agent.bot.modes.behavior_log += message + '\n';
     modeSayingsOf(agent.bot.modes).tell('said', { message });
     agent.bot._last_say = message;
@@ -529,7 +529,7 @@ export async function execute(mode, agent, func, timeout=-1) {
     try {
         code_return = await agent.actions.runAction(`mode:${mode.name}`, async () => {
             await func();
-        }, { timeout, cutIn });
+        }, { timeout, cutIn, why: turnOfMode()?.said });
     } finally {
         // A mode that throws must not stay marked active, or the controller never
         // runs it again and the bot sits idle while the mode believes it is busy.

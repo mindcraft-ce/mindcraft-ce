@@ -761,7 +761,7 @@ export class Agent {
             this.bot.lastDamageTaken = 0;
             this.agentSystem?.died();
             this.actions.cancelResume();
-            this.actions.stop().catch(error => console.error('Error stopping after death:', error));
+            this.actions.stop('Stopped: you died.').catch(error => console.error('Error stopping after death:', error));
         });
         this.bot.on('spawn', () => this.agentSystem?.respawned());
         this.bot.on('kicked', (reason) => {

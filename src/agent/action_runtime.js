@@ -5,6 +5,13 @@ import { run } from './framework/index.js';
 import { ACTION } from './action/points.js';
 import { selfPrompterOf } from './self_prompting/points.js';
 
+/** What a stopped action's result says of what starts in its place: a mode, with what it says of it (`why`), or a command. */
+function stoppedFor(label, why) {
+    const name = label.replace(/^\w+:/, '');
+    if (!label.startsWith('mode:')) return `Stopped to do ${name} instead.`;
+    return `Stopped by ${name}${why ? `: ${why}` : '.'}`;
+}
+
 export class ActionManager {
     constructor(agent) {
         this.agent = agent;
@@ -141,9 +148,10 @@ export class ActionManager {
      * Runs an action once the one before it has been stopped.
      * @param {string} label - 'action:<command>' for a command, 'mode:<name>' for a mode.
      * @param {() => Promise<any>} fn - the action.
-     * @param {{timeout?: number, resume?: boolean, cutIn?: boolean}} options - timeout in minutes (0 or less for none);
-     *   resume to run it again when the bot is idle; cutIn for a mode ranked above the one a waiting command waits
-     *   on, which starts ahead of that command instead of after it.
+     * @param {{timeout?: number, resume?: boolean, cutIn?: boolean, why?: string}} options - timeout in minutes (0 or less
+     *   for none); resume to run it again when the bot is idle; cutIn for a mode ranked above the one a waiting command
+     *   waits on, which starts ahead of that command instead of after it; why: what a mode says of what it does, for the
+     *   result of the action it stops.
      *
      * Every action runs through the action pipeline, where the agent's modules stand (action/points.js), over the
      * same base each time, so the pipeline is put together once and not at every action.
@@ -152,7 +160,7 @@ export class ActionManager {
         this._actionBase ??= (...args) => this._runAction(...args);
         return run(this.agent, ACTION, this._actionBase, label, fn, options);
     }
-    async _runAction(label, fn, {timeout = 10, resume = false, cutIn = false} = {}) {
+    async _runAction(label, fn, {timeout = 10, resume = false, cutIn = false, why = ''} = {}) {
         if (resume) {
             this.resume_func = fn;
             this.resume_name = label;
@@ -178,11 +186,12 @@ export class ActionManager {
                 if (cancelledBeforeStart()) return this._cancelledBeforeStart();
                 await this._waitForModes(label, cancelledBeforeStart);
                 if (cancelledBeforeStart()) return this._cancelledBeforeStart();
-                await this._stopCurrent();
+                await this._stopCurrent(stoppedFor(label, why));
                 // A stop that came while this start waited its turn, or while the old action was being
                 // stopped, was meant for this one as well.
                 if (cancelledBeforeStart()) return this._cancelledBeforeStart();
-                this.agent.clearBotLogs();
+                // outside any action: this one may be begun from within one that was stopped, whose say is over
+                withoutAction(() => this.agent.clearBotLogs());
                 const controller = new AbortController();
                 // The deadline is kept on the owner as well as in a timer: code that never waits keeps the timer from
                 // firing, but it still reads `bot.interrupt_code`, which turns true once the deadline has passed.
@@ -228,15 +237,18 @@ export class ActionManager {
             const result = value?.status ? value : toolResult(value === false ? 'failed' : 'ok', output);
             return this._finish(owner, result, output);
         } catch (thrown) {
-            let error = thrown;
-            if (overran()) { timeUp(); error = owner.signal.reason; }
+            if (overran()) timeUp();
             const cancelled = owner.signal.aborted;
+            const error = cancelled ? owner.signal.reason : thrown;
             if (!cancelled) {
                 if (resume && this.resumeVersion === resumeVersion) this.cancelResume();
                 console.error(`Action ${label} failed:`, error?.stack || error);
             }
+            // What it had got done when it was stopped is done all the same, and is told with why it was stopped.
+            const said = cancelled ? this.getBotOutputSummary().trim() : '';
+            const words = (error?.message || String(error)) + (said ? `\nBefore that: ${said}` : '');
             const result = toolResult(cancelled ? (error?.code === 'timeout' ? 'failed' : 'cancelled') : 'failed',
-                error?.message || String(error), error?.code || (cancelled ? 'interrupted' : 'error'));
+                words, error?.code || (cancelled ? 'interrupted' : 'error'));
             if (!cancelled) withoutAction(() => this.agent.requestInterrupt());
             return this._finish(owner, result, result.text);
         } finally {
@@ -268,22 +280,22 @@ export class ActionManager {
         const result = toolResult('cancelled', 'Action cancelled before it started.', 'interrupted');
         return {...result, success: false, message: result.text, interrupted: true, timedout: false};
     }
-    /** Stops the current action and anything already asked to start. */
-    async stop() {
+    /** Stops the current action and anything already asked to start. `why`, when given, is what the stopped action's result says. */
+    async stop(why) {
         this.stopCount++;
         // prevent modes from starting a new action during the poll gap while stop() waits for executing to clear
         this.waiting++;
         try {
-            await this._stopCurrent();
+            await this._stopCurrent(why);
         } finally {
             this.waiting--;
             this._makeRoom();
         }
     }
-    async _stopCurrent() {
+    async _stopCurrent(why = 'Action cancelled') {
         const owner = this.owner;
         if (!owner) return;
-        owner.controller.abort(Object.assign(new Error('Action cancelled'), {code: 'interrupted'}));
+        owner.controller.abort(Object.assign(new Error(why), {code: 'interrupted'}));
         withoutAction(() => this.agent.requestInterrupt());
         releaseAction(owner);
         await new Promise(resolve => setTimeout(resolve, 0));
