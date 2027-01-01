@@ -4340,27 +4340,41 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
         }
         return queryBlock(bot, position)?.boundingBox !== 'block';
     };
-    // walk to the middle of a cell beside or under the bot, by the controls: a path search for one step costs seconds
-    const moveInto = async (cell, max_ms = 2500) => {
+    // walk into a cell beside the bot, by the controls: a path search for one step costs seconds. to its middle, or
+    // where the way in drops over an edge, until the bot's feet are lower than `below`: then it is on its way down
+    const moveInto = async (cell, below = null, max_ms = 2500) => {
         const centre = cell.offset(0.5, 0, 0.5);
-        const begin = Date.now();
-        while (Date.now() - begin < max_ms && !bot.interrupt_code) {
-            const pos = bot.entity.position;
-            const off = Math.hypot(centre.x - pos.x, centre.z - pos.z);
-            if (off < 0.2) break;
-            await bot.lookAt(new Vec3(centre.x, pos.y + 1.62, centre.z), true);
-            bot.setControlState('forward', true);
-            bot.setControlState('sneak', off < 0.6); // slowly at the end, so it does not run past
-            await new Promise(resolve => setTimeout(resolve, 50));
+        const off = () => Math.hypot(centre.x - bot.entity.position.x, centre.z - bot.entity.position.z);
+        const there = () => (below === null ? off() < 0.2 : bot.entity.position.y < below);
+        // the keys for the next tick of the game, set on each one: a slow computer runs several in a row, and a bot
+        // that walks on through them runs past. slowly at the end, and slowly all the way to an edge, as what is under
+        // it may be one block wide. sneaking holds a player on an edge, so right at it the bot lets go
+        const steer = () => {
+            const going = !there();
+            bot.setControlState('forward', going && (off() >= 0.2 || bot.entity.onGround));
+            bot.setControlState('sneak', going && (below === null ? off() < 0.6 : off() > 0.3));
+        };
+        const face = () => bot.lookAt(new Vec3(centre.x, bot.entity.position.y + 1.62, centre.z), true);
+        await face(); // a turn may take a while, so the bot only sets off after it
+        bot.on('physicsTick', steer);
+        try {
+            for (const begin = Date.now(); !there() && Date.now() - begin < max_ms && !bot.interrupt_code; await face()) {
+                steer();
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
+        } finally {
+            bot.off('physicsTick', steer);
+            bot.setControlState('forward', false);
+            bot.setControlState('sneak', false);
         }
-        bot.setControlState('forward', false);
-        bot.setControlState('sneak', false);
         // let it land
         const land = Date.now();
         while (!bot.entity.onGround && Date.now() - land < 3000 && !bot.interrupt_code)
             await new Promise(resolve => setTimeout(resolve, 50));
         const feet = bot.entity.position.floored();
-        return feet.x === cell.x && feet.z === cell.z;
+        if (feet.x === cell.x && feet.z === cell.z) return true;
+        // a long drop can end on the rim of the cell, with the bot's middle past it: back in from there
+        return below !== null && bot.entity.position.y < below && !bot.interrupt_code ? await moveInto(cell) : false;
     };
     // escape a flooded 1-wide shaft by digging a dry 2-high alcove into a side wall 1 block above the water surface
     const digOutOfFloodedShaft = async () => {
@@ -4438,8 +4452,10 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
         if (!opened || bot.interrupt_code || !cells.every(cell => isEmpty(queryBlock(bot, cell)))) return false;
         // water there would follow the bot in
         if (cells.some(wetBeside)) return false;
-        if ((dropUnder(cells[cells.length - 1], max_drop) ?? -1) < 0) return false;
-        return await moveInto(feet.plus(dir)) && bot.entity.position.y < feet.y + (down ? -0.5 : 0.5);
+        const drop = dropUnder(cells[cells.length - 1], max_drop) ?? -1;
+        if (drop < 0) return false;
+        const below = down || drop > 0 ? feet.y - 0.5 : null;
+        return await moveInto(feet.plus(dir), below) && bot.entity.position.y < (below ?? feet.y + 0.5);
     };
 
     bot.pathfinder.stop();
