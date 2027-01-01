@@ -25,9 +25,10 @@ A bot reads them in the order of the table, and by file name within a folder.
 ## Good to know
 
 - **A change counts from the next request.** Add, edit or remove a note while the bot plays; nothing has to be restarted. A job the Brain has already handed out is finished with the notes it began with.
-- **Keep them short.** Together they can be 6,000 characters long, about 1,500 tokens, and they are sent with every request. More is left out, and the log says so. They stay the same from one request to the next, so providers that [cache a repeated start](prompt-caching.md) charge little for them.
-- **Every mode has them:** native tools, text commands, and the Brain and its Task. The RP agent, which only puts a finished message in the bot's own voice, does not.
-- **A bot's own notes are part of a saved MindServer session.** Loading one brings back the notes the bot was saved with, and moves the folder that was there to `bots/<name>.replaced-<time>`. The notes in `bots/notes/` are left as they are.
+- **Keep them short.** Together they can be 6,000 characters long, about 1,500 tokens, and they are sent with every request. When there is more, the bot's own notes get their room first, then its server's, then those for every bot, and the log names the notes that were left out or cut short. They stay the same from one request to the next, so providers that [cache a repeated start](prompt-caching.md) charge little for them.
+- **Every mode has them:** native tools, text commands, the Brain and its Task, and the models that write code for them. The RP agent, which only puts a finished message in the bot's own voice, does not.
+- **A bot's own notes are part of a saved MindServer session.** Loading one brings back the notes the bot was saved with, and moves the folder that was there to `bots/<name>.replaced-<time>`. Ending a session with its bots removed moves each bot's folder to `bots/<name>.removed-<time>`, its notes with it. Of each kind only the newest three are kept for a bot, and older ones are deleted, so keep a copy of notes that matter to you somewhere else. The notes in `bots/notes/` are left as they are.
+- **Don't name a bot `notes`.** Its folder would be `bots/notes/`, and a session it is in would replace every bot's notes. The log warns of it.
 - **Turning them off:** `"owner_notes": false` in `settings.js`, or the switch in the bot's settings on the MindServer page. With no notes nothing is added, so it is on by default.
 
 > [!NOTE]
