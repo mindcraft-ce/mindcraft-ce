@@ -104,7 +104,7 @@ test('goals tell each one added, completed (or why it is not) and removed', () =
         { op: 'complete', name: 'logs', target: { item: 'oak_log', count: 2 } },
         { op: 'complete', name: 'house', target: null },
         { op: 'remove', name: 'house' },
-        { op: 'complete', name: 'nothing', target: null, error: 'Unknown goal: nothing' },
+        { op: 'complete', name: 'nothing', target: null, error: 'Unknown goal: nothing. You have no open goal.' },
     ]);
     assert.doesNotThrow(() => new Goals().addGoal('quiet'), 'goals with no one to tell work as before');
 });
