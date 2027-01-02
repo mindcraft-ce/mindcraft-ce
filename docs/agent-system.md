@@ -16,8 +16,10 @@ Native requests support OpenAI-compatible chat-completion clients, Claude,
 Gemini, Ollama/Cloud, Andy and Hugging Face chat completion. The model must
 support tools. Unsupported providers fail explicitly. After an empty or truncated
 reply, or a tool call that can't be read, the model is told what was wrong and
-asked again, twice at most; then the request fails. Model prose is never executed
-as a native call.
+asked again, twice at most; then the request fails. Arguments written into the
+text of another, as tags (`Get wood.</objective>\n<parameter name="briefing">…`),
+are taken apart, and the model sees its call as it was meant. Model prose is never
+executed as a native call.
 Signed Claude/Gemini content and tool-call IDs survive subsequent turns.
 
 Tools use the existing command registry and implementations. Types, required
