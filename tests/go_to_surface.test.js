@@ -13,7 +13,7 @@ import { answer } from './helpers/slots.js';
 import { fairQueries, registerFairPlay, unregisterFairPlay } from '../src/agent/fairplay/fair_queries.js';
 import { resolvePolicy } from '../src/agent/fairplay/policy.js';
 import { createPerception } from '../src/agent/perception/perception.js';
-import { goToSurface } from '../src/agent/library/skills.js';
+import { goToSurface, swimToShore } from '../src/agent/library/skills.js';
 
 // A bot whose every walk ends where it was sent, nowhere when `arrives` is false, or `rises` blocks higher in its own
 // column when that is still under the goal. It records where it was sent.
@@ -117,6 +117,56 @@ test('however it bobs, a swimmer with its head out is at the surface', async () 
         assert.match(bot.output, /Already on the surface at y=10: /);
         assert.deepEqual(goals.map(goal => goal.x), [14], 'straight to the beach');
     }
+});
+
+// A walled pool three deep in open ground, five by five, under a lid.
+function liddedPool() {
+    loadGameData();
+    const world = fixtureWorld({ min: [-8, -2, -8], max: [10, 8, 10] });
+    world.fill('stone', [-8, -1, -8], [10, -1, 10]);
+    world.fill('stone', [-1, 0, -1], [5, 3, 5]);
+    world.fill('water', [0, 0, 0], [4, 2, 4]);
+    return world;
+}
+
+// What a swim to the shore comes to, and where the bot looked as it swam. Its first step takes it ashore.
+async function swim(world, position) {
+    const { bot } = walkingBot(world, position);
+    const looks = [];
+    bot.lookAt = at => { looks.push(at.floored()); return Promise.resolve(); };
+    bot.setControlState = (key, down) => { if (key === 'forward' && down) Object.assign(bot.entity, { isInWater: false, onGround: true }); };
+    return { out: await swimToShore(bot), looks };
+}
+
+test('no shore is swum at through a wall', async () => {
+    const world = liddedPool();
+    assert.deepEqual(await swim(world, [0.5, 0, 0.5]), { out: false, looks: [] }, 'under the lid there is no way out');
+
+    // In a hole in the lid, it climbs out on the lid, not at the ground behind the pool's wall.
+    world.set('air', 0, 3, 0);
+    const climb = await swim(world, [0.5, 1, 0.5]);
+    assert.equal(climb.out, true);
+    assert.equal(climb.looks[0].y, 5, 'its eyes over the top of the lid');
+
+    // With a bank in place of the wall and the lid, it swims for the bank.
+    world.fill('air', [-1, 0, -1], [5, 3, 5]).fill('stone', [-1, 0, -1], [5, 1, 5]).fill('water', [0, 0, 0], [4, 1, 4]);
+    assert.equal((await swim(world, [2.5, 1, 2.5])).out, true);
+});
+
+test('a swim that drifts in under the lid of a pool is given up, with air left to get out', async () => {
+    const world = liddedPool();
+    world.set('air', 0, 3, 0);
+    const { bot } = walkingBot(world, [0.5, 1, 0.5]);
+    bot.entity.isInWater = true;
+    let presses = 0;
+    bot.setControlState = (key, down) => {
+        if (key !== 'forward' || !down || ++presses > 1) return;
+        bot.entity.position = new Vec3(1.5, 1, 0.5);
+    };
+    const start = Date.now();
+    assert.equal(await swimToShore(bot), false);
+    assert.equal(presses, 1, 'it does not push on under the lid');
+    assert.ok(Date.now() - start < 1000);
 });
 
 // A closed cave three blocks high, the ground's top 18 blocks over it.
