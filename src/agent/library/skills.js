@@ -2967,12 +2967,17 @@ const GIVE_STAND_LEVEL = { min: 2.6, max: 3.6, approach: 3.2, backoff: 2.9 };
 // A player up on a block or a pillar needs the stack to drop onto what they stand on: from right
 // below them it sails over the top, and from 2.5 blocks off it comes down on it.
 const GIVE_STAND_ELEVATED = { min: 2.2, max: 3.5, approach: 2.5, backoff: 2.5 };
+// One down in a hole gets it from the rim: from three blocks off it comes down short of the hole, and is out of their reach.
+// From there it drops in when it is thrown at a point a little above the hole: `above` blocks up for each block it is off.
+// Lower it comes down on the near rim, higher it may fly over.
+const GIVE_STAND_LOWERED = { min: 1.3, max: 1.8, approach: 3.2, backoff: 1.5, above: 0.28 };
 const GIVE_COLLECT_TIMEOUT_MS = 10000;
 const GIVE_POLL_MS = 100;
 const GIVE_UP_AGAIN_MS = 500; // the longest the bot waits to stand up after a sneaking step
+const GIVE_HEARD_MS = 150; // what the server gets to come to the turn before the throw
 
-export function giveStandingPlan(distance, { elevated = false } = {}) {
-    const stand = elevated ? GIVE_STAND_ELEVATED : GIVE_STAND_LEVEL;
+export function giveStandingPlan(distance, { elevated = false, lowered = false } = {}) {
+    const stand = elevated ? GIVE_STAND_ELEVATED : lowered ? GIVE_STAND_LOWERED : GIVE_STAND_LEVEL;
     if (distance < stand.min) return { action: 'backoff', distance: stand.backoff };
     if (distance > stand.max) return { action: 'approach', distance: stand.approach };
     return { action: 'toss', distance };
@@ -3052,10 +3057,14 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
     // the bot is at their feet, and a 1-block throw carries the stack right over the pillar.
     // Recheck once after moving: a 3D GoalFollow can stop short of the horizontal toss distance
     // when the player is above the bot.
-    const planFor = target => {
-        const { x, y, z } = bot.entity.position;
-        const horizontal = Math.hypot(x - target.position.x, z - target.position.z);
-        return giveStandingPlan(horizontal, { elevated: target.position.y > y + 1.2 });
+    const isLowered = spot => spot.y < bot.entity.position.y - 1.2;
+    // The middle of the hole, wherever in it they stand.
+    const middleOf = spot => new Vec3(Math.floor(spot.x) + 0.5, bot.entity.position.y, Math.floor(spot.z) + 0.5);
+    const gapTo = spot => Math.hypot(bot.entity.position.x - spot.x, bot.entity.position.z - spot.z);
+    const overHole = hole => hole.offset(0, GIVE_STAND_LOWERED.above * gapTo(hole), 0);
+    const planFor = ({ position }) => {
+        const lowered = isLowered(position);
+        return giveStandingPlan(gapTo(lowered ? middleOf(position) : position), { elevated: position.y > bot.entity.position.y + 1.2, lowered });
     };
     for (let attempt = 0; attempt < 2; attempt++) {
         const current = world.getPlayerEntity(bot, username);
@@ -3075,9 +3084,14 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
     }
 
     // Aim at the player's eyes rather than their feet, so the arc still reaches them when they
-    // stand on a block or a pillar.
+    // stand on a block or a pillar. Forced: mineflayer calls another look done while the head is still on its
+    // way up or down.
     const eyeHeight = player.eyeHeight ?? Math.min(player.height ?? 1.62, 1.62);
-    await bot.lookAt(player.position.offset(0, eyeHeight, 0));
+    await bot.lookAt(isLowered(player.position) ? overHole(middleOf(player.position)) : player.position.offset(0, eyeHeight, 0), true);
+    // The server hears of a turn with the next movement packet, and throws an item the way it knew the bot to face
+    // a tick before. The bot's own ticks don't tell when that is: held up by something, several come at once.
+    await waitForTicks(bot);
+    await new Promise(resolve => setTimeout(resolve, GIVE_HEARD_MS));
     assertActionOwner(bot);
     if (world.getPlayerEntity(bot, username) !== player || planFor(player).action !== 'toss') {
         log(bot, `${username} moved out of tossing range.`);

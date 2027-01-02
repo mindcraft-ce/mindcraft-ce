@@ -131,6 +131,46 @@ test('a player on a pillar is measured horizontally, so a 3-block gap is still a
     assert.match(bot.output, /SmokeTester received 3 dirt\./);
 });
 
+test('someone down in a hole has it dropped in from near the rim', async () => {
+    assert.deepEqual(giveStandingPlan(1.8, { lowered: true }), { action: 'toss', distance: 1.8 });
+    for (const [distance, action] of [[1, 'backoff'], [1.9, 'approach']]) assert.equal(giveStandingPlan(distance, { lowered: true }).action, action);
+    // Two deep, and the player at the far side of it: the bot looks over the middle of the hole.
+    const { bot, player } = makeBot({ playerPos: new Vec3(1.7, 62, 0.2) });
+    const looks = [];
+    bot.lookAt = at => { looks.push([at.x, at.y > 64.3 && at.y < 64.6, at.z]); return Promise.resolve(); };
+    bot.onToss = (bot, entity) => bot.emit('playerCollect', player, entity);
+    assert.equal(await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 }), true, bot.output);
+    assert.deepEqual(looks, [[1.5, true, 0.5]], 'and a little above it');
+});
+
+/** Hands three blocks over, and answers the angle up or down the server threw them at and the one the bot meant. */
+async function throwsAt(bot, player, heard, meant) {
+    let thrownAt = null;
+    bot.onToss = (bot, entity) => { thrownAt = heard(); bot.emit('playerCollect', player, entity); };
+    assert.equal(await giveToPlayer(bot, 'dirt', 'SmokeTester', 3, { collectTimeoutMs: 100, pollMs: 10 }), true, bot.output);
+    assert.ok(Math.abs(thrownAt - meant()) < 0.01, `thrown at ${thrownAt.toFixed(2)}, meant ${meant().toFixed(2)}`);
+}
+
+test('it throws once its head is there, up and down too', async () => {
+    const { bot, player } = makeBot();
+    // As mineflayer turns: the server hears of a look a step each tick, unless it is forced, and the look is over once the
+    // left-right angle is there.
+    let asked = 0, sent = 1.5;
+    bot.lookAt = (at, force) => { asked = Math.atan2(at.y - 65.62, 3); if (force) sent = asked; return Promise.resolve(); };
+    bot.waitForTicks = ticks => { for (let n = 0; n < ticks; n++) sent += Math.max(-0.15, Math.min(0.15, asked - sent)); return Promise.resolve(); };
+    await throwsAt(bot, player, () => sent, () => asked);
+});
+
+test('it throws once the server goes by the turn, also when the bot\'s own ticks come all at once', async () => {
+    const { bot, player } = makeBot();
+    // The server throws the way the bot faced a tick of its own before, 50 ms long.
+    let asked = 1.5, sent = 1.5, known = 1.5, heard = 1.5;
+    bot.lookAt = at => { asked = Math.atan2(at.y - 65.62, 3); return Promise.resolve(); };
+    bot.waitForTicks = () => { sent = asked; return Promise.resolve(); };
+    const server = setInterval(() => { heard = known; known = sent; }, 50);
+    try { await throwsAt(bot, player, () => heard, () => asked); } finally { clearInterval(server); }
+});
+
 test('too close in means stepping back to toss range, not backing off to five blocks', () => {
     for (const distance of [0.5, 1, 1.49]) {
         const plan = giveStandingPlan(distance);
