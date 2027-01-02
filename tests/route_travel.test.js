@@ -232,6 +232,23 @@ test('hand back: someone speaks to the bot mid-trip', async () => {
     assertHandBack(result, 'handback', /Alex spoke to you/);
 });
 
+test('a leg cut short for damage is told to stop until it ends: between two walks of its own it hears nothing', async () => {
+    let stops = 0;
+    const { result } = await handBackScenario({}, agent => ({
+        watchIntervalMs: 5,
+        goTo: async bot => {
+            let heard = null;
+            agent.bot.pathfinder = { stop: () => { stops++; heard?.(); } };
+            bot.health = 16;
+            while (!stops) await new Promise(resolve => setTimeout(resolve, 2));
+            await Promise.race([new Promise(resolve => { heard = resolve; }), new Promise(resolve => setTimeout(resolve, 1000))]);
+            return false;
+        },
+    }));
+    assertHandBack(result, 'handback', /you took damage/);
+    assert.ok(stops >= 2, `told ${stops} times`);
+});
+
 test('hand back: entering a known place not recently visited; a recently visited one is skipped', async () => {
     const old = [{ name: 'Oak Hollow', x: 40, z: 0, visited: true, lastVisitTs: 1 }];
     let r = await handBackScenario({}, () => ({ nearbyPlaces: () => old, now: () => 10 * 3600 * 1000 }));

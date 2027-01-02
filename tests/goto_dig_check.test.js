@@ -15,8 +15,8 @@ import { goToPosition } from '../src/agent/library/skills.js';
 
 const version = '1.21.11';
 
-// A bot whose pathfinder, once it sets off, digs `blockName` for a while and then arrives, unless stopped. It holds
-// `heldName`, or nothing.
+// A bot whose pathfinder, once it sets off, digs `blockName` for a while and then arrives, unless its goal is taken
+// away. It holds `heldName`, or nothing.
 function diggingBot(blockName, heldName = null) {
     const registry = minecraftData(version);
     const Block = prismarineBlock(registry);
@@ -38,7 +38,8 @@ function diggingBot(blockName, heldName = null) {
             *getPathFromTo() { yield { result: { status: 'success', path: [] } }; },
             setMovements(movements) { calls.movements = movements; },
             bestHarvestTool: () => null,
-            stop() { calls.stopped = true; },
+            stop() {},
+            setGoal(goal) { if (goal === null) calls.stopped = true; },
             goto() {
                 bot.targetDigBlock = block;
                 return new Promise((resolve, reject) => {

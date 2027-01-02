@@ -3706,6 +3706,20 @@ export async function goToGoal(bot, goal) {
         }
     }, 1000);
 
+    // Whoever runs the trip may stop the walk (the bot is hurt, or this part of it has taken too long). That ends it: it
+    // is not tried again, and no other way is.
+    let told_to_stop = false;
+    const onPathStop = () => { told_to_stop = true; };
+    bot.on?.('path_stop', onPathStop);
+    const walkOnce = async () => {
+        if (told_to_stop) throw walkStopped();
+        try {
+            await bot.pathfinder.goto(goal);
+        } catch (err) {
+            throw told_to_stop ? walkStopped() : err;
+        }
+    };
+
     const prof_t1 = Date.now();
     // The way this walk moves ends with it: a walk that breaks nothing leaves the next one free to dig.
     const putBack = keepMovements(bot);
@@ -3717,12 +3731,12 @@ export async function goToGoal(bot, goal) {
     try {
         for (let attempt = 0; ; attempt++) {
             try {
-                await bot.pathfinder.goto(goal);
+                await walkOnce();
                 clearInterval(doorCheckInterval);
                 return true;
             } catch (err) {
                 bot.pathfinder.setGoal?.(null);
-                if (bot.interrupt_code || stuck_error) throw err;
+                if (stuck_error || walkIsOver(bot, err)) throw err;
                 if (bot.entity.isInWater && !swam_to_shore) {
                     swam_to_shore = true;
                     if (await swimToShore(bot)) continue;
@@ -3750,11 +3764,18 @@ export async function goToGoal(bot, goal) {
         clearInterval(stallInterval);
         bot.removeListener?.('diggingCompleted', onDigCompleted);
         bot.removeListener?.('path_reset', onPathReset);
+        bot.removeListener?.('path_stop', onPathStop);
         unregister();
         putBack();
         pfProfile(bot, 'goToGoal', prof_t0, prof_t1, prof_from, prof_before);
     }
 }
+
+/** What a walk ends with that was told to stop, named as the pathfinder names it. */
+const walkStopped = () => Object.assign(new Error('The walk was told to stop'), { name: 'PathStopped' });
+
+/** Whether a walk that ended with this error was called off, so that nothing else is tried to get there. */
+const walkIsOver = (bot, err) => Boolean(bot.interrupt_code) || err.name === 'PathStopped';
 
 // (y1c) One line in the log for each walk when PF_PROF is set
 function pfSnapshot(bot) {
@@ -3973,7 +3994,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
             const itemId = bot.heldItem ? bot.heldItem.type : null;
             if (!targetBlock.canHarvest(itemId) && !mc.isSnow(targetBlock.name)) {
                 log(bot, `Pathfinding stopped: Cannot break ${targetBlock.name} with current tools.`);
-                bot.pathfinder.stop();
+                bot.pathfinder.setGoal(null); // not a stop, which ends the whole trip: another way may do
                 bot.stopDigging();
             }
         }
@@ -4050,7 +4071,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
                     try {
                         await goToGoal(bot, new pf.goals.GoalNear(spot.x, spot.y, spot.z, 0));
                     } catch (spot_err) {
-                        if (bot.interrupt_code) throw spot_err;
+                        if (walkIsOver(bot, spot_err)) throw spot_err;
                     }
                 }
             }
@@ -4089,7 +4110,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
                         try {
                             await goToGoal(bot, new pf.goals.GoalNear(c.tx, f.y, c.tz, 2));
                         } catch (shift_err) {
-                            if (bot.interrupt_code) throw shift_err;
+                            if (walkIsOver(bot, shift_err)) throw shift_err;
                         }
                         if (!inLiquid() && bot.entity.position.xzDistanceTo(beforeShift) >= 6) {
                             shifted = true;
@@ -4104,7 +4125,7 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
                 try {
                     await goToGoal(bot, new pf.goals.GoalNear(pos.x + (x - pos.x) * reach, pos.y - step_down, pos.z + (z - pos.z) * reach, 3));
                 } catch (step_err) {
-                    if (bot.interrupt_code) throw step_err;
+                    if (walkIsOver(bot, step_err)) throw step_err;
                 }
                 if (bot.entity.position.y > y_before - 3 && bot.entity.position.xzDistanceTo(pos_before) < 6) break;
             }
@@ -4129,13 +4150,13 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
             const far = horizontal() > 32;
             // a goal far below is the same: the search does not get through that much rock in its time
             const deep = above() > 8 && bot.game?.gameMode !== 'creative' && !descended;
-            if ((!far && !deep) || bot.interrupt_code) throw err;
+            if ((!far && !deep) || walkIsOver(bot, err)) throw err;
             if (far) {
                 log(bot, `No path all the way there yet (${err.message}), traveling closer in shorter hops.`);
                 try {
                     await travelInHops(bot, x, z, 16);
                 } catch (hop_err) {
-                    if (!deep || bot.interrupt_code) throw hop_err;
+                    if (!deep || walkIsOver(bot, hop_err)) throw hop_err;
                 }
             }
             if (deep && above() > 8) {
@@ -4181,7 +4202,7 @@ async function travelInHops(bot, x, z, stop_within) {
             try {
                 await goToGoal(bot, goal);
             } catch (err) {
-                if (bot.interrupt_code) throw err;
+                if (walkIsOver(bot, err)) throw err;
             }
             // getting most of the way counts, the next hop starts from wherever this one ended
             if (bot.entity.position.xzDistanceTo(start) > length / 2) {
