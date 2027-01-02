@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BrainAgent, brainTools } from './brain.js';
+import { BrainAgent, brainTools, notABrainTool } from './brain.js';
 import { validateArguments } from './structured.js';
 import { RPAgent } from './rp.js';
 import { TaskAgent } from './task.js';
@@ -211,7 +211,7 @@ export class AgentSystem {
     async apply(call,source,interrupted=()=>false) {
         const a=call.arguments||{};
         const definition=brainTools.find(t=>t.function.name===call.name);
-        if(!definition) throw new Error(`Unknown Brain tool '${call.name}'`);
+        if(!definition) throw new Error(notABrainTool(this.agent,call.name));
         validateArguments(definition,a);
         if(['addGoal','completeGoal','removeGoal'].includes(call.name)) return this.brain.applyGoalCall(call);
         if(call.name==='say') {
