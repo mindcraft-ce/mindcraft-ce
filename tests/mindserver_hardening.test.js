@@ -21,6 +21,10 @@ const saves = path.join(root, 'sessions');
 const write = (file, text) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); };
 const read = file => readFileSync(file, 'utf8');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** Waits for what comes over a socket, which takes its time on a busy computer. What never comes fails the check after it. */
+async function until(done, ms = 5000) {
+    for (const end = Date.now() + ms; !done() && Date.now() < end;) await sleep(5);
+}
 const WORLD = { host: '127.0.0.1', port: 25565, minecraft_version: 'auto', auth: 'offline' };
 const settingsFor = (name, more = {}) => ({
     ...WORLD, base_profile: 'survival', init_message: 'Say hello.',
@@ -294,12 +298,12 @@ test('viewer-status from an agent is reflected in agents-status and is refused f
     let statusUpdates = 0;
     controlSocket.on('agents-status', value => { agents = value; statusUpdates++; });
     agent.emit('viewer-status', { available: false, error: 'prismarine-viewer is not installed' });
-    await sleep(40);
-    const viewBot = agents.find(a => a.name === 'ViewBot');
-    assert.ok(viewBot);
-    assert.equal(viewBot.viewer_available, false);
-    assert.match(viewBot.viewer_error, /not installed/);
+    const viewBot = () => agents.find(a => a.name === 'ViewBot');
+    await until(() => viewBot()?.viewer_available === false);
+    assert.equal(viewBot()?.viewer_available, false);
+    assert.match(viewBot().viewer_error, /not installed/);
     agent.close();
+    await until(() => !viewBot().socket_connected); // its leaving is an update too
 
     const anon = connect(ORIGIN, { transports: ['websocket'], reconnection: false });
     await once(anon, 'connect');
