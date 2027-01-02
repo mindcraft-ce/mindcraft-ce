@@ -46,7 +46,7 @@ const ALLOWED = [
     },
     {
         file: 'src/agent/library/skills.js',
-        line: 'while (Date.now() < until && bot.entities[item.id] && !bot.interrupt_code) {',
+        line: 'return !bot.entities[item.id] || dx * dx + dz * dz < 0.25; // on top of it: nowhere further to go',
         why: 'Stops that half step as soon as the item is picked up. Again only "is it gone", for an item already found fairly.',
     },
     {

@@ -2197,17 +2197,21 @@ class GoalPickUp extends pf.goals.GoalFollow {
 // It sneaks while it does, which keeps it from stepping off an edge, and a wall simply stops it.
 async function stepToward(bot, item, maxMs = 800) {
     await bot.lookAt(item.position.offset(0, 0.1, 0), true);
+    await sneakUntil(bot, 'forward', () => {
+        const dx = item.position.x - bot.entity.position.x, dz = item.position.z - bot.entity.position.z;
+        return !bot.entities[item.id] || dx * dx + dz * dz < 0.25; // on top of it: nowhere further to go
+    }, maxMs);
+}
+
+/** Sneaks one way, `forward` or `back`, until `done` or for `maxMs`. */
+async function sneakUntil(bot, way, done, maxMs) {
     bot.setControlState('sneak', true);
-    bot.setControlState('forward', true);
+    bot.setControlState(way, true);
     try {
         const until = Date.now() + maxMs;
-        while (Date.now() < until && bot.entities[item.id] && !bot.interrupt_code) {
-            const dx = item.position.x - bot.entity.position.x, dz = item.position.z - bot.entity.position.z;
-            if (dx * dx + dz * dz < 0.25) break; // on top of it: nowhere further to go
-            await new Promise(resolve => setTimeout(resolve, 50));
-        }
+        while (Date.now() < until && !bot.interrupt_code && !done()) await new Promise(resolve => setTimeout(resolve, 50));
     } finally {
-        bot.setControlState('forward', false);
+        bot.setControlState(way, false);
         bot.setControlState('sneak', false);
     }
 }
@@ -2963,14 +2967,34 @@ const GIVE_STAND_LEVEL = { min: 2.6, max: 3.6, approach: 3.2, backoff: 2.9 };
 // A player up on a block or a pillar needs the stack to drop onto what they stand on: from right
 // below them it sails over the top, and from 2.5 blocks off it comes down on it.
 const GIVE_STAND_ELEVATED = { min: 2.2, max: 3.5, approach: 2.5, backoff: 2.5 };
+// One down in a hole gets it from the rim: from three blocks off it comes down short of the hole, and is out of their reach.
+// From there it drops in when it is thrown at a point a little above the hole: `above` blocks up for each block it is off.
+// Lower it comes down on the near rim, higher it may fly over.
+const GIVE_STAND_LOWERED = { min: 1.3, max: 1.8, approach: 3.2, backoff: 1.5, above: 0.28 };
 const GIVE_COLLECT_TIMEOUT_MS = 10000;
 const GIVE_POLL_MS = 100;
+const GIVE_UP_AGAIN_MS = 500; // the longest the bot waits to stand up after a sneaking step
+const GIVE_HEARD_MS = 150; // what the server gets to come to the turn before the throw
 
-export function giveStandingPlan(distance, { elevated = false } = {}) {
-    const stand = elevated ? GIVE_STAND_ELEVATED : GIVE_STAND_LEVEL;
+export function giveStandingPlan(distance, { elevated = false, lowered = false } = {}) {
+    const stand = elevated ? GIVE_STAND_ELEVATED : lowered ? GIVE_STAND_LOWERED : GIVE_STAND_LEVEL;
     if (distance < stand.min) return { action: 'backoff', distance: stand.backoff };
     if (distance > stand.max) return { action: 'approach', distance: stand.approach };
     return { action: 'toss', distance };
+}
+
+// The last step or two into range. The pathfinder counts in whole blocks: a walk to 3.2 blocks can end at 3.9 or at 2.3, and
+// then it is there already when it is asked again.
+async function stepIntoRange(bot, username, planFor) {
+    const seen = () => world.getPlayerEntity(bot, username);
+    const due = () => { const player = seen(); return player ? planFor(player).action : 'toss'; };
+    const first = due();
+    if (first === 'toss') return;
+    await bot.lookAt(seen().position.offset(0, 1.62, 0));
+    const eyes = bot.entity.eyeHeight;
+    await sneakUntil(bot, first === 'approach' ? 'forward' : 'back', () => due() !== first, 1500);
+    // Its eyes are as low as a sneaking bot's until the server says that it stands, and a throw aimed from there flies too far.
+    for (let waited = 0; waited < GIVE_UP_AGAIN_MS && bot.entity.eyeHeight < eyes && !bot.interrupt_code; waited += 50) await new Promise(resolve => setTimeout(resolve, 50));
 }
 
 // A GoalFollow on the player measures 3D distance, so it is already "satisfied" when the player is
@@ -3033,10 +3057,14 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
     // the bot is at their feet, and a 1-block throw carries the stack right over the pillar.
     // Recheck once after moving: a 3D GoalFollow can stop short of the horizontal toss distance
     // when the player is above the bot.
-    const planFor = target => {
-        const { x, y, z } = bot.entity.position;
-        const horizontal = Math.hypot(x - target.position.x, z - target.position.z);
-        return giveStandingPlan(horizontal, { elevated: target.position.y > y + 1.2 });
+    const isLowered = spot => spot.y < bot.entity.position.y - 1.2;
+    // The middle of the hole, wherever in it they stand.
+    const middleOf = spot => new Vec3(Math.floor(spot.x) + 0.5, bot.entity.position.y, Math.floor(spot.z) + 0.5);
+    const gapTo = spot => Math.hypot(bot.entity.position.x - spot.x, bot.entity.position.z - spot.z);
+    const overHole = hole => hole.offset(0, GIVE_STAND_LOWERED.above * gapTo(hole), 0);
+    const planFor = ({ position }) => {
+        const lowered = isLowered(position);
+        return giveStandingPlan(gapTo(lowered ? middleOf(position) : position), { elevated: position.y > bot.entity.position.y + 1.2, lowered });
     };
     for (let attempt = 0; attempt < 2; attempt++) {
         const current = world.getPlayerEntity(bot, username);
@@ -3046,6 +3074,8 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
         if (current.position.y > bot.entity.position.y + 1.2) await backOffHorizontally(bot, current, plan.distance);
         else if (plan.action === 'approach') await goToPlayer(bot, username, plan.distance);
         else await moveAwayFromEntity(bot, current, plan.distance);
+        assertActionOwner(bot);
+        await stepIntoRange(bot, username, planFor);
     }
     player = world.getPlayerEntity(bot, username);
     if (!player || planFor(player).action !== 'toss') {
@@ -3054,9 +3084,14 @@ export async function giveToPlayer(bot, itemType, username, num=1, options={}) {
     }
 
     // Aim at the player's eyes rather than their feet, so the arc still reaches them when they
-    // stand on a block or a pillar.
+    // stand on a block or a pillar. Forced: mineflayer calls another look done while the head is still on its
+    // way up or down.
     const eyeHeight = player.eyeHeight ?? Math.min(player.height ?? 1.62, 1.62);
-    await bot.lookAt(player.position.offset(0, eyeHeight, 0));
+    await bot.lookAt(isLowered(player.position) ? overHole(middleOf(player.position)) : player.position.offset(0, eyeHeight, 0), true);
+    // The server hears of a turn with the next movement packet, and throws an item the way it knew the bot to face
+    // a tick before. The bot's own ticks don't tell when that is: held up by something, several come at once.
+    await waitForTicks(bot);
+    await new Promise(resolve => setTimeout(resolve, GIVE_HEARD_MS));
     assertActionOwner(bot);
     if (world.getPlayerEntity(bot, username) !== player || planFor(player).action !== 'toss') {
         log(bot, `${username} moved out of tossing range.`);
