@@ -61,6 +61,17 @@ test('unknown tool categories are rejected before starting a Task',async t=>{
     await assert.rejects(system.startDirective({objective:'Gather wood',tools:['mine','craft']},'Player'),/exact available names/);
     assert.equal(system.activeTask,null);
 });
+test('a job that may look for a mob may attack it, and a tool asked for by its skill\'s name is found',async t=>{
+    const {system,agent}=setup(t,[turn(call('directTask',{objective:'Find a cow and eat',tools:['searchForEntity','consume']})),turn(call('wait'))]);
+    const replies=[turn(call('requestTools',{names:['attackNearest','skills.collectBlock','!craftRecipe','fly']})),turn(call('taskDone',{summary:'done'}))],offered=[];
+    agent.prompter.requestTools=(_history,_prompt,tools)=>{offered.push(tools.map(tool=>tool.function.name));return Promise.resolve(replies.shift());};
+    const results=[];system.events.on('tool_end',({call:{name},result})=>results.push([name,result.text]));
+    await system.handleMessage('Player','Get something to eat');await system.activeTask;
+    assert.ok(offered[0].includes('attack'),offered[0].join());
+    assert.ok(!offered[0].includes('collectBlocks'),'the list still counts for the rest');
+    assert.deepEqual(results[0],['requestTools','Available: attack, collectBlocks, craftRecipe. Unavailable: fly.']);
+    assert.ok(offered[1].includes('collectBlocks')&&offered[1].includes('craftRecipe'));
+});
 test('Brain corrects malformed supervision calls boundedly and reports a final blocker',async t=>{
     const {system,said,counts}=setup(t,[turn(call('directTask',{objective:42})),turn(call('directTask',{objective:42})),turn(call('directTask',{objective:42}))]);
     await system.handleMessage('Player','Get wood');
