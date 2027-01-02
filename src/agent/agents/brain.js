@@ -4,7 +4,8 @@ import { parseObject, functionTool } from './structured.js';
 
 export const brainTools=[
     functionTool('directTask','Assign the Task one concrete objective, briefing and constraints. Do not replace healthy work just to repeat it.',{
-        objective:{type:'string'},briefing:{type:'string'},constraints:{type:'string'},tools:{type:'array',items:{type:'string'}},model:{type:'string'},replace:{type:'boolean'},
+        objective:{type:'string'},briefing:{type:'string'},constraints:{type:'string'},tools:{type:'array',items:{type:'string'}},model:{type:'string'},
+        replace:{type:'boolean',description:'true: a new job in place of the one under way. false: more for the one under way, which goes on. Left out, a clearly different job replaces it.'},
     },['objective']),
     functionTool('injectNote','Give new context to the running Task without restarting it.',{note:{type:'string'}}),
     functionTool('stopTask','Cancel current work.',{}),

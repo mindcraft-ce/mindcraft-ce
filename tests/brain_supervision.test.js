@@ -271,6 +271,46 @@ test('near-identical instructions become context while a task is running',async 
     assert.match(result,/without restarting/);assert.equal(system.queue.hasItems(),true);
     finish({work_done:true});await system.activeTask;assert.equal(system.lastDirective.outcome,'done');
 });
+/** A system at a job that goes on until it is stopped, and the objectives it began with each. */
+async function atWork(t,objective) {
+    const work=setup(t),begun=[];
+    work.system.task.performTask=(what,briefing)=>{
+        begun.push([what,briefing]);work.system.task.cancelJob=false;
+        return new Promise(resolve=>{work.system.task.cancelTask=()=>{work.system.task.cancelJob=true;resolve({work_done:false});};});
+    };
+    await work.system.startDirective({objective},'Player');
+    return {...work,begun,notes:()=>work.system.queue.drain().map(({message})=>message)};
+}
+test('a different job takes the place of the one under way, whole, and the Brain is told what it replaced',async t=>{
+    for(const [now,next] of [
+        ['Find sheep in the grassland and bring back three white wool','Kill the pig beside you and eat the porkchop'],
+        ['Shelter for the night right here, then stay in until morning','Get away from the creeper: walk twenty blocks to the east'],
+    ]) {
+        const {system,begun,notes,counts}=await atWork(t,now);
+        const result=await system.startDirective({objective:next,briefing:'Hunger is 6.',constraints:'Stay on land.'},'Player');
+        assert.deepEqual(begun,[[now,''],[next,'Hunger is 6.\nStay on land.']]);
+        assert.equal(system.currentDirective.objective,next);assert.equal(counts().stops,1);assert.deepEqual(notes(),[]);
+        assert.ok(result.includes(now),result);
+    }
+});
+test('the same job in other words, or more about it, goes to the one under way, whole',async t=>{
+    for(const [now,next] of [
+        ['Shelter for the night right here, then stay in until morning','Stay in the shelter right here until morning, then report'],
+        ['Kill the zombie in front of you, then eat','Kill the zombie in front of you and the skeleton behind it, then eat'],
+        ['Убей зомби перед собой, потом поешь','Убей зомби перед собой и скелета за ним, потом поешь'],
+    ]) {
+        const {system,begun,notes,counts}=await atWork(t,now);
+        const result=await system.startDirective({objective:next,briefing:'Health is 9.',constraints:'Do not chase.'},'Player');
+        assert.equal(begun.length,1);assert.equal(counts().stops,0);assert.match(result,/without restarting/);
+        assert.deepEqual(notes(),[`${next}\nHealth is 9.\nDo not chase.`]);
+    }
+});
+test('a different job goes to the one under way too when it is not to replace it',async t=>{
+    const {system,begun,notes,counts}=await atWork(t,'Shelter for the night right here, then stay in until morning');
+    await system.startDirective({objective:'At first light, find sheep and take three white wool',briefing:'They were east of here.',replace:false},'Player');
+    assert.equal(begun.length,1);assert.equal(counts().stops,0);
+    assert.deepEqual(notes(),['At first light, find sheep and take three white wool\nThey were east of here.']);
+});
 test('completion produces one supervision event and idle tick schedules no new requests',async t=>{
     const {system,counts}=setup(t,[turn(call('directTask',{objective:'Check'})),turn(call('say',{message:'Done.'}),call('wait'))],[turn(call('taskDone',{summary:'Checked'}))]);
     system.onSpawn();await system.handleMessage('Player','Check');await system.activeTask;
