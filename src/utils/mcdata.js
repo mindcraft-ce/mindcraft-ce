@@ -100,6 +100,20 @@ export function matchServerHitbox(bot) {
 }
 
 /**
+ * After a death the bot turns to the first slot of its hotbar, as the game does. The server gives a player who comes back
+ * a new body with that slot in hand, and mineflayer goes on with the one it had: the next block placed, or the next
+ * hit, is then made with whatever lies in the first slot.
+ */
+export function firstSlotAfterDeath(bot) {
+    let died = false;
+    bot.on('death', () => { died = true; });
+    bot.on('respawn', () => {
+        if (died) bot.setQuickBarSlot(0);
+        died = false;
+    });
+}
+
+/**
  * Throttle position packets to avoid kicks on Paper/Spigot servers.
  * Paper enforces stricter packet rate limits than vanilla, causing ECONNRESET
  * when mineflayer sends position updates faster than 50ms apart.
@@ -224,6 +238,7 @@ export function initBot(username) {
         Item = prismarine_items(mc_version);
     });
     bot.on('spawn', () => matchServerHitbox(bot));
+    firstSlotAfterDeath(bot);
 
     return bot;
 }
