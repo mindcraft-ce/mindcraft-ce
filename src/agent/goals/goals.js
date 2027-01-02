@@ -21,10 +21,15 @@ export class Goals {
         const named=this.goals.filter(g=>g.name===name);
         return this.goals.find(g=>g.id===name)??named.findLast(g=>g.status!=='completed')??named.at(-1);
     }
+    /** What to say of a name that no goal has. */
+    notAGoal(name) {
+        const open=this.active().map(g=>`"${g.name}"`);
+        return `Unknown goal: ${name}. ${open.length?`Your open goals: ${open.join(', ')}.`:'You have no open goal.'}`;
+    }
     complete(name,bot) {
         const goal=this.getGoal(name),target=goal?.target??null;
         try {
-            if(!goal) throw new Error(`Unknown goal: ${name}`);
+            if(!goal) throw new Error(this.notAGoal(name));
             if(target) {
                 const held=bot?.inventory?.items().filter(i=>i.name===target.item).reduce((n,i)=>n+i.count,0)||0;
                 if(held<target.count) throw new Error(`Goal needs ${target.count} ${target.item}; inventory has ${held}`);

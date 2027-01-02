@@ -35,3 +35,13 @@ test('with none open the name stands for the latest, and an id for its own goal'
     assert.equal(goals.getGoal(first.id), first);
     assert.equal(goals.getGoal('gold'), undefined);
 });
+
+test('a name that no goal has is answered with the goals there are', () => {
+    const goals = new Goals();
+    assert.throws(() => goals.complete('iron', bagOf()), { message: 'Unknown goal: iron. You have no open goal.' });
+    goals.addGoal('settle in');
+    goals.addGoal('iron tools');
+    goals.addGoal('wood');
+    goals.complete('wood', bagOf());
+    assert.throws(() => goals.complete('iron', bagOf()), { message: 'Unknown goal: iron. Your open goals: "settle in", "iron tools".' });
+});
