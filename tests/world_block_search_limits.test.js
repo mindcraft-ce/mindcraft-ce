@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: CC0-1.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Vec3 } from 'vec3';
+import { goToNearestBlock } from '../src/agent/library/skills.js';
 import * as world from '../src/agent/library/world.js';
 
 function captureSearch(distance, count) {
@@ -37,4 +39,11 @@ test('uses safe defaults for non-finite search arguments', () => {
     const options = captureSearch(Number.POSITIVE_INFINITY, Number.NaN);
     assert.equal(options.maxDistance, 8);
     assert.equal(options.count, 4000);
+});
+
+test('a search for a block says how far it looked, not how far it was asked to look', async () => {
+    const bot = { output: '', entity: { position: new Vec3(0, 64, 0) }, findBlocks: () => [] };
+    assert.equal(await goToNearestBlock(bot, 'oak_log', 2, 400), false);
+    assert.match(bot.output, /capped at 128/);
+    assert.match(bot.output, /Could not find any oak_log in 128 blocks\./);
 });
