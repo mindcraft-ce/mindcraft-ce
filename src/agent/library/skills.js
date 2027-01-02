@@ -3466,6 +3466,21 @@ export async function swimToShore(bot) {
     return false;
 }
 
+// Is the bot in the water? Felt by its body, or known of the block its feet are in. A swimmer bobs: at the top of that the
+// water is right under them.
+const isInWater = (bot) => Boolean(bot.entity.isInWater) || isWaterBlock(queryBlock(bot, bot.entity.position))
+    || (!bot.entity.onGround && isWaterBlock(queryBlock(bot, bot.entity.position.offset(0, -1, 0))));
+
+// The cell the bot has got to: the one over what it stands on, which can be lower than a block (a path, a slab), and for a
+// swimmer with its head out the top one of the water, wherever its feet are in the bob.
+function cellReached(bot) {
+    const feet = bot.entity.position.floored();
+    const at = cell => queryBlock(bot, cell);
+    if (at(feet)?.boundingBox === 'block') return feet.offset(0, 1, 0);
+    if (!isInWater(bot) || isWaterBlock(at(bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0)))) return feet;
+    return [1, 0, -1].map(up => feet.offset(0, up, 0)).find(cell => isWaterBlock(at(cell))) ?? feet;
+}
+
 async function getFree(bot) {
     if (!bot.entity) return;
     /**
@@ -5802,7 +5817,7 @@ export async function goToSurface(bot) {
     let last_spot = null;
     let stalled = 0;
     for (let round = 0; round < 64 && !bot.interrupt_code; round++) {
-        const pos = bot.entity.position.floored();
+        const pos = cellReached(bot);
         const spot = surfaceNear(pos);
         if (!spot) {
             log(bot, 'Could not find the surface near here.');
@@ -5820,7 +5835,7 @@ export async function goToSurface(bot) {
         }
         last_spot = spot;
         await goToPosition(bot, spot.x, spot.y, spot.z, 0);
-        stalled = bot.entity.position.y > pos.y + 0.5 ? 0 : stalled + 1;
+        stalled = cellReached(bot).y > pos.y ? 0 : stalled + 1;
     }
     log(bot, `Could not reach the surface, stopped at ${bot.entity.position.floored()}.`);
     return false;
