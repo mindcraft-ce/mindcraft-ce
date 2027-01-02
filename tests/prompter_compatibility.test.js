@@ -71,8 +71,8 @@ test('native tools default on and brain remains optional with per-profile overri
 test('conversation, code, memory, vision and classifier keep their string contracts', async () => {
     const prompter = create();
     prompter.replaceStrings = prompt => Promise.resolve(prompt);
-    let text = 'legacy text';
-    const model = {sendRequest: () => Promise.resolve(text), sendVisionRequest: () => Promise.resolve('view')};
+    let text = 'legacy text', sent = null;
+    const model = {sendRequest: messages => { sent = messages; return Promise.resolve(text); }, sendVisionRequest: () => Promise.resolve('view')};
     prompter.chat_model = prompter.code_model = prompter.vision_model = model;
     assert.equal(await prompter.promptConvo([]), 'legacy text');
     assert.equal(await prompter.promptCoding([]), 'legacy text');
@@ -81,6 +81,8 @@ test('conversation, code, memory, vision and classifier keep their string contra
     prompter.agent.history.getHistory = () => [];
     text = 'respond';
     assert.equal(await prompter.promptShouldRespondToBot('hello'), true);
+    // A provider that takes no request without a message would put a placeholder there, which the model has to make sense of.
+    assert.deepEqual(sent, [{ role: 'user', content: 'Your decision:' }]);
 });
 test('role endpoints and a configured roster keep independent models and cache selections',()=>{
     const prompter=create({brain_model:'ollama/brain',task_model:'ollama/task',rp_model:'ollama/rp',
