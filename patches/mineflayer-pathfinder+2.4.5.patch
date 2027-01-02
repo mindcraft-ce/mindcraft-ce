@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
-index b38bd30..468bdaf 100644
+index b38bd30..0e43a2e 100644
 --- a/node_modules/mineflayer-pathfinder/index.js
 +++ b/node_modules/mineflayer-pathfinder/index.js
 @@ -14,6 +14,7 @@ const interactableBlocks = require('./lib/interactable.json')
@@ -10,7 +10,7 @@ index b38bd30..468bdaf 100644
    const ladderId = bot.registry.blocksByName.ladder.id
    const vineId = bot.registry.blocksByName.vine.id
    let stateMovements = new Movements(bot)
-@@ -24,23 +25,182 @@ function inject (bot) {
+@@ -24,23 +25,183 @@ function inject (bot) {
    let path = []
    let pathUpdated = false
    let digging = false
@@ -30,12 +30,13 @@ index b38bd30..468bdaf 100644
 +  let breathingSince = 0
 +  let lastFullOfAir = performance.now()
 +
++  // a waterlogged block (glow lichen in a flooded cave, seagrass, kelp) is water to the lungs, not air
++  const waterlogged = b => { try { const w = b.getProperties?.().waterlogged; return w === true || w === 'true' } catch (err) { return false } }
++  const isAir = b => b && b.boundingBox === 'empty' && !stateMovements.liquids.has(b.type) && !/seagrass|kelp|bubble_column/.test(b.name) && !waterlogged(b)
++
 +  // Whether a bot whose feet are in this block can get its head into the air: the block above is air,
 +  // or water with air right above it, where a swimming bot floats up to the surface.
 +  function canBreatheAt (pos) {
-+    // a waterlogged block (glow lichen in a flooded cave, seagrass, kelp) is water to the lungs, not air
-+    const waterlogged = b => { try { const w = b.getProperties?.().waterlogged; return w === true || w === 'true' } catch (err) { return false } }
-+    const isAir = b => b && b.boundingBox === 'empty' && !stateMovements.liquids.has(b.type) && !/seagrass|kelp|bubble_column/.test(b.name) && !waterlogged(b)
 +    const head = bot.blockAt(pos.offset(0, 1, 0), false)
 +    if (isAir(head)) return true
 +    return !!head && stateMovements.liquids.has(head.type) && isAir(bot.blockAt(pos.offset(0, 2, 0), false))
@@ -193,7 +194,7 @@ index b38bd30..468bdaf 100644
  
    bot.pathfinder.bestHarvestTool = (block) => {
      const availableTools = bot.inventory.items()
-@@ -60,13 +220,23 @@ function inject (bot) {
+@@ -60,13 +221,23 @@ function inject (bot) {
      return bestTool
    }
  
@@ -220,7 +221,7 @@ index b38bd30..468bdaf 100644
    bot.pathfinder.getPathFromTo = function * (movements, startPos, goal, options = {}) {
      const optimizePath = options.optimizePath ?? true
      const resetEntityIntersects = options.resetEntityIntersects ?? true
-@@ -78,11 +248,32 @@ function inject (bot) {
+@@ -78,11 +249,32 @@ function inject (bot) {
        start = options.startMove
      } else {
        const p = startPos.floored()
@@ -253,8 +254,46 @@ index b38bd30..468bdaf 100644
      }
      if (movements.allowEntityDetection) {
        if (resetEntityIntersects) {
-@@ -116,21 +307,39 @@ function inject (bot) {
+@@ -114,23 +306,78 @@ function inject (bot) {
+     }
+   })
  
++  // A bot that digs while it swims treads water: with no key held it would sink for as long as the dig lasts, out of
++  // reach of the block or out of breath. It keeps its head out where it can reach the block from there. Where it can't,
++  // under a roof or far down, it lets itself sink to the bottom if that is near enough to dig from, for a dig goes five
++  // times as fast standing, and otherwise keeps the depth it is at. In water it can stand in with its head out it stands.
++  const DIG_REACH = 4.5
++  let treadingAt = null // the height its feet keep, Infinity for the top of the water, null when it treads none
++  function startTreading (block) {
++    const { x, y, z } = bot.entity.position
++    const eyeHeight = bot.entity.eyeHeight ?? 1.62
++    const isWater = b => b && b.boundingBox === 'empty' && !isAir(b)
++    const endOfWater = (height, step) => {
++      const cell = new Vec3(x, height, z).floored()
++      while (isWater(bot.blockAt(cell, false))) cell.y += step
++      return cell
++    }
++    const inReach = eyeY => {
++      const eye = new Vec3(x, eyeY, z)
++      const nearest = block.position.clone().max(eye).min(block.position.offset(1, 1, 1))
++      return nearest.distanceTo(eye) <= DIG_REACH
++    }
++    const inWater = isWater(bot.blockAt(new Vec3(x, y, z).floored(), false)) ? y : y - 1 // bobbing, its feet can be over the water
++    const standing = endOfWater(inWater, -1).y + 1 + eyeHeight // where its eyes are with its feet on the bottom
++    if (standing >= endOfWater(inWater, 1).y && inReach(standing)) return
++    const surface = endOfWater(y + eyeHeight, 1)
++    if (isAir(bot.blockAt(surface, false)) && inReach(surface.y)) treadingAt = Infinity
++    else if (!inReach(standing)) treadingAt = y
++  }
++  function treadWater () {
++    if (treadingAt !== null) bot.setControlState('jump', bot.entity.position.y < treadingAt)
++  }
++  function stopTreading () {
++    if (treadingAt === null) return
++    treadingAt = null
++    bot.setControlState('jump', false)
++  }
++
    function detectDiggingStopped () {
      digging = false
 -    bot.removeAllListeners('diggingAborted', detectDiggingStopped)
@@ -268,6 +307,7 @@ index b38bd30..468bdaf 100644
      if (!stopPathing && path.length > 0) bot.emit('path_reset', reason)
      path = []
 +    hop = null
++    stopTreading()
 +    pathGeneration++
      if (digging) {
 -      bot.on('diggingAborted', detectDiggingStopped)
@@ -298,7 +338,7 @@ index b38bd30..468bdaf 100644
      lockEquipItem.release()
      lockPlaceBlock.release()
      lockUseBlock.release()
-@@ -140,8 +349,21 @@ function inject (bot) {
+@@ -140,8 +387,21 @@ function inject (bot) {
    }
  
    bot.pathfinder.setGoal = (goal, dynamic = false) => {
@@ -320,7 +360,7 @@ index b38bd30..468bdaf 100644
      bot.emit('goal_updated', goal, dynamic)
      resetPath('goal_updated')
    }
-@@ -152,6 +374,10 @@ function inject (bot) {
+@@ -152,6 +412,10 @@ function inject (bot) {
    }
  
    bot.pathfinder.isMoving = () => path.length > 0
@@ -331,7 +371,7 @@ index b38bd30..468bdaf 100644
    bot.pathfinder.isMining = () => digging
    bot.pathfinder.isBuilding = () => placing
  
-@@ -160,17 +386,97 @@ function inject (bot) {
+@@ -160,17 +424,97 @@ function inject (bot) {
    }
  
    bot.pathfinder.stop = () => {
@@ -431,7 +471,7 @@ index b38bd30..468bdaf 100644
          curPoint.x = Math.floor(curPoint.x) + 0.5
          curPoint.y = Math.floor(curPoint.y)
          curPoint.z = Math.floor(curPoint.z) + 0.5
-@@ -204,8 +510,31 @@ function inject (bot) {
+@@ -204,8 +548,31 @@ function inject (bot) {
      return newPath
    }
  
@@ -463,7 +503,7 @@ index b38bd30..468bdaf 100644
      let minI = 0
      let minDistance = 1000
      for (let i = 0; i < path.length; i++) {
-@@ -226,11 +555,21 @@ function inject (bot) {
+@@ -226,11 +593,21 @@ function inject (bot) {
      const reached = Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < 1
      if (minI + 1 < path.length && n1.toBreak.length === 0 && n1.toPlace.length === 0) {
        const n2 = path[minI + 1]
@@ -488,7 +528,7 @@ index b38bd30..468bdaf 100644
      path.splice(0, minI)
    }
  
-@@ -338,6 +677,13 @@ function inject (bot) {
+@@ -338,6 +715,13 @@ function inject (bot) {
      const blockX = Math.floor(bot.entity.position.x) + 0.5
      const blockZ = Math.floor(bot.entity.position.z) + 0.5
  
@@ -502,7 +542,7 @@ index b38bd30..468bdaf 100644
      // Make sure our bounding box don't collide with neighboring blocks
      // otherwise recenter the position
      if (Math.abs(bot.entity.position.x - blockX) > 0.2) { bot.entity.position.x = blockX }
-@@ -364,10 +710,18 @@ function inject (bot) {
+@@ -364,10 +748,18 @@ function inject (bot) {
      const targetPitch = -1.421
      const viewVector = getViewVector(targetPitch, targetYaw)
      // While the bot is not in the right position rotate the view and press back while crouching
@@ -524,7 +564,7 @@ index b38bd30..468bdaf 100644
        return false
      }
      bot.setControlState('back', false)
-@@ -397,6 +751,11 @@ function inject (bot) {
+@@ -397,6 +789,11 @@ function inject (bot) {
  
    bot.on('blockUpdate', (oldBlock, newBlock) => {
      if (!oldBlock || !newBlock) return
@@ -536,7 +576,7 @@ index b38bd30..468bdaf 100644
      if (isPositionNearPath(oldBlock.position, path) && oldBlock.type !== newBlock.type) {
        resetPath('block_updated', false)
      }
-@@ -416,7 +775,90 @@ function inject (bot) {
+@@ -416,7 +813,90 @@ function inject (bot) {
      }
    })
  
@@ -627,7 +667,7 @@ index b38bd30..468bdaf 100644
      // Test freemotion
      if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
        const target = stateGoal.entity
-@@ -439,20 +881,57 @@ function inject (bot) {
+@@ -439,20 +919,57 @@ function inject (bot) {
        }
      }
  
@@ -686,7 +726,7 @@ index b38bd30..468bdaf 100644
      if (path.length === 0) {
        lastNodeTime = performance.now()
        if (stateGoal && stateMovements) {
-@@ -463,39 +942,103 @@ function inject (bot) {
+@@ -463,39 +980,106 @@ function inject (bot) {
              fullStop()
            }
          } else if (!pathUpdated) {
@@ -763,6 +803,7 @@ index b38bd30..468bdaf 100644
 +        const generation = pathGeneration
          const tool = bot.pathfinder.bestHarvestTool(block)
          fullStop()
++        if (bot.entity.isInWater && !bot.entity.onGround) startTreading(block)
  
 +        const above = bot.blockAt(new Vec3(b.x, b.y + 1, b.z), false)
 +        const bringsDown = !!above && stateMovements.gravityBlocks.has(above.type)
@@ -771,6 +812,7 @@ index b38bd30..468bdaf 100644
 +          const cur = bot.blockAt(block.position, false)
 +          if (!cur || cur.type !== block.type || !cur.diggable) {
 +            digging = false
++            stopTreading()
 +            return
 +          }
 +          // bot.dig ends on the server's own update of the block (the mineflayer patch writes no air ahead of
@@ -790,6 +832,7 @@ index b38bd30..468bdaf 100644
 +              if (generation !== pathGeneration) return
                lastNodeTime = performance.now()
                digging = false
++              stopTreading()
 +            }, _ignoreError => {
 +              if (generation !== pathGeneration) return
 +              digging = false
@@ -797,7 +840,13 @@ index b38bd30..468bdaf 100644
              })
          }
  
-@@ -512,21 +1055,44 @@ function inject (bot) {
+@@ -507,26 +1091,50 @@ function inject (bot) {
+             .then(() => digBlock())
+         }
+       }
++      treadWater()
+       return
+     }
      // Handle block placement
      // TODO: sneak when placing or make sure the block is not interactive
      if (placing || nextPoint.toPlace.length > 0) {
@@ -844,7 +893,7 @@ index b38bd30..468bdaf 100644
          })
          return
        }
-@@ -536,39 +1102,78 @@ function inject (bot) {
+@@ -536,39 +1144,78 @@ function inject (bot) {
          return
        }
        if (bot.pathfinder.LOSWhenPlacingBlocks && placingBlock.y === bot.entity.position.floored().y - 1 && placingBlock.dy === 0) {
@@ -930,7 +979,7 @@ index b38bd30..468bdaf 100644
        }
        return
      }
-@@ -576,13 +1181,64 @@ function inject (bot) {
+@@ -576,13 +1223,64 @@ function inject (bot) {
      let dx = nextPoint.x - p.x
      const dy = nextPoint.y - p.y
      let dz = nextPoint.z - p.z
@@ -996,7 +1045,7 @@ index b38bd30..468bdaf 100644
        path.shift()
        if (path.length === 0) { // done
          // If the block the bot is standing on is not a full block only checking for the floored position can fail as
-@@ -594,43 +1250,156 @@ function inject (bot) {
+@@ -594,43 +1292,156 @@ function inject (bot) {
          fullStop()
          return
        }
