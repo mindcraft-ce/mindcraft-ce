@@ -1,7 +1,8 @@
 // goToSurface finds the ground level in the columns around the bot and goes there. It reads the world through
 // the world queries, so under fair play an underground bot doesn't know how high the surface is: it climbs to
-// the highest place it knows of and looks again from there. The top of water over the bot is a surface too. And
-// the Nether has no sky: its surface is the open ground under the bedrock roof, never the roof's top.
+// the highest place it knows of and looks again from there. The top of water over the bot is a surface too, and from
+// there the bot goes ashore where it sees a shore. And the Nether has no sky: its surface is the open ground under the
+// bedrock roof, never the roof's top.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Vec3 from 'vec3';
@@ -12,7 +13,7 @@ import { answer } from './helpers/slots.js';
 import { fairQueries, registerFairPlay, unregisterFairPlay } from '../src/agent/fairplay/fair_queries.js';
 import { resolvePolicy } from '../src/agent/fairplay/policy.js';
 import { createPerception } from '../src/agent/perception/perception.js';
-import { goToSurface } from '../src/agent/library/skills.js';
+import { goToSurface, swimToShore } from '../src/agent/library/skills.js';
 
 // A bot whose every walk ends where it was sent, nowhere when `arrives` is false, or `rises` blocks higher in its own
 // column when that is still under the goal. It records where it was sent.
@@ -49,7 +50,123 @@ test('on the seabed, the surface is the top of the water', async () => {
     const { bot, goals } = walkingBot(world, [0.5, 0, 0.5]);
     assert.equal(await goToSurface(bot), true, bot.output);
     assert.equal(goals[0].y, 10, 'it swam up to the top water block');
-    assert.match(bot.output, /Reached the surface at y=10/);
+    assert.match(bot.output, /Reached the surface at y=10: afloat, no shore in view\.\n$/);
+});
+
+test('a bot on a path or a slab, lower than a block, is on the surface', async () => {
+    loadGameData();
+    for (const [name, height] of [['dirt_path', 0.9375], ['stone_slab', 0.5]]) {
+        const world = fixtureWorld({ min: [-8, -2, -8], max: [8, 16, 8] });
+        world.fill('grass_block', [-8, -1, -8], [8, 0, 8]).fill(name, [0, 0, -8], [0, 0, 8]);
+        const { bot, goals } = walkingBot(world, [0.5, height, 0.5], { rises: 0 });
+        assert.equal(await goToSurface(bot), true, `${name}: ${bot.output}`);
+        assert.equal(bot.output, 'Already on the surface at y=1.\n');
+        assert.deepEqual(goals, []);
+    }
+});
+
+// A lake 40 blocks long and three deep, its water's top at y 10: a cliff on its west side, a beach at its east end.
+function lake() {
+    loadGameData();
+    const world = fixtureWorld({ min: [-10, 6, -4], max: [34, 24, 4] });
+    world.fill('stone', [-10, 7, -4], [34, 7, 4]);
+    world.fill('water', [-10, 8, -4], [34, 10, 4]);
+    world.fill('stone', [-10, 8, -4], [-6, 20, 4]);
+    world.fill('sand', [14, 8, -4], [34, 10, 4]);
+    return world;
+}
+
+test('at the top of the water, the bot goes on to the nearest shore it can stand on', async () => {
+    const { bot, goals } = walkingBot(lake(), [0.5, 10, 0.5]);
+    assert.equal(await goToSurface(bot), true, bot.output);
+    assert.deepEqual({ ...goals.at(-1) }, { x: 14, y: 11, z: 0 }, 'on the beach, not on top of the cliff nearer by');
+    assert.match(bot.output, /Already on the surface at y=10: out of the water, at \(14, 11, 0\)\.\n$/);
+});
+
+test('a shore it can\'t get to is said, and the bot is at the surface all the same', async () => {
+    const { bot } = walkingBot(lake(), [0.5, 10, 0.5], { arrives: false });
+    assert.equal(await goToSurface(bot), true, bot.output);
+    assert.match(bot.output, /the surface at y=10: afloat, could not get to the shore at \(14, 11, 0\)\.\n$/);
+});
+
+test('the search for a shore far out on the water gives way to the rest of the game', async () => {
+    loadGameData();
+    const world = fixtureWorld({ min: [-50, 60, -50], max: [50, 70, 50] });
+    world.fill('stone', [-50, 60, -50], [50, 60, 50]).fill('water', [-50, 61, -50], [50, 64, 50]);
+    for (const bob of [0, 1]) {
+        const { bot } = walkingBot(world, [0.5, 64 + bob, 0.5], { game: { minY: 60, height: 10 } });
+        let reads = 0, since = 0, most = 0, searching = true;
+        const { blockAt } = bot;
+        bot.blockAt = at => { reads++; most = Math.max(most, ++since); return blockAt(at); };
+        const game = () => { since = 0; if (searching) setImmediate(game); };
+        game();
+        assert.equal(await goToSurface(bot), true);
+        searching = false;
+        assert.match(bot.output, /afloat, no shore in view/);
+        assert.ok(most <= 2000, `${most} blocks looked at in one go`);
+        assert.ok(reads <= 20000, `${reads} blocks looked at`);
+    }
+});
+
+test('however it bobs, a swimmer with its head out is at the surface', async () => {
+    for (const [height, isInWater] of [[11.02, false], [9.78, true]]) {
+        const { bot, goals } = walkingBot(lake(), [0.5, 10, 0.5], { rises: 0 });
+        bot.entity.position = new Vec3(0.5, height, 0.5);
+        bot.entity.isInWater = isInWater;
+        assert.equal(await goToSurface(bot), true, bot.output);
+        assert.match(bot.output, /Already on the surface at y=10: /);
+        assert.deepEqual(goals.map(goal => goal.x), [14], 'straight to the beach');
+    }
+});
+
+// A walled pool three deep in open ground, five by five, under a lid.
+function liddedPool() {
+    loadGameData();
+    const world = fixtureWorld({ min: [-8, -2, -8], max: [10, 8, 10] });
+    world.fill('stone', [-8, -1, -8], [10, -1, 10]);
+    world.fill('stone', [-1, 0, -1], [5, 3, 5]);
+    world.fill('water', [0, 0, 0], [4, 2, 4]);
+    return world;
+}
+
+// What a swim to the shore comes to, and where the bot looked as it swam. Its first step takes it ashore.
+async function swim(world, position) {
+    const { bot } = walkingBot(world, position);
+    const looks = [];
+    bot.lookAt = at => { looks.push(at.floored()); return Promise.resolve(); };
+    bot.setControlState = (key, down) => { if (key === 'forward' && down) Object.assign(bot.entity, { isInWater: false, onGround: true }); };
+    return { out: await swimToShore(bot), looks };
+}
+
+test('no shore is swum at through a wall', async () => {
+    const world = liddedPool();
+    assert.deepEqual(await swim(world, [0.5, 0, 0.5]), { out: false, looks: [] }, 'under the lid there is no way out');
+
+    // In a hole in the lid, it climbs out on the lid, not at the ground behind the pool's wall.
+    world.set('air', 0, 3, 0);
+    const climb = await swim(world, [0.5, 1, 0.5]);
+    assert.equal(climb.out, true);
+    assert.equal(climb.looks[0].y, 5, 'its eyes over the top of the lid');
+
+    // With a bank in place of the wall and the lid, it swims for the bank.
+    world.fill('air', [-1, 0, -1], [5, 3, 5]).fill('stone', [-1, 0, -1], [5, 1, 5]).fill('water', [0, 0, 0], [4, 1, 4]);
+    assert.equal((await swim(world, [2.5, 1, 2.5])).out, true);
+});
+
+test('a swim that drifts in under the lid of a pool is given up, with air left to get out', async () => {
+    const world = liddedPool();
+    world.set('air', 0, 3, 0);
+    const { bot } = walkingBot(world, [0.5, 1, 0.5]);
+    bot.entity.isInWater = true;
+    let presses = 0;
+    bot.setControlState = (key, down) => {
+        if (key !== 'forward' || !down || ++presses > 1) return;
+        bot.entity.position = new Vec3(1.5, 1, 0.5);
+    };
+    const start = Date.now();
+    assert.equal(await swimToShore(bot), false);
+    assert.equal(presses, 1, 'it does not push on under the lid');
+    assert.ok(Date.now() - start < 1000);
 });
 
 // A closed cave three blocks high, the ground's top 18 blocks over it.
@@ -107,6 +224,11 @@ test('a walk that ends higher but short of the surface is gone on with; one that
     const stuck = walkingBot(world, [0.5, -10, 0.5], { rises: 0 });
     assert.equal(await goToSurface(stuck.bot), false);
     assert.match(stuck.bot.output, /Could not reach the surface/);
+
+    world.fill('water', [-8, -12, -8], [8, 20, 8]);
+    const held = walkingBot(world, [0.5, 4.6, 0.5], { rises: 0 });
+    assert.equal(await goToSurface(held.bot), false);
+    assert.ok(held.goals.length <= 4, `from half way up a block it swam ${held.goals.length} times`);
 });
 
 test('in the Nether the bot goes to the open ground under the roof, not over it', async () => {

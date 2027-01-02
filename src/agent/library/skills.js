@@ -3438,12 +3438,33 @@ export async function swimToShore(bot) {
      **/
     const feet = bot.entity.position.floored();
     const isFree = (block) => block && block.boundingBox !== 'block' && !isWaterBlock(block) && block.name !== 'lava';
+    // what it climbs out on is a block over the top of the water at the most, however deep its feet are in it
+    let highest = 1;
+    while (isWaterBlock(queryBlock(bot, feet.offset(0, highest - 1, 0)))) highest++;
+    const isSolid = (x, y, z) => queryBlock(bot, new Vec3(x, y, z))?.boundingBox === 'block';
+    const isLidOver = (at, top) => {
+        for (let y = at.y + 2; y <= top; y++) if (isSolid(at.x, y, at.z)) return true;
+        return false;
+    };
+    // the way is straight, at its feet and at its head, and then up at the edge: what stands in it, a wall or the lid over a
+    // pool, holds the bot there, under water maybe
+    const isOpenWay = (spot) => {
+        const way = spot.minus(feet), steps = Math.max(1, Math.round(Math.hypot(way.x, way.z) * 4));
+        let edge = feet;
+        for (let i = 1; i < steps; i++) {
+            const at = new Vec3(feet.x + 0.5 + way.x * i / steps, feet.y, feet.z + 0.5 + way.z * i / steps).floored();
+            if (at.x === spot.x && at.z === spot.z) break;
+            if (isSolid(at.x, at.y, at.z) || isSolid(at.x, at.y + 1, at.z)) return false;
+            edge = at;
+        }
+        return !isLidOver(edge, spot.y + 1);
+    };
     const spots = [];
     for (let dx = -6; dx <= 6; dx++) {
         for (let dz = -6; dz <= 6; dz++) {
-            for (let dy = -1; dy <= 2; dy++) {
+            for (let dy = -1; dy <= highest; dy++) {
                 const spot = feet.offset(dx, dy, dz);
-                if (queryBlock(bot, spot.offset(0, -1, 0))?.boundingBox === 'block' && isFree(queryBlock(bot, spot)) && isFree(queryBlock(bot, spot.offset(0, 1, 0)))) {
+                if (queryBlock(bot, spot.offset(0, -1, 0))?.boundingBox === 'block' && isFree(queryBlock(bot, spot)) && isFree(queryBlock(bot, spot.offset(0, 1, 0))) && isOpenWay(spot)) {
                     spots.push(spot);
                 }
             }
@@ -3453,7 +3474,8 @@ export async function swimToShore(bot) {
     for (const spot of spots.slice(0, 2)) {
         const start = Date.now();
         let out = false;
-        while (!out && Date.now() - start < 5000 && !bot.interrupt_code) {
+        // A swimmer bobs, and at the bottom of that it may drift in under the edge it means to climb.
+        while (!out && Date.now() - start < 5000 && !bot.interrupt_code && !isLidOver(bot.entity.position.floored(), spot.y)) {
             await bot.lookAt(spot.offset(0.5, 1.6, 0.5), true);
             bot.setControlState('forward', true);
             bot.setControlState('jump', true);
@@ -3464,6 +3486,69 @@ export async function swimToShore(bot) {
         if (out) return true;
     }
     return false;
+}
+
+// How far off a shore is looked for, and how high over the bot's feet and how far under them it may lie.
+const SHORE_REACH = 48, SHORE_UP = 4, SHORE_DOWN = 1;
+const SHORE_LEVEL = 1; // the height over the feet of a swimmer that a beach has at most: a shore higher up is a climb
+const CLIMB_COST = 4; // how many blocks of swimming each block of that climb is worth
+const NO_SHORE = ['lily_pad', 'farmland']; // what gives way under a bot that climbs out on it
+
+// Is the bot in the water? Felt by its body, or known of the block its feet are in. A swimmer bobs: at the top of that the
+// water is right under them.
+const isInWater = (bot) => Boolean(bot.entity.isInWater) || isWaterBlock(queryBlock(bot, bot.entity.position))
+    || (!bot.entity.onGround && isWaterBlock(queryBlock(bot, bot.entity.position.offset(0, -1, 0))));
+
+// The cell the bot has got to: the one over what it stands on, which can be lower than a block (a path, a slab), and for a
+// swimmer with its head out the top one of the water, wherever its feet are in the bob.
+function cellReached(bot) {
+    const feet = bot.entity.position.floored();
+    const at = cell => queryBlock(bot, cell);
+    if (at(feet)?.boundingBox === 'block') return feet.offset(0, 1, 0);
+    if (!isInWater(bot) || isWaterBlock(at(bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0)))) return feet;
+    return [1, 0, -1].map(up => feet.offset(0, up, 0)).find(cell => isWaterBlock(at(cell))) ?? feet;
+}
+
+// The nearest place in view to stand on out of the water, a low one before a high one. null when there is none.
+async function nearestShore(bot) {
+    const feet = bot.entity.position.floored();
+    const at = (dx, y, dz) => queryBlock(bot, new Vec3(feet.x + dx, y, feet.z + dz));
+    // Most of a lake is open water, and two blocks tell it. What hangs higher over it is out of a swimmer's reach.
+    const level = isWaterBlock(at(0, feet.y, 0)) ? feet.y : feet.y - 1;
+    const isOpenWater = (dx, dz) => isWaterBlock(at(dx, level, dz)) && at(dx, level + 1, dz)?.boundingBox !== 'block';
+    let best = null, least = Infinity;
+    const look = (dx, dz) => {
+        if (isOpenWater(dx, dz)) return;
+        const spot = columnTop(bot, feet.x + dx, feet.z + dz, feet.y + SHORE_UP, feet.y - SHORE_DOWN, true);
+        if (!spot || isWaterBlock(queryBlock(bot, spot)) || NO_SHORE.includes(queryBlock(bot, spot.offset(0, -1, 0)).name)) return;
+        const cost = Math.hypot(dx, dz) + CLIMB_COST * Math.max(0, spot.y - feet.y - SHORE_LEVEL);
+        if (cost < least) { best = spot; least = cost; }
+    };
+    // Square by square outward, until the next is farther off than what was found. They are thousands of blocks, so the game
+    // runs on between one and the next.
+    for (let r = 0; r <= SHORE_REACH && r < least && !bot.interrupt_code; r++) {
+        for (let side = -r; side <= r; side++) {
+            for (const [dx, dz] of [[side, -r], [side, r], [-r, side], [r, side]]) look(dx, dz);
+        }
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    return best;
+}
+
+// Swims out of the water, onto the nearest ground in view. Answers where that leaves the bot, in words, or null when it was
+// stopped on the way.
+async function swimAshore(bot) {
+    const shore = await nearestShore(bot);
+    if (bot.interrupt_code) return null;
+    if (!shore) return 'afloat, no shore in view';
+    try {
+        await goToGoal(bot, new pf.goals.GoalBlock(shore.x, shore.y, shore.z));
+    } catch (err) {
+        // a shore too steep for a route is swum straight at
+    }
+    if (isInWater(bot) && !bot.interrupt_code) await swimToShore(bot);
+    if (bot.interrupt_code) return null;
+    return isInWater(bot) ? `afloat, could not get to the shore at ${shore}` : `out of the water, at ${bot.entity.position.floored()}`;
 }
 
 async function getFree(bot) {
@@ -5769,8 +5854,8 @@ export async function goToSurface(bot) {
     assertActionOwner(bot);
     /**
      * Navigate to the surface, the nearest open ground under the sky around the bot's position, or the top of the
-     * water over it. Also gets the bot out of a shaft it dug. The Nether has no sky: there it goes to the open
-     * ground around it, under the bedrock roof.
+     * water over it, and from there to the shore in view. Also gets the bot out of a shaft it dug. The Nether has no
+     * sky: there it goes to the open ground around it, under the bedrock roof.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @returns {Promise<boolean>} true if the surface was reached, false otherwise.
      **/
@@ -5802,14 +5887,15 @@ export async function goToSurface(bot) {
     let last_spot = null;
     let stalled = 0;
     for (let round = 0; round < 64 && !bot.interrupt_code; round++) {
-        const pos = bot.entity.position.floored();
+        const pos = cellReached(bot);
         const spot = surfaceNear(pos);
         if (!spot) {
             log(bot, 'Could not find the surface near here.');
             return false;
         }
         if (spot.distanceTo(pos) < 1) {
-            log(bot, round === 0 ? `Already on the surface at y=${pos.y}.` : `Reached the surface at y=${pos.y}.`);
+            const end = isInWater(bot) ? await swimAshore(bot) : null;
+            log(bot, `${round === 0 ? 'Already on' : 'Reached'} the surface at y=${pos.y}${end ? `: ${end}` : ''}.`);
             return true;
         }
         // the same place again after a try that got no higher, or no higher for two tries: the way there is not getting
@@ -5820,7 +5906,7 @@ export async function goToSurface(bot) {
         }
         last_spot = spot;
         await goToPosition(bot, spot.x, spot.y, spot.z, 0);
-        stalled = bot.entity.position.y > pos.y + 0.5 ? 0 : stalled + 1;
+        stalled = cellReached(bot).y > pos.y ? 0 : stalled + 1;
     }
     log(bot, `Could not reach the surface, stopped at ${bot.entity.position.floored()}.`);
     return false;
