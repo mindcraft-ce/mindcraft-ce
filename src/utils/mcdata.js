@@ -299,6 +299,9 @@ export function isSnow(blockName) {
     return SNOW_BLOCKS.has(blockName);
 }
 
+// What the game data lists among the foods since 1.21.11 and nobody can eat: who uses one lets the fish out.
+export const FISH_BUCKETS = ['cod_bucket', 'salmon_bucket', 'pufferfish_bucket', 'tropical_fish_bucket'];
+
 // The game's own names carry a `minecraft:` namespace, which models often write. The data is keyed by the
 // bare name, so the namespace is dropped before a lookup.
 export function normalizeMinecraftName(name) {

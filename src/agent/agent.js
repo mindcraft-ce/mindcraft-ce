@@ -2,7 +2,7 @@ import { History } from './history.js';
 import { Coder } from './coder.js';
 import { Prompter } from '../models/prompter.js';
 import { initModes } from './modes.js';
-import { initBot } from '../utils/mcdata.js';
+import { FISH_BUCKETS, initBot } from '../utils/mcdata.js';
 import { escapeSpawnWater } from '../utils/spawn_safety.js';
 import { containsCommand, wordsBeforeCommand, commandExists, executeCommand, truncCommandMessage, isAction, unblockableAmong } from './commands/index.js';
 import { carryOutCommand } from './commands/tool_call.js';
@@ -247,7 +247,7 @@ export class Agent {
         this.bot.autoEat.setOpts({
             priority: 'foodPoints',
             minHunger: 14,
-            bannedFood: ["rotten_flesh", "spider_eye", "poisonous_potato", "pufferfish", "chicken"]
+            bannedFood: ["rotten_flesh", "spider_eye", "poisonous_potato", "pufferfish", "chicken", ...FISH_BUCKETS]
         });
         this.bot.autoEat.enableAuto();
 
