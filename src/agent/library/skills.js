@@ -1,6 +1,7 @@
 import * as mc from "../../utils/mcdata.js";
 import * as world from "./world.js";
 import { worldQueries } from './world_queries.js';
+import { bestWay, waysToLie } from './bed_room.js';
 import { collectBlocks, blockTypes, timedDig } from './mining.js';
 import { opening } from './windows.js';
 import { toolResult } from '../tool_result.js';
@@ -2494,6 +2495,20 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         return false;
     }
 
+    // A bed's head goes in the cell beyond, the way the bot looks as it places it: a way with room for it is picked first.
+    let bedLies = '';
+    if (item_name.endsWith('_bed')) {
+        const ways = waysToLie(target_dest, cell => queryBlock(bot, cell))
+            .filter(({ facing }) => !desiredProperties.facing || facing === desiredProperties.facing);
+        const way = bestWay(ways, target_dest, bot.entity.position);
+        if (!way) {
+            log(bot, `Cannot place ${blockType} at ${target_dest}: a bed takes two cells, and there is no room for its head. In the way: ${ways.map(({ head, inTheWay }) => `${inTheWay} at ${head}`).join(', ')}.`);
+            return false;
+        }
+        desiredProperties = { ...desiredProperties, facing: way.facing };
+        bedLies = ` That is its foot, and its head is at ${way.head}.`;
+    }
+
     const empty_blocks = ['air', 'water', 'lava', 'grass', 'short_grass', 'tall_grass', 'snow', 'dead_bush', 'fern'];
     if (Object.keys(desiredProperties).length && blockType.endsWith('_stairs')) {
         const candidates = [new Vec3(0,-1,0), new Vec3(0,1,0), new Vec3(1,0,0), new Vec3(-1,0,0), new Vec3(0,0,1), new Vec3(0,0,-1)];
@@ -2626,8 +2641,9 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
             releaseHand = holdHand(bot, 'place'); // the block stays in hand until it is placed: see hand.js
             reportSkillProgress(bot, `Preparing to place ${blockType} at ${target_dest}.`);
             await bot.equip(block_item, 'hand');
-            const explicitStairs = Object.keys(desiredProperties).length && item_name.endsWith('_stairs');
-            if (explicitStairs) {
+            // stairs and beds lie the way the bot looks as it places them
+            const turned = Object.keys(desiredProperties).length && /_(stairs|bed)$/.test(item_name);
+            if (turned) {
                 assertActionOwner(bot);
                 const yaw = {north: 0, south: Math.PI, east: -Math.PI / 2, west: Math.PI / 2}[desiredProperties.facing];
                 // Wait for the server-bound rotation before the placement packet.
@@ -2652,14 +2668,14 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
                 // or bottom of the face (half) without turning the bot back toward the
                 // block, which would undo the facing set above (forceLook: 'ignore').
                 reportSkillProgress(bot, `Placing ${blockType} at ${target_dest}.`);
-                if (explicitStairs)
+                if (turned)
                     await bot._placeBlockWithOptions(buildOffBlock, faceVec, {forceLook:'ignore', half:desiredProperties.half, swingArm:'right'});
                 else await bot.placeBlock(buildOffBlock, faceVec);
             } finally {
                 if (sneak) bot.setControlState('sneak', false);
             }
             reportSkillProgress(bot, `Placed ${blockType} at ${target_dest}.`);
-            log(bot, `Placed ${blockType} at ${target_dest}.`);
+            log(bot, `Placed ${blockType} at ${target_dest}.${bedLies}`);
             await new Promise(resolve => setTimeout(resolve, 200));
             return true;
         }
