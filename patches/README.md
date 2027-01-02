@@ -59,6 +59,11 @@ keeps the block from being broken.
 A walking bot has reached a node within 0.175 of the middle of its block, and a
 swimming or climbing one within 0.35.
 
+A swimming bot treads water while it digs, with its head out where it can reach
+the block from there. Where it can't, it sinks to the bottom if that is near
+enough to dig from, and keeps its depth if it isn't. In water it can stand in
+with its head out, it stands.
+
 ## Collectblock 1.6.0
 
 The patch adds `bot.collectBlock.landFirst(block)`, which gets the bot on to the
