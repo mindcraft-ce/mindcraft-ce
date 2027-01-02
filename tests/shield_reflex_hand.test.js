@@ -71,6 +71,19 @@ test('the shield stays down for the whole of a meal the auto-eat started', async
     assert.deepEqual(bot.uses, ['shield'], 'raised once the meal is done');
 });
 
+test('food that is let go of frees the hand at once, whenever the meal is said to be over', async () => {
+    const bot = shieldBot();
+    let over;
+    bot.consume = () => new Promise(resolve => { over = resolve; });
+    installReflexes(bot);
+    const meal = bot.consume();
+    assert.equal(itemInUse(bot), 'eat');
+    bot.deactivateItem();
+    assert.equal(itemInUse(bot), null, 'the weapon can swing');
+    over();
+    await meal;
+});
+
 test('the shield stays down while a meal is eaten through consume()', async () => {
     const bot = shieldBot();
     let eaten;
