@@ -179,7 +179,7 @@ function watchWords(ctx, lines) {
     ctx.listen(modeSayingsOf(modes), 'said', ({ message }) => lines.add('mode', { text: lines.text(message) }));
     ctx.intercept(ACTION, 'guard', async (next, label, ...rest) => {
         const result = await next(label, ...rest);
-        if (typeof label === 'string' && label.startsWith('mode:') && !turnOfMode()?.spoke) lines.add('mode', { text: label.slice(5).replaceAll('_', ' ') });
+        if (typeof label === 'string' && label.startsWith('mode:') && !turnOfMode()?.said) lines.add('mode', { text: label.slice(5).replaceAll('_', ' ') });
         return result;
     });
 }
