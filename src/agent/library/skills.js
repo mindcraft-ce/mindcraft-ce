@@ -1,5 +1,6 @@
 import * as mc from "../../utils/mcdata.js";
 import * as world from "./world.js";
+import { shownHealth } from './health.js';
 import { worldQueries } from './world_queries.js';
 import { collectBlocks, blockTypes, timedDig } from './mining.js';
 import { opening } from './windows.js';
@@ -2046,7 +2047,7 @@ export async function defendSelf(bot, range=9, retreat_health=0, target=null) {
         }
         if (retreat_health && bot.health < retreat_health) {
             await bot.pvp.stop();
-            log(bot, `Stopped fighting the ${enemy.name} at ${Math.round(bot.health)} health, too hurt to go on.`);
+            log(bot, `Stopped fighting the ${enemy.name} at ${shownHealth(bot.health)} health, too hurt to go on.`);
             return false;
         }
         await equipHighestAttack(bot);

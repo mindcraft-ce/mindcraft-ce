@@ -212,6 +212,15 @@ test('hand back: damage during a leg', async () => {
     assertHandBack(result, 'handback', /you took damage \(health 16\/20\)/);
 });
 
+test('hand back: a bot with less than a point of health left is not said to have none', async () => {
+    let r = await handBackScenario({}, () => ({
+        goTo: (bot, x, y, z) => { bot.entity.position.x = x; bot.entity.position.z = z; bot.health = 0.4; return Promise.resolve(true); },
+    }));
+    assertHandBack(r.result, 'handback', /you took damage \(health 1\/20\)/);
+    r = await handBackScenario({ health: 0.4 });
+    assertHandBack(r.result, 'handback', /your health is low \(1\/20\)/);
+});
+
 test('hand back: low health and low food (once per trip, then the trip can continue)', async () => {
     let r = await handBackScenario({ health: HANDBACK.lowHealth });
     assertHandBack(r.result, 'handback', /health is low/);

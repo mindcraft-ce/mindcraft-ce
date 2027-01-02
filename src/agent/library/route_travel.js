@@ -15,6 +15,7 @@ import { getServiceUrl, getDimension, isOverworld, serviceHeaders } from '../top
 import { actionContext, onActionCleanup } from '../action_context.js';
 import { toolResult } from '../tool_result.js';
 import { getNearbyPlayers, isChunkLoaded } from './world.js';
+import { shownHealth } from './health.js';
 
 // ---- tunables ----
 export const NEAR_DISTANCE = 96;          // blocks: with a y and a loaded target chunk, plain pathing is used below this
@@ -335,12 +336,12 @@ function vitalsReason(trip) {
     if (Number.isFinite(health)) {
         if (limits.damageDrop !== null && Number.isFinite(trip.lastHealth) && trip.lastHealth - health >= limits.damageDrop) {
             trip.lastHealth = health;
-            return `you took damage (health ${round(health)}/20)`;
+            return `you took damage (health ${shownHealth(health)}/20)`;
         }
         trip.lastHealth = Math.max(health, trip.lastHealth ?? health);
         if (limits.lowHealth !== null && health <= limits.lowHealth && !trip.announced.has('low_health')) {
             trip.announced.add('low_health'); // once per trip, so a bot that cannot heal is not stuck in a loop
-            return `your health is low (${round(health)}/20)`;
+            return `your health is low (${shownHealth(health)}/20)`;
         }
     }
     if (limits.lowFood !== null && Number.isFinite(bot.food) && bot.food <= limits.lowFood && !trip.announced.has('low_food')) {
